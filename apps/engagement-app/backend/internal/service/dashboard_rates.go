@@ -18,8 +18,11 @@ package service
 
 import (
 	"context"
+	"errors"
+	"github.com/wso2-open-operations/finance-tools/apps/engagement-app/backend/internal/apierror"
 	"log/slog"
 	"math"
+	"net/http"
 	"strings"
 	"sync"
 	"time"
@@ -30,11 +33,19 @@ import (
 // How long a resolved rate is remembered, and how long a failed lookup is
 // remembered so a broken rate service is not called on every page load.
 const (
-	dashboardRatePastTTL    = 24 * time.Hour
+	// A month-end rate of a past month does not change, so it is kept for as
+	// long as the pod is likely to live: asking again only risks a failure.
+	dashboardRatePastTTL    = 30 * 24 * time.Hour
 	dashboardRateCurrentTTL = time.Hour
-	dashboardRateFailedTTL  = 2 * time.Minute
-	dashboardRateBudget     = 8 * time.Second
-	dashboardRateParallel   = 8
+	dashboardRateFailedTTL  = 30 * time.Second
+	// The rate service answers some currencies with an error every time (it
+	// has no rate for them). After this many such answers in a row, while it
+	// is answering other currencies, the pair is taken as having no rate and
+	// is not waited for; it is asked again after dashboardRateRefusedTTL.
+	dashboardRateRefusedAfter = 3
+	dashboardRateRefusedTTL   = 6 * time.Hour
+	dashboardRateBudget       = 8 * time.Second
+	dashboardRateParallel     = 8
 	// A lookup runs past the request budget: at most this long for the call,
 	// and at most this long waiting for a free slot.
 	dashboardRateLookupTimeout = 30 * time.Second
@@ -78,7 +89,11 @@ type dashboardRates struct {
 	past     *cache.Cache[string, float64]
 	current  *cache.Cache[string, float64]
 	failed   *cache.Cache[string, struct{}]
+	refused  *cache.Cache[string, struct{}] // pairs the service keeps refusing: settled, no rate
 	mu       sync.Mutex
+	refusals map[string]int       // refusals in a row per pair
+	firstBad map[string]time.Time // when each pair was first refused
+	lastGood time.Time            // when the service last gave any rate
 	inflight map[string]chan struct{}
 	queued   map[string]chan struct{} // background lookups, closed when each ends
 	sem      chan struct{}            // bounds lookups running at once
@@ -95,6 +110,8 @@ func newDashboardRates(conv FinanceCurrencyConverter, now func() time.Time) *das
 		past:     cache.New[string, float64](dashboardRatePastTTL),
 		current:  cache.New[string, float64](dashboardRateCurrentTTL),
 		failed:   cache.New[string, struct{}](dashboardRateFailedTTL),
+		refused:  cache.New[string, struct{}](dashboardRateRefusedTTL),
+		refusals: map[string]int{}, firstBad: map[string]time.Time{},
 		inflight: map[string]chan struct{}{},
 		queued:   map[string]chan struct{}{},
 		sem:      make(chan struct{}, dashboardRateParallel),
@@ -102,6 +119,33 @@ func newDashboardRates(conv FinanceCurrencyConverter, now func() time.Time) *das
 }
 
 func (r *dashboardRates) key(p ratePair) string { return p.Currency + "|" + p.Date }
+
+// answer is the settled answer for p, if there is one: its rate, or 0 when
+// the service has no rate for it (it said so, or keeps refusing the pair).
+func (r *dashboardRates) answer(p ratePair) (float64, bool) {
+	if v, ok := r.cacheFor(p).Get(r.key(p)); ok {
+		return v, true
+	}
+	if _, no := r.refused.Get(r.key(p)); no {
+		return 0, true
+	}
+	return 0, false
+}
+
+// rateRefusal reports whether err is the rate service itself rejecting the
+// lookup (as it does for a currency it has no rate for), as opposed to an
+// outage: no response, a gateway or sign-in failure, or throttling.
+func rateRefusal(err error) bool {
+	var up *apierror.UpstreamError
+	if !errors.As(err, &up) {
+		return false
+	}
+	switch up.StatusCode {
+	case http.StatusBadRequest, http.StatusNotFound, http.StatusUnprocessableEntity, http.StatusInternalServerError:
+		return true
+	}
+	return false
+}
 
 // cacheFor is the cache for p: the short one for the current month.
 func (r *dashboardRates) cacheFor(p ratePair) *cache.Cache[string, float64] {
@@ -112,37 +156,52 @@ func (r *dashboardRates) cacheFor(p ratePair) *cache.Cache[string, float64] {
 }
 
 // resolve returns the USD rate of every pair it can, and whether any pair is
-// still being looked up (pending). Missing pairs are fetched in the
-// background, at most dashboardRateParallel at a time across the process.
-// resolve waits for them only for the budget; a lookup that finishes later
-// still fills the cache, so the next call has it. Pairs the service failed or
-// has no rate for are absent but not pending. Blank and USD currencies are
-// skipped. Without a converter the result is empty.
+// unsettled: it has no answer from the rate service yet, because its lookup is
+// still running or because it failed and will be tried again. Missing pairs
+// are fetched in the background, at most dashboardRateParallel at a time
+// across the process. resolve waits for them only for the budget; a lookup
+// that finishes later still fills the cache, so the next call has it. A pair
+// the service answered with no usable rate is settled: absent, and not asked
+// again. Blank and USD currencies are skipped. Without a converter the result
+// is empty and settled.
+//
+// A caller must not publish a total while any pair is unsettled: the amounts
+// that need those rates are missing from it, and it would change once they
+// arrive.
 func (r *dashboardRates) resolve(ctx context.Context, pairs []ratePair) (rateSet, bool) {
+	return r.resolveWithin(ctx, pairs, r.budget)
+}
+
+// resolveWithin is resolve with its own wait budget.
+func (r *dashboardRates) resolveWithin(ctx context.Context, pairs []ratePair, budget time.Duration) (rateSet, bool) {
 	out := rateSet{}
 	if r == nil || r.conv == nil {
 		return out, false
 	}
 	var todo []ratePair
+	unsettled := false
 	seen := map[ratePair]bool{}
 	for _, p := range pairs {
 		if p.Currency == "" || p.Currency == "USD" || seen[p] {
 			continue
 		}
 		seen[p] = true
-		if v, ok := r.cacheFor(p).Get(r.key(p)); ok {
+		if v, ok := r.answer(p); ok {
 			if v > 0 {
 				out[p] = v
 			}
 			continue
 		}
 		if _, bad := r.failed.Get(r.key(p)); bad {
+			// Failed a moment ago: not asked again until the failure is
+			// forgotten, but still without an answer.
+			unsettled = true
 			continue
 		}
 		todo = append(todo, p)
 	}
 	if len(todo) == 0 {
-		return out, false
+		return out, unsettled
 	}
 
 	start := time.Now()
@@ -150,7 +209,7 @@ func (r *dashboardRates) resolve(ctx context.Context, pairs []ratePair) (rateSet
 	for i, p := range todo {
 		waits[i] = r.start(ctx, p)
 	}
-	bctx, cancel := context.WithTimeout(ctx, r.budget)
+	bctx, cancel := context.WithTimeout(ctx, budget)
 	defer cancel()
 wait:
 	for _, ch := range waits {
@@ -161,30 +220,52 @@ wait:
 		}
 	}
 
-	pending := false
+	missing := 0
 	for _, p := range todo {
-		if v, ok := r.cacheFor(p).Get(r.key(p)); ok {
+		if v, ok := r.answer(p); ok {
 			if v > 0 {
 				out[p] = v
 			}
-		} else if _, bad := r.failed.Get(r.key(p)); !bad {
-			pending = true
+		} else {
+			missing++
 		}
 	}
-	slog.InfoContext(ctx, "dashboard rates resolved", "requested", len(todo), "resolved", len(out), "pending", pending, "duration", time.Since(start).String())
-	return out, pending
+	if missing > 0 {
+		unsettled = true
+	}
+	slog.InfoContext(ctx, "dashboard rates resolved", "requested", len(todo), "resolved", len(out), "unsettled", missing, "duration", time.Since(start).String())
+	return out, unsettled
 }
 
-// isPending is whether p has neither an answer nor a failure yet, so a lookup is still running.
+// settle waits until every pair has an answer from the rate service, trying
+// failed lookups again, for at most within. It reports whether all settled.
+func (r *dashboardRates) settle(ctx context.Context, pairs []ratePair, within time.Duration) bool {
+	deadline := time.Now().Add(within)
+	for {
+		left := time.Until(deadline)
+		if left <= 0 {
+			return false
+		}
+		if _, unsettled := r.resolveWithin(ctx, pairs, left); !unsettled {
+			return true
+		}
+		// What is left failed (or the budget ended): wait for the failures to
+		// be forgotten, then ask again.
+		select {
+		case <-time.After(min(dashboardRateFailedTTL+time.Second, max(time.Until(deadline), time.Millisecond))):
+		case <-ctx.Done():
+			return false
+		}
+	}
+}
+
+// isPending is whether p has no answer from the rate service yet.
 func (r *dashboardRates) isPending(p ratePair) bool {
 	if r == nil || r.conv == nil || p.Currency == "" || p.Currency == "USD" {
 		return false
 	}
-	if _, ok := r.cacheFor(p).Get(r.key(p)); ok {
-		return false
-	}
-	_, bad := r.failed.Get(r.key(p))
-	return !bad
+	_, ok := r.answer(p)
+	return !ok
 }
 
 // start makes sure p is being looked up and returns a channel that closes when
@@ -270,9 +351,19 @@ func (r *dashboardRates) fetch(ctx context.Context, p ratePair) (float64, bool) 
 			return 0, false
 		}
 		slog.WarnContext(ctx, "dashboard rate lookup failed", "currency", p.Currency, "date", p.Date, "err", err)
+		if rateRefusal(err) && r.refusedForGood(k) {
+			slog.WarnContext(ctx, "dashboard rate: the rate service keeps refusing this currency; its amounts are listed as not converted", "currency", p.Currency, "date", p.Date)
+			r.refused.Set(k, struct{}{})
+			return 0, false
+		}
 		r.failed.Set(k, struct{}{})
 		return 0, false
 	}
+	r.mu.Lock()
+	r.lastGood = time.Now()
+	delete(r.refusals, k)
+	delete(r.firstBad, k)
+	r.mu.Unlock()
 	v, ok := rates["USD"]
 	if !ok || v <= 0 || math.IsNaN(v) || math.IsInf(v, 0) {
 		// The service answered and has no usable USD rate for this pair. That
@@ -283,6 +374,26 @@ func (r *dashboardRates) fetch(ctx context.Context, p ratePair) (float64, bool) 
 	}
 	r.cacheFor(p).Set(k, v)
 	return v, true
+}
+
+// refusedForGood counts one more refusal of pair k and reports whether it is
+// now taken as having no rate: refused dashboardRateRefusedAfter times in a
+// row, with the service giving some other rate since the first refusal. That
+// last part is what tells a currency the service cannot convert from the
+// service being down, when every lookup fails and nothing may be settled.
+func (r *dashboardRates) refusedForGood(k string) bool {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if r.refusals[k] == 0 {
+		r.firstBad[k] = time.Now()
+	}
+	r.refusals[k]++
+	if r.refusals[k] < dashboardRateRefusedAfter || !r.lastGood.After(r.firstBad[k]) {
+		return false
+	}
+	delete(r.refusals, k)
+	delete(r.firstBad, k)
+	return true
 }
 
 // dashboardUSD is one amount in USD with how it was got. USD is already

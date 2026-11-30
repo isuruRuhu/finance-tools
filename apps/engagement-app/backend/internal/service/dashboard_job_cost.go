@@ -32,6 +32,9 @@ import (
 // Who may ask is who may open the request (travelScope: full, the assigned
 // agency, or the traveller), and a missing request is a 404 as on the detail
 // endpoint. A travel agent gets the total but no per-source split.
+// jobCostRateWait is how long a trip's cost summary waits for rates that have no answer yet.
+const jobCostRateWait = 15 * time.Second
+
 func (s *dashboardService) JobCostSummary(ctx context.Context, p domain.Perms, jobNumber string) (*domain.JobCostSummary, error) {
 	if !travelJobNumber.MatchString(jobNumber) {
 		return nil, travelBadRequest("Invalid job number format")
@@ -62,6 +65,17 @@ func (s *dashboardService) JobCostSummary(ctx context.Context, p domain.Perms, j
 		return nil, err
 	}
 	set := s.buildCostSet(ctx, res)
+	if set.ratesPending {
+		// A trip needs few rates, so wait a little for them; a total without
+		// them would leave amounts out and change on the next load.
+		if !s.rates.settle(ctx, s.costPairs(res), jobCostRateWait) {
+			return nil, errCostPreparing
+		}
+		set = s.buildCostSet(ctx, res)
+		if set.ratesPending {
+			return nil, errCostPreparing
+		}
+	}
 	lines, asOf := set.lines, set.asOf
 	out.Incomplete = set.truncated || len(set.failed) > 0
 	out.RatesPending = set.ratesPending

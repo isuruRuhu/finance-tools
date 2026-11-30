@@ -19,6 +19,7 @@ package service
 import (
 	"context"
 	"fmt"
+	"log/slog"
 	"math"
 	"sort"
 	"strconv"
@@ -103,24 +104,154 @@ type costSet struct {
 	lines     []costLine
 	failed    []string
 	truncated bool
-	// ratesPending: some exchange rates were still loading, so lines that need
-	// them are unconverted for now. Cached only briefly.
+	// ratesPending: some exchange rates have no answer yet (still loading, or
+	// failed and to be tried again), so lines that need them are unconverted
+	// for now. Such a set is never served or kept.
 	ratesPending bool
 	asOf         time.Time
 }
 
+// complete is whether every figure of the set can be relied on: every source
+// was read and every line that needs a rate has the rate service's answer. Only
+// a complete set is served. A total from anything less leaves amounts out and
+// changes on the next load, which is how the same report once showed three
+// different totals within ten minutes. (A line the rate service has no rate
+// for is settled: it is listed as not converted, the same on every load.)
+func (c *costSet) complete() bool {
+	return c != nil && len(c.failed) == 0 && !c.ratesPending
+}
+
+// errCostPreparing is answered (503) while the figures cannot yet be given in
+// full. One WSO2 shows the message and asks again by itself.
+var errCostPreparing = &apierror.ServiceUnavailableError{Msg: "Travel costs are being prepared. Exchange rates are still loading, which can take a few minutes. This will update by itself."}
+
+// errCostSourceDown is answered (503) when a cost source could not be read and no earlier complete figures are held.
+var errCostSourceDown = &apierror.ServiceUnavailableError{Msg: "Travel costs cannot be shown right now because part of the cost data could not be read. Try again in a minute."}
+
+// costSetFor returns the complete cost set of a date range, or errCostPreparing
+// / errCostSourceDown when none can be given yet. It never returns a partial
+// set. An earlier complete set is served while a newer one is prepared.
 func (s *dashboardService) costSetFor(ctx context.Context, from, to string) (*costSet, error) {
-	return s.costCache.get(ctx, from+"|"+to, func() (*costSet, error) {
+	key := from + "|" + to
+	set, err := s.costCache.get(ctx, key, func() (*costSet, error) {
+		if s.preparing(key) {
+			return nil, errCostPreparing
+		}
 		// The load is shared with every caller that joined this key, so one caller leaving must not cancel it.
 		lctx := context.WithoutCancel(ctx)
+		gen := s.costCache.generation()
 		ectx, cancel := context.WithTimeout(lctx, costEntityBudget)
 		defer cancel()
 		res, err := s.entity.DashboardCostLines(ectx, engagemententity.DashboardCostLinesFilter{From: from, To: to})
 		if err != nil {
 			return nil, err
 		}
-		return s.buildCostSet(lctx, res), nil
+		set := s.buildCostSet(lctx, res)
+		if set.ratesPending && len(set.failed) == 0 {
+			// The lines are read; only rates are missing. Finish in the
+			// background and keep the result, so the next request has it.
+			s.finishInBackground(lctx, key, res, gen)
+		}
+		return set, nil
 	})
+	if err != nil {
+		return nil, err
+	}
+	if !set.complete() {
+		if len(set.failed) > 0 {
+			return nil, errCostSourceDown
+		}
+		return nil, errCostPreparing
+	}
+	return set, nil
+}
+
+// preparing reports whether the cost set of key is being finished in the background.
+func (s *dashboardService) preparing(key string) bool {
+	s.prepMu.Lock()
+	defer s.prepMu.Unlock()
+	return s.prep[key]
+}
+
+// finishInBackground waits for the rates the lines of res need, then builds
+// the cost set and keeps it. One preparation runs per key.
+func (s *dashboardService) finishInBackground(ctx context.Context, key string, res *engagemententity.DashboardCostLines, gen uint64) {
+	s.prepMu.Lock()
+	if s.prep[key] {
+		s.prepMu.Unlock()
+		return
+	}
+	s.prep[key] = true
+	s.prepMu.Unlock()
+	go func() {
+		defer func() {
+			if rec := recover(); rec != nil {
+				slog.ErrorContext(ctx, "travel cost preparation panicked", "range", key, "panic", rec)
+			}
+			s.prepMu.Lock()
+			delete(s.prep, key)
+			s.prepMu.Unlock()
+		}()
+		start := time.Now()
+		if !s.rates.settle(ctx, s.costPairs(res), costPrepareWithin) {
+			slog.WarnContext(ctx, "travel costs not ready: exchange rates did not all arrive", "range", key, "after", time.Since(start).String())
+			return
+		}
+		set := s.buildCostSet(ctx, res)
+		if !set.complete() {
+			return
+		}
+		s.costCache.put(key, set, gen)
+		slog.InfoContext(ctx, "travel costs ready", "range", key, "lines", len(set.lines), "after", time.Since(start).String())
+	}()
+}
+
+// costPairs is the rate lookups the lines of res need.
+func (s *dashboardService) costPairs(res *engagemententity.DashboardCostLines) []ratePair {
+	today := s.today()
+	var pairs []ratePair
+	for _, e := range res.Items {
+		if usdNeedsRate(e.OriginalCurrency, e.CCCurrency) {
+			pairs = append(pairs, ratePair{strings.ToUpper(strings.TrimSpace(e.OriginalCurrency)), dashboardRateDate(monthOf(e.Date), today)})
+		}
+	}
+	return pairs
+}
+
+// WarmTravelCosts prepares the Travel Costs figures of the default view (year
+// to date, and the same days last year) at start and again each time the
+// cached data expires, until ctx ends. So the rates are fetched before anyone
+// asks, and a user normally gets complete figures at once.
+func (s *dashboardService) WarmTravelCosts(ctx context.Context) {
+	if s.cacheTTL <= 0 {
+		return
+	}
+	go func() {
+		for {
+			today := s.today()
+			from := time.Date(today.Year(), 1, 1, 0, 0, 0, 0, time.UTC)
+			for _, p := range []costPeriod{{from, today}, {shiftYear(from), shiftYear(today)}} {
+				f, t := p.strings()
+				if _, err := s.costSetFor(ctx, f, t); err != nil && ctx.Err() == nil {
+					slog.InfoContext(ctx, "travel costs warm-up: not ready yet", "from", f, "to", t, "reason", err.Error())
+				}
+			}
+			// Again just after the next expiry on the clock, or sooner while
+			// a set is still being prepared or could not be read.
+			now := s.now()
+			wait := now.Truncate(s.cacheTTL).Add(s.cacheTTL).Sub(now) + 2*time.Second
+			f, t := costPeriod{from, today}.strings()
+			pf, pt := costPeriod{shiftYear(from), shiftYear(today)}.strings()
+			if !s.costCache.has(f+"|"+t) || !s.costCache.has(pf+"|"+pt) {
+				wait = min(wait, time.Minute)
+			}
+			select {
+			case <-time.After(wait):
+			case <-ctx.Done():
+				return
+			}
+		}
+	}()
 }
 
 // buildCostSet turns the entity's cost lines into costLines: traveller names
@@ -144,13 +275,7 @@ func (s *dashboardService) buildCostSet(ctx context.Context, res *engagemententi
 	s.people.fillNames(ctx, toFill...)
 
 	today := s.today()
-	var pairs []ratePair
-	for _, e := range res.Items {
-		if usdNeedsRate(e.OriginalCurrency, e.CCCurrency) {
-			pairs = append(pairs, ratePair{strings.ToUpper(strings.TrimSpace(e.OriginalCurrency)), dashboardRateDate(monthOf(e.Date), today)})
-		}
-	}
-	rs, pending := s.rates.resolve(ctx, pairs)
+	rs, pending := s.rates.resolve(ctx, s.costPairs(res))
 	set.ratesPending = pending
 
 	set.lines = make([]costLine, 0, len(res.Items))

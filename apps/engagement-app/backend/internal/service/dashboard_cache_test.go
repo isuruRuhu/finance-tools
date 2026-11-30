@@ -19,6 +19,8 @@ package service
 import (
 	"context"
 	"errors"
+	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -124,29 +126,82 @@ func TestDashboardCache_FailuresAndPartialSetsAreNotKeptLong(t *testing.T) {
 		t.Errorf("after recovery total = %v: the failure was kept", s.Kpis.Total.Value)
 	}
 
+	var mu sync.Mutex
 	clock := time.Date(2026, 11, 5, 9, 0, 0, 0, time.UTC)
-	c := newCostSetCache(4, time.Hour, func() time.Time { return clock })
+	at := func() time.Time { mu.Lock(); defer mu.Unlock(); return clock }
+	advance := func(d time.Duration) { mu.Lock(); clock = clock.Add(d); mu.Unlock() }
+	c := newCostSetCache(4, time.Hour, at)
 	ctx := context.Background()
-	loads := 0
+	var loads atomic.Int32
 	load := func(set *costSet) func() (*costSet, error) {
-		return func() (*costSet, error) { loads++; return set, nil }
+		return func() (*costSet, error) { loads.Add(1); return set, nil }
 	}
+	// A set with a source missing is never kept: every get loads again.
 	_, _ = c.get(ctx, "partial", load(&costSet{failed: []string{"card"}}))
-	_, _ = c.get(ctx, "truncated", load(&costSet{truncated: true}))
-	_, _ = c.get(ctx, "ok", load(&costSet{}))
-	clock = clock.Add(2 * time.Minute)
-	loads = 0
-	_, _ = c.get(ctx, "partial", load(&costSet{}))
-	_, _ = c.get(ctx, "truncated", load(&costSet{}))
-	_, _ = c.get(ctx, "ok", load(&costSet{}))
-	if loads != 2 {
-		t.Errorf("reloads after 2 minutes = %d, want 2 (the partial and truncated sets, not the complete one)", loads)
+	_, _ = c.get(ctx, "partial", load(&costSet{failed: []string{"card"}}))
+	if loads.Load() != 2 || c.has("partial") {
+		t.Errorf("partial set: loads = %d kept = %v, want 2 loads and nothing kept", loads.Load(), c.has("partial"))
 	}
-	clock = clock.Add(time.Hour)
-	loads = 0
-	_, _ = c.get(ctx, "ok", load(&costSet{}))
-	if loads != 1 {
-		t.Errorf("complete set after the TTL: loads = %d, want 1", loads)
+	// A complete set is kept until the next hour on the clock.
+	loads.Store(0)
+	first := &costSet{asOf: at()}
+	_, _ = c.get(ctx, "ok", load(first))
+	advance(59 * time.Minute)
+	if got, _ := c.get(ctx, "ok", load(&costSet{})); got != first || loads.Load() != 1 {
+		t.Errorf("within the hour: loads = %d, want the kept set", loads.Load())
+	}
+	// Past it, the kept set is still served at once while a new one loads behind it.
+	advance(2 * time.Minute)
+	second := &costSet{asOf: at()}
+	if got, _ := c.get(ctx, "ok", load(second)); got != first {
+		t.Error("after the hour: want the kept set served while the new one loads")
+	}
+	waitFor(t, func() bool { got, _ := c.get(ctx, "ok", load(second)); return got == second })
+}
+
+// waitFor polls cond for up to two seconds.
+func waitFor(t *testing.T, cond func() bool) {
+	t.Helper()
+	for i := 0; i < 200; i++ {
+		if cond() {
+			return
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	t.Fatal("condition not met in time")
+}
+
+// A new load that fails, or is not complete, never replaces complete figures.
+func TestDashboardCache_KeepsCompleteSetWhenTheNewLoadIsNot(t *testing.T) {
+	var mu sync.Mutex
+	clock := time.Date(2026, 11, 5, 9, 0, 0, 0, time.UTC)
+	at := func() time.Time { mu.Lock(); defer mu.Unlock(); return clock }
+	c := newCostSetCache(4, time.Hour, at)
+	ctx := context.Background()
+	good := &costSet{}
+	_, _ = c.get(ctx, "k", func() (*costSet, error) { return good, nil })
+	mu.Lock()
+	clock = clock.Add(2 * time.Hour)
+	mu.Unlock()
+	var tried atomic.Int32
+	for _, bad := range []func() (*costSet, error){
+		func() (*costSet, error) { tried.Add(1); return nil, errors.New("down") },
+		func() (*costSet, error) { tried.Add(1); return &costSet{ratesPending: true}, nil },
+		func() (*costSet, error) { tried.Add(1); return &costSet{failed: []string{"card"}}, nil },
+	} {
+		before := tried.Load()
+		if got, err := c.get(ctx, "k", bad); err != nil || got != good {
+			t.Fatalf("get = %v, %v; want the complete set", got, err)
+		}
+		waitFor(t, func() bool { return tried.Load() > before })
+		waitFor(t, func() bool { c.mu.Lock(); defer c.mu.Unlock(); return len(c.inflight) == 0 })
+		if got, _ := c.get(ctx, "k", func() (*costSet, error) { return good, nil }); got != good {
+			t.Fatal("the complete set was replaced by an incomplete one")
+		}
+		waitFor(t, func() bool { c.mu.Lock(); defer c.mu.Unlock(); return len(c.inflight) == 0 })
+		mu.Lock()
+		clock = clock.Add(2 * time.Hour)
+		mu.Unlock()
 	}
 }
 

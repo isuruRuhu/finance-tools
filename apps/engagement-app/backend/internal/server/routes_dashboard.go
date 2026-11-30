@@ -17,6 +17,7 @@
 package server
 
 import (
+	"context"
 	"github.com/wso2-open-operations/finance-tools/apps/engagement-app/backend/internal/domain"
 	"github.com/wso2-open-operations/finance-tools/apps/engagement-app/backend/internal/handler"
 	"github.com/wso2-open-operations/finance-tools/apps/engagement-app/backend/internal/service"
@@ -30,6 +31,9 @@ func registerDashboardRoutes(a *area) {
 		service.WithCacheTTL(a.DashboardCacheTTL))
 	if inv, ok := svc.(service.CacheInvalidator); ok {
 		a.invalidateDashboard = inv.InvalidateCache
+	}
+	if w, ok := svc.(interface{ WarmTravelCosts(context.Context) }); ok && a.Background != nil {
+		w.WarmTravelCosts(a.Background)
 	}
 	h := handler.NewDashboardHandler(svc)
 

@@ -19,6 +19,7 @@ package service
 import (
 	"context"
 	"errors"
+	"github.com/wso2-open-operations/finance-tools/apps/engagement-app/backend/internal/apierror"
 	"sync"
 	"testing"
 	"time"
@@ -125,8 +126,15 @@ func TestDashboardRates_SlowLookupFillsCachePastBudget(t *testing.T) {
 func TestDashboardRates_SettledAnswersAreNotPending(t *testing.T) {
 	f := &fakeRates{err: errors.New("down")}
 	r := newDashboardRates(f, dashboardNow)
-	if _, pending := r.resolve(context.Background(), []ratePair{{"LKR", "2026-10-31"}}); pending {
-		t.Error("a failed lookup is not pending")
+	// A failed lookup is not an answer: it stays unsettled, on this call and
+	// on the next (while the failure is remembered and not asked again).
+	for i := 0; i < 2; i++ {
+		if _, unsettled := r.resolve(context.Background(), []ratePair{{"LKR", "2026-10-31"}}); !unsettled {
+			t.Errorf("call %d: a failed lookup must stay unsettled", i)
+		}
+	}
+	if f.count() != 1 {
+		t.Errorf("rate service called %d times, want 1 (a failure is not asked again at once)", f.count())
 	}
 	f2 := &fakeRates{rates: map[string]float64{"LKR": 0}}
 	r2 := newDashboardRates(f2, dashboardNow)
@@ -228,5 +236,51 @@ func TestDashboardRates_FetchLooksAgainBeforeCallingOut(t *testing.T) {
 	r.past.Set(r.key(p), 310)
 	if v, ok := r.fetch(context.Background(), p); !ok || v != 310 || f.count() != 0 {
 		t.Errorf("fetch = %v, %v after %d calls, want the cached 310 and no call", v, ok, f.count())
+	}
+}
+
+// The rate service answers a currency it cannot convert with an error every
+// time. Once it has done so three times while giving other rates, the pair is
+// settled as having no rate, so the report is not held back for it.
+func TestDashboardRates_CurrencyTheServiceKeepsRefusingIsSettled(t *testing.T) {
+	refuse := &apierror.UpstreamError{Service: "currency-convert-service", StatusCode: 500, Msg: "Internal Server Error"}
+	f := &fakeRates{rates: map[string]float64{"LKR": 300}, errFor: map[string]error{"JPY": refuse}}
+	r := newDashboardRates(f, dashboardNow)
+	jpy, lkr := ratePair{"JPY", "2026-10-31"}, ratePair{"LKR", "2026-10-31"}
+	ctx := context.Background()
+	for i := 0; i < dashboardRateRefusedAfter; i++ {
+		if _, unsettled := r.resolve(ctx, []ratePair{jpy}); !unsettled {
+			t.Fatalf("refusal %d: settled before any other currency was answered (could be an outage)", i+1)
+		}
+		r.failed.Delete(r.key(jpy))
+	}
+	// The service is seen to work for another currency; the next refusal settles JPY.
+	if got, unsettled := r.resolve(ctx, []ratePair{lkr}); unsettled || got[lkr] != 300 {
+		t.Fatalf("LKR = %v unsettled=%v", got, unsettled)
+	}
+	got, unsettled := r.resolve(ctx, []ratePair{jpy, lkr})
+	if unsettled || got[lkr] != 300 {
+		t.Fatalf("after the service refused JPY again: rates %v unsettled=%v, want settled with LKR only", got, unsettled)
+	}
+	if _, ok := got[jpy]; ok || r.isPending(jpy) {
+		t.Error("JPY must be settled with no rate")
+	}
+}
+
+// When the service is down for everything, nothing is settled however often it fails.
+func TestDashboardRates_OutageIsNeverSettled(t *testing.T) {
+	for _, down := range []error{
+		&apierror.UpstreamError{Service: "currency-convert-service", StatusCode: 500, Msg: "Internal Server Error"},
+		&apierror.UpstreamError{Service: "currency-convert-service", StatusCode: 503, Msg: "unavailable"},
+		errors.New("dial tcp: timeout"),
+	} {
+		r := newDashboardRates(&fakeRates{err: down}, dashboardNow)
+		p := []ratePair{{"JPY", "2026-10-31"}, {"LKR", "2026-10-31"}}
+		for i := 0; i < dashboardRateRefusedAfter+2; i++ {
+			if _, unsettled := r.resolve(context.Background(), p); !unsettled {
+				t.Fatalf("%v, try %d: settled during an outage", down, i+1)
+			}
+			r.failed.Flush()
+		}
 	}
 }
