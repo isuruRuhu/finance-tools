@@ -1070,7 +1070,12 @@ func (s *dashboardService) TravelCosts(ctx context.Context, p domain.Perms, q Co
 		if ran {
 			f, t := pr.prevPeriod.strings()
 			sum.Compare = &domain.CostPeriod{From: f, To: t}
-			sum.ComparisonRatesPending = pr.prevSet != nil && pr.prevSet.ratesPending
+			for _, l := range pr.prev {
+				if l.pending {
+					sum.ComparisonRatesPending = true
+					break
+				}
+			}
 		} else if q.Compare {
 			sum.ComparisonUnavailable = pr.comparisonUnavailable()
 		}
