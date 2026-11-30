@@ -3480,7 +3480,7 @@ components:
         compare:
           type: object
           nullable: true
-          description: Same period one year earlier. Null when compare=false.
+          description: 'Same period one year earlier. Null when no comparison ran, including when compare=false or when a failed source or the line cap blocks a requested comparison.'
           properties:
             from: { type: string, format: date }
             to: { type: string, format: date }
@@ -3507,6 +3507,8 @@ components:
         ratesPending: { type: boolean, description: 'Optional, present only when true. Some amounts in notConverted are unconverted only because exchange rates are still loading; reload shortly (the result is cached for a minute at most).' }
         comparisonFailedSources: { type: array, description: 'Sources that could not be read for the comparison period. When any is listed, or comparisonTruncated is true, last year is incomplete and no change against it is given (previous and changePercent are null).', items: { $ref: '#/components/schemas/CostSource' } }
         comparisonTruncated: { type: boolean, description: 'The comparison period hit the 20,000-line cap.' }
+        comparisonRatesPending: { type: boolean, description: 'Optional, present only when true. Last year includes amounts still awaiting exchange rates; those amounts are left out of the comparison. Reload shortly.' }
+        comparisonUnavailable: { type: string, enum: [failedSources, truncated], description: 'Optional, present only when a requested comparison was not made. Gives the reason.' }
         facets:
           type: object
           description: Built from the range's lines before the filters, so a filter list never empties itself.
