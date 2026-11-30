@@ -668,8 +668,8 @@ func TestTravelCosts_IncompleteLastYearGivesNoComparisonAndTheCsvSaysSo(t *testi
 	}}
 	svc := NewDashboardService(f, nil, nil, dashboardNow)
 	s := mustSummary(t, svc, finPerms(39, 41), cq)
-	if len(s.ComparisonFailedSources) != 1 || s.ComparisonFailedSources[0] != "card" || s.Compare == nil {
-		t.Errorf("comparison failed sources %v compare %v", s.ComparisonFailedSources, s.Compare)
+	if len(s.ComparisonFailedSources) != 1 || s.ComparisonFailedSources[0] != "card" || s.Compare != nil || s.ComparisonUnavailable != "failedSources" {
+		t.Errorf("comparison failed sources %v compare %v unavailable %q", s.ComparisonFailedSources, s.Compare, s.ComparisonUnavailable)
 	}
 	if s.Kpis.Total.Value != 200 || s.Kpis.Total.Previous != nil || s.Kpis.Total.ChangePercent != nil {
 		t.Errorf("total = %+v, want 200 with no comparison", s.Kpis.Total)
@@ -880,13 +880,63 @@ func TestCostPrepared_CurrentPeriodFailureBlocksTheComparison(t *testing.T) {
 	if (&costPrepared{allowed: allowed, selected: allowed, set: cur, prevSet: prev}).comparable() {
 		t.Fatal("a card set missing now would show last year's cards as a drop")
 	}
-	if (&costPrepared{allowed: allowed, selected: allowed, set: &costSet{}, prevSet: &costSet{ratesPending: true}}).comparable() {
-		t.Error("a previous period with rates pending is not comparable")
+	if !(&costPrepared{allowed: allowed, selected: allowed, set: &costSet{}, prevSet: &costSet{ratesPending: true}}).comparable() {
+		t.Error("a previous period with rates pending must still be compared")
 	}
 	if !(&costPrepared{allowed: allowed, selected: []string{"invoice"}, set: cur, prevSet: prev}).comparable() {
 		t.Fatal("a card failure must not block an invoice-only comparison")
 	}
 	if !(&costPrepared{allowed: allowed, selected: allowed, set: cur}).comparable() {
 		t.Fatal("with no comparison period there is nothing to block")
+	}
+}
+
+func TestTravelCosts_ComparisonReasonAndCompareFlag(t *testing.T) {
+	run := func(prev *engagemententity.DashboardCostLines, q CostQuery) *domain.TravelCostSummary {
+		f := &fakeDashboardEntity{costFn: func(fl engagemententity.DashboardCostLinesFilter) *engagemententity.DashboardCostLines {
+			if strings.HasPrefix(fl.From, "2025") {
+				return prev
+			}
+			return &engagemententity.DashboardCostLines{Items: []engagemententity.DashboardCostEntry{entry("INV-1", "invoice", "T1", "2026-10-14", "USD", 200)}}
+		}}
+		return mustSummary(t, NewDashboardService(f, nil, nil, dashboardNow), finPerms(39, 41), q)
+	}
+	ok := &engagemententity.DashboardCostLines{Items: []engagemententity.DashboardCostEntry{entry("INV-p", "invoice", "T1", "2025-10-14", "USD", 100)}}
+	s := run(ok, cq)
+	if s.Compare == nil || s.ComparisonUnavailable != "" || s.Kpis.Total.Previous == nil {
+		t.Errorf("a complete last year must be compared: compare %v reason %q", s.Compare, s.ComparisonUnavailable)
+	}
+	cut := &engagemententity.DashboardCostLines{Items: ok.Items, Truncated: []string{"invoice"}}
+	s = run(cut, cq)
+	if s.Compare != nil || s.ComparisonUnavailable != "truncated" || s.Kpis.Total.Previous != nil {
+		t.Errorf("a truncated last year: compare %v reason %q", s.Compare, s.ComparisonUnavailable)
+	}
+	off := cq
+	off.Compare = false
+	s = run(cut, off)
+	if s.Compare != nil || s.ComparisonUnavailable != "" {
+		t.Errorf("no comparison asked for must give no reason: %v %q", s.Compare, s.ComparisonUnavailable)
+	}
+}
+
+func TestCostPrepared_ComparisonUnavailableReason(t *testing.T) {
+	allowed := []string{"invoice", "card"}
+	mk := func(cur, prev *costSet) *costPrepared {
+		return &costPrepared{allowed: allowed, selected: allowed, set: cur, prevSet: prev}
+	}
+	for name, c := range map[string]struct {
+		p    *costPrepared
+		want string
+	}{
+		"complete":      {mk(&costSet{}, &costSet{}), ""},
+		"rates pending": {mk(&costSet{}, &costSet{ratesPending: true}), ""},
+		"prev failed":   {mk(&costSet{}, &costSet{failed: []string{"card"}}), "failedSources"},
+		"prev cut":      {mk(&costSet{}, &costSet{truncated: true}), "truncated"},
+		"current cut":   {mk(&costSet{truncated: true}, &costSet{}), "truncated"},
+		"no prev":       {mk(&costSet{}, nil), ""},
+	} {
+		if got := c.p.comparisonUnavailable(); got != c.want {
+			t.Errorf("%s: got %q want %q", name, got, c.want)
+		}
 	}
 }

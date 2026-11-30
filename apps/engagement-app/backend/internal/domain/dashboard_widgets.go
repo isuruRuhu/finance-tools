@@ -263,9 +263,15 @@ type TravelCostSummary struct {
 	// comparison period. When any is listed, or the comparison period was cut
 	// at the line cap, no change against last year is given, because last
 	// year's figures are incomplete.
-	ComparisonFailedSources []string   `json:"comparisonFailedSources,omitempty"`
-	ComparisonTruncated     bool       `json:"comparisonTruncated,omitempty"`
-	Facets                  CostFacets `json:"facets"`
+	ComparisonFailedSources []string `json:"comparisonFailedSources,omitempty"`
+	ComparisonTruncated     bool     `json:"comparisonTruncated,omitempty"`
+	// ComparisonRatesPending is true when last year still has amounts waiting
+	// for exchange rates, so the change excludes them; reload shortly.
+	ComparisonRatesPending bool `json:"comparisonRatesPending,omitempty"`
+	// ComparisonUnavailable is why a requested comparison was not made:
+	// "failedSources" or "truncated". Empty when it was made or not asked for.
+	ComparisonUnavailable string     `json:"comparisonUnavailable,omitempty"`
+	Facets                CostFacets `json:"facets"`
 }
 
 // CostLine is one normalised cost line with its USD amount and how it was got.

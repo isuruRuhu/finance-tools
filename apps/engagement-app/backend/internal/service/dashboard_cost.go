@@ -971,12 +971,26 @@ func (c *costPrepared) currentFailed() []string {
 }
 
 // comparable is whether both periods are complete enough to compare. A source
-// missing from either side would read as a rise or a fall in spend.
+// missing from either side would read as a rise or a fall in spend. Rates still
+// loading do not block it: the converted amounts are compared and the
+// unconverted ones are reported, the same way as for the current period.
 func (c *costPrepared) comparable() bool {
+	return c.comparisonUnavailable() == ""
+}
+
+// comparisonUnavailable is why no comparison can be made: "failedSources",
+// "truncated", or empty when the periods can be compared (or none was asked for).
+func (c *costPrepared) comparisonUnavailable() string {
 	if c.prevSet == nil {
-		return true
+		return ""
 	}
-	return len(c.prevFailed()) == 0 && !c.prevSet.truncated && !c.prevSet.ratesPending && len(c.currentFailed()) == 0 && !c.set.truncated
+	if len(c.prevFailed()) > 0 || len(c.currentFailed()) > 0 {
+		return "failedSources"
+	}
+	if c.prevSet.truncated || c.set.truncated {
+		return "truncated"
+	}
+	return ""
 }
 
 // incompleteText names what is missing from the data in one short phrase, or is empty when nothing is.
@@ -1045,14 +1059,21 @@ func (s *dashboardService) TravelCosts(ctx context.Context, p domain.Perms, q Co
 		return nil, err
 	}
 	// Last year's figures with a source missing would read as a fall in spend, so then only the current figures are given.
-	sum := costSummary(pr.cur, pr.prev, pr.facetLines, pr.allowed, pr.period, q.Compare && pr.comparable())
+	ran := q.Compare && pr.comparable()
+	sum := costSummary(pr.cur, pr.prev, pr.facetLines, pr.allowed, pr.period, ran)
 	sum.ComparisonFailedSources = pr.prevFailed()
 	if pr.prevSet != nil {
 		sum.ComparisonTruncated = pr.prevSet.truncated
 	}
+	// Compare is set only when a comparison ran; otherwise the reason is given.
 	if pr.prevPeriod != nil {
-		f, t := pr.prevPeriod.strings()
-		sum.Compare = &domain.CostPeriod{From: f, To: t}
+		if ran {
+			f, t := pr.prevPeriod.strings()
+			sum.Compare = &domain.CostPeriod{From: f, To: t}
+			sum.ComparisonRatesPending = pr.prevSet != nil && pr.prevSet.ratesPending
+		} else if q.Compare {
+			sum.ComparisonUnavailable = pr.comparisonUnavailable()
+		}
 	}
 	sum.DataAsOf = pr.set.asOf.Format(time.RFC3339)
 	sum.Truncated = pr.set.truncated
