@@ -26,9 +26,9 @@ import (
 )
 
 // costQuery reads the range, comparison and filters shared by the three
-// Travel Costs endpoints. Values of source, employee, jobNumber, travelAgent
-// and paid may be repeated or comma-joined; country, customer and costType
-// may contain commas, so they are repeated only.
+// Travel Costs endpoints. Values of source, employee, jobNumber, travelAgent,
+// paid and engagementKind may be repeated or comma-joined; country, customer
+// and costType may contain commas, so they are repeated only.
 func costQuery(r *http.Request) (service.CostQuery, error) {
 	q := service.CostQuery{Compare: true}
 	var err error
@@ -51,6 +51,7 @@ func costQuery(r *http.Request) (service.CostQuery, error) {
 	f.Countries = queryList(r, "country")
 	f.Customers = queryList(r, "customer")
 	f.CostTypes = queryList(r, "costType")
+	f.EngagementKinds = queryMulti(r, "engagementKind")
 	for _, v := range queryMulti(r, "travelAgent") {
 		n, err := strconv.Atoi(v)
 		if err != nil || n < 0 {

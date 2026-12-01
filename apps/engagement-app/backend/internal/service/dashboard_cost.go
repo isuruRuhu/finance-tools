@@ -61,7 +61,9 @@ type CostFilter struct {
 	Paid         []string
 	Customers    []string
 	CostTypes    []string
-	Unlinked     bool
+	// EngagementKinds are customer, internal, marketing or unknown (see costEngagementKind).
+	EngagementKinds []string
+	Unlinked        bool
 }
 
 // CostQuery is the range, the comparison and the filter of a Travel Costs
@@ -406,6 +408,7 @@ func (f CostFilter) validate() error {
 	counts := map[string]int{
 		"source": len(f.Sources), "employee": len(f.Employees), "jobNumber": len(f.JobNumbers), "country": len(f.Countries),
 		"travelAgent": len(f.TravelAgents), "paid": len(f.Paid), "customer": len(f.Customers), "costType": len(f.CostTypes),
+		"engagementKind": len(f.EngagementKinds),
 	}
 	for name, n := range counts {
 		if n > costMaxValues {
@@ -420,6 +423,11 @@ func (f CostFilter) validate() error {
 	for _, v := range f.Paid {
 		if v != domain.CostPaid && v != domain.CostNonPaid && v != domain.CostUnknown {
 			return &apierror.ValidationError{Msg: "paid must be paid, nonPaid or unknown."}
+		}
+	}
+	for _, v := range f.EngagementKinds {
+		if costKindLabel[v] == "" {
+			return &apierror.ValidationError{Msg: "engagementKind must be customer, internal, marketing or unknown."}
 		}
 	}
 	return nil
@@ -501,6 +509,33 @@ func costAgentID(l costLine) int {
 	return *l.e.TravelAgentID
 }
 
+// costKindUnknown is the engagement kind of a line whose engagement type is not known.
+const costKindUnknown = "unknown"
+
+var costKindLabel = map[string]string{
+	domain.EngagementKindCustomer: "Customer", domain.EngagementKindInternal: "Internal",
+	domain.EngagementKindMarketing: "Marketing Event", costKindUnknown: "Unknown",
+}
+
+// costEngagementKind maps a line's engagement type name to customer, internal,
+// marketing or unknown, as domain.EngagementKindOf does for type ids: Internal
+// Engagement is internal, Marketing Event is marketing, any other type is a
+// customer type, and no type is unknown.
+func costEngagementKind(l costLine) string {
+	if l.e.EngagementType == nil {
+		return costKindUnknown
+	}
+	switch strings.ToLower(strings.TrimSpace(*l.e.EngagementType)) {
+	case "":
+		return costKindUnknown
+	case "internal engagement", "internal":
+		return domain.EngagementKindInternal
+	case "marketing event", "marketing":
+		return domain.EngagementKindMarketing
+	}
+	return domain.EngagementKindCustomer
+}
+
 // costApply returns the lines that pass f, as a new slice.
 func costApply(lines []costLine, f CostFilter) []costLine {
 	src, emp, job := lowerSet(f.Sources), lowerSet(f.Employees), map[string]bool{}
@@ -508,6 +543,7 @@ func costApply(lines []costLine, f CostFilter) []costLine {
 		job[strings.ToUpper(strings.TrimSpace(v))] = true
 	}
 	ctry, cust, ctype, paid := lowerSet(f.Countries), lowerSet(f.Customers), lowerSet(f.CostTypes), lowerSet(f.Paid)
+	kinds := lowerSet(f.EngagementKinds)
 	agents := map[int]bool{}
 	for _, a := range f.TravelAgents {
 		agents[a] = true
@@ -523,6 +559,7 @@ func costApply(lines []costLine, f CostFilter) []costLine {
 		case len(paid) > 0 && !paid[strings.ToLower(l.e.Paid)]:
 		case len(cust) > 0 && !cust[strings.ToLower(costCustomer(l))]:
 		case len(ctype) > 0 && !ctype[strings.ToLower(l.e.CostType)]:
+		case len(kinds) > 0 && !kinds[costEngagementKind(l)]:
 		case f.Unlinked && l.job != "":
 		default:
 			out = append(out, l)
@@ -1349,6 +1386,7 @@ func costFilterText(f CostFilter) string {
 	add("Engagement", f.Paid, func(s string) string { return costPaidLabel[s] })
 	add("Customer", f.Customers, same)
 	add("Cost Type", f.CostTypes, same)
+	add("Engagement Type", f.EngagementKinds, func(s string) string { return costKindLabel[s] })
 	if f.Unlinked {
 		parts = append(parts, "Unlinked=Yes")
 	}

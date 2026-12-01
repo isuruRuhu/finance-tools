@@ -58,6 +58,9 @@ type DashboardCostEntry struct {
 	Paid             string  `json:"paid"`
 	EngagementID     *string `json:"engagementId"`
 	AllocationType   *string `json:"allocationType"`
+	// EngagementType is the engagement type name, e.g. "Marketing Event"; nil when not known
+	// (and from an Engagement Entity older than this field).
+	EngagementType *string `json:"engagementType"`
 }
 
 // DashboardCostLines is GET /dashboard/cost-lines. Truncated names the

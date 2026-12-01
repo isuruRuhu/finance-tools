@@ -235,6 +235,9 @@ func (s *dashboardService) CostLines(ctx context.Context, f domain.DashboardCost
 			}
 		}
 		e.Paid = dashboardPaidOf(typeName)
+		if name := strings.TrimSpace(typeName); name != "" {
+			e.EngagementType = &name
+		}
 		out.Items = append(out.Items, e)
 	}
 	if unmatched > 0 {
