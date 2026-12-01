@@ -63,9 +63,13 @@ func (s *BudgetService) readiness(ctx context.Context) (domain.BudgetReadiness, 
 	}
 	y, haveYear := budgetYearFor(years, day)
 	if !haveYear {
-		add("budget_year", 1, false, "No active budget year holds "+day+", so no allocation can find a line.", nil)
+		starts := "starts on"
+		if out.Enforcing {
+			starts = "started on"
+		}
+		add("budget_year", 1, false, "Budget approval "+starts+" "+day+", but no active budget year covers that date. Add the year and its lines.", nil)
 	} else {
-		add("budget_year", 0, true, fmt.Sprintf("Budget year %d holds %s.", y.Year, day), nil)
+		add("budget_year", 0, true, fmt.Sprintf("Budget year %d covers %s.", y.Year, day), nil)
 		lines, err := s.lines(ctx, y.Year)
 		if err != nil {
 			return out, err
