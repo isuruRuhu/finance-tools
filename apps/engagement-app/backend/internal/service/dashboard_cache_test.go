@@ -117,11 +117,14 @@ func TestDashboardCache_DataAsOfIsLoadTime(t *testing.T) {
 // complete set for the full TTL.
 func TestDashboardCache_FailuresAndPartialSetsAreNotKeptLong(t *testing.T) {
 	f := &fakeDashboardEntity{costResp: &engagemententity.DashboardCostLines{Items: twoCostLines()}, fail: errors.New("down")}
-	svc := NewDashboardService(f, nil, nil, dashboardNow)
+	svcClock := dashboardNow()
+	svc := NewDashboardService(f, nil, nil, func() time.Time { return svcClock })
+	svc.(*dashboardService).costCache.now = func() time.Time { return svcClock }
 	if _, err := svc.TravelCosts(context.Background(), tsaPerms(), cq); err == nil {
 		t.Fatal("want an error")
 	}
 	f.fail = nil
+	svcClock = svcClock.Add(cacheIncompleteTTL) // the failure is remembered for a minute, not longer
 	if s := mustSummary(t, svc, tsaPerms(), cq); s.Kpis.Total.Value != 140 {
 		t.Errorf("after recovery total = %v: the failure was kept", s.Kpis.Total.Value)
 	}
@@ -179,6 +182,70 @@ func TestDashboardCache_ExpiryIsAlignedToTheClock(t *testing.T) {
 		got, _ := c.get(ctx, "k", func() (*costSet, error) { return second, nil })
 		return got == second
 	})
+}
+
+// While a source is down, a range is read once a minute, not once per request.
+func TestDashboardCache_SourceOutageIsNotReadOnEveryRequest(t *testing.T) {
+	f := &fakeDashboardEntity{costResp: &engagemententity.DashboardCostLines{
+		Items: twoCostLines(), Unavailable: []string{"card"},
+	}}
+	clock := dashboardNow()
+	svc := NewDashboardService(f, nil, nil, func() time.Time { return clock })
+	svc.(*dashboardService).costCache.now = func() time.Time { return clock }
+	for i := 0; i < 20; i++ {
+		if _, err := svc.TravelCosts(context.Background(), tsaPerms(), cq); err == nil {
+			t.Fatal("want an error while a source is down")
+		}
+	}
+	// Each page view asks for the current and the compare range: one read each, not twenty.
+	if f.costCalls != 2 {
+		t.Fatalf("cost lines read %d times, want 2 (one per range)", f.costCalls)
+	}
+	f.costResp.Unavailable = nil
+	clock = clock.Add(cacheIncompleteTTL)
+	if s := mustSummary(t, svc, tsaPerms(), cq); s.Kpis.Total.Value != 140 {
+		t.Errorf("after the marker ran out: total = %v, want 140", s.Kpis.Total.Value)
+	}
+}
+
+// A load that panics gives its slot back and leaves no call behind, so the key can be loaded again.
+func TestDashboardCache_PanickingLoadReleasesTheSlotAndTheKey(t *testing.T) {
+	c := newCostSetCache(4, time.Hour, nil)
+	ctx := context.Background()
+	func() {
+		defer func() {
+			if recover() == nil {
+				t.Error("the panic must reach the caller")
+			}
+		}()
+		_, _ = c.get(ctx, "k", func() (*costSet, error) { panic("boom") })
+	}()
+	if len(c.loads) != 0 || len(c.inflight) != 0 {
+		t.Fatalf("slots in use = %d, calls in flight = %d, want none", len(c.loads), len(c.inflight))
+	}
+	if got, err := c.get(ctx, "k", func() (*costSet, error) { return &costSet{}, nil }); err != nil || got == nil {
+		t.Errorf("get after the panic = %v, %v", got, err)
+	}
+}
+
+// The same in a background refresh of an expired value.
+func TestDashboardCache_PanickingRefreshReleasesTheSlot(t *testing.T) {
+	var mu sync.Mutex
+	clock := time.Date(2026, 11, 5, 9, 0, 0, 0, time.UTC)
+	c := newCostSetCache(4, time.Hour, func() time.Time { mu.Lock(); defer mu.Unlock(); return clock })
+	ctx := context.Background()
+	good := &costSet{}
+	_, _ = c.get(ctx, "k", func() (*costSet, error) { return good, nil })
+	mu.Lock()
+	clock = clock.Add(2 * time.Hour)
+	mu.Unlock()
+	if got, _ := c.get(ctx, "k", func() (*costSet, error) { panic("boom") }); got != good {
+		t.Fatal("want the old set served while the refresh runs")
+	}
+	waitFor(t, func() bool { c.mu.Lock(); defer c.mu.Unlock(); return len(c.inflight) == 0 })
+	if len(c.loads) != 0 {
+		t.Errorf("slots in use = %d, want none", len(c.loads))
+	}
 }
 
 // waitFor polls cond for up to two seconds.
@@ -349,5 +416,13 @@ func TestDashboardCache_InvalidateOnWrite(t *testing.T) {
 	<-done
 	if len(c.items) != 0 {
 		t.Error("a load that started before the clear was kept")
+	}
+}
+
+// A panic while warming the default view is logged and the warm-up goes on.
+func TestWarmTravelCosts_PanicDoesNotEscape(t *testing.T) {
+	svc := NewDashboardService(nil, nil, nil, dashboardNow).(*dashboardService)
+	if wait := svc.warmOnce(context.Background()); wait != time.Minute {
+		t.Errorf("wait = %v, want a minute after a panic", wait)
 	}
 }

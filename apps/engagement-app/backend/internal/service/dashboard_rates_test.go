@@ -93,7 +93,9 @@ func TestDashboardRates_BadRatesAreUnresolved(t *testing.T) {
 }
 
 func TestDashboardRates_BudgetLeavesSlowPairsUnresolved(t *testing.T) {
-	f := &fakeRates{rates: map[string]float64{"LKR": 300}, delay: 5 * time.Second}
+	gate := make(chan struct{})
+	defer close(gate)
+	f := &fakeRates{rates: map[string]float64{"LKR": 300}, gate: gate}
 	r := newDashboardRates(f, dashboardNow)
 	r.budget = 50 * time.Millisecond
 	start := time.Now()
@@ -104,7 +106,8 @@ func TestDashboardRates_BudgetLeavesSlowPairsUnresolved(t *testing.T) {
 }
 
 func TestDashboardRates_SlowLookupFillsCachePastBudget(t *testing.T) {
-	f := &fakeRates{rates: map[string]float64{"LKR": 300}, delay: 150 * time.Millisecond}
+	gate := make(chan struct{})
+	f := &fakeRates{rates: map[string]float64{"LKR": 300}, gate: gate}
 	r := newDashboardRates(f, dashboardNow)
 	r.budget = 20 * time.Millisecond
 	p := []ratePair{{"LKR", "2026-10-31"}}
@@ -115,10 +118,8 @@ func TestDashboardRates_SlowLookupFillsCachePastBudget(t *testing.T) {
 	if !r.isPending(p[0]) {
 		t.Error("a pair still being looked up is pending")
 	}
-	time.Sleep(400 * time.Millisecond)
-	if r.isPending(p[0]) {
-		t.Error("a settled pair is not pending")
-	}
+	close(gate)
+	waitFor(t, func() bool { return !r.isPending(p[0]) })
 	got, pending = r.resolve(context.Background(), p)
 	if got[p[0]] != 300 || pending || f.count() != 1 {
 		t.Errorf("resolve = %v pending=%v after %d calls, want 300 from cache, one call", got, pending, f.count())
@@ -243,28 +244,110 @@ func TestDashboardRates_FetchLooksAgainBeforeCallingOut(t *testing.T) {
 	}
 }
 
-// A currency the rate service keeps refusing is settled as having no rate after three refusals.
-func TestDashboardRates_CurrencyTheServiceKeepsRefusingIsSettled(t *testing.T) {
-	refuse := &apierror.UpstreamError{Service: "currency-convert-service", StatusCode: 500, Msg: "Internal Server Error"}
-	f := &fakeRates{rates: map[string]float64{"LKR": 300}, errFor: map[string]error{"JPY": refuse}}
-	r := newDashboardRates(f, dashboardNow)
-	jpy, lkr := ratePair{"JPY", "2026-10-31"}, ratePair{"LKR", "2026-10-31"}
-	ctx := context.Background()
-	for i := 0; i < dashboardRateRefusedAfter; i++ {
-		if _, unsettled := r.resolve(ctx, []ratePair{jpy}); !unsettled {
-			t.Fatalf("refusal %d: settled before any other currency was answered (could be an outage)", i+1)
+var jpyRefusal = &apierror.UpstreamError{
+	Service: "currency-convert-service", StatusCode: 500, Msg: "Internal Server Error"}
+
+// refuseRounds asks for p n times, as the retries after the failure memory do; it returns each unsettled flag.
+func refuseRounds(r *dashboardRates, p ratePair, n int, each func()) []bool {
+	var out []bool
+	for i := 0; i < n; i++ {
+		_, unsettled := r.resolve(context.Background(), []ratePair{p})
+		out = append(out, unsettled)
+		r.failed.Delete(r.key(p))
+		if each != nil {
+			each()
 		}
-		r.failed.Delete(r.key(jpy))
 	}
-	if got, unsettled := r.resolve(ctx, []ratePair{lkr}); unsettled || got[lkr] != 300 {
-		t.Fatalf("LKR = %v unsettled=%v", got, unsettled)
+	return out
+}
+
+// A currency with no known rate that the service refuses, while it answers a known-good one, settles after 3.
+func TestDashboardRates_UnsupportedCurrencySettlesAfterThreeConfirmedRefusals(t *testing.T) {
+	f := &fakeRates{rates: map[string]float64{"EUR": 0.9}, errFor: map[string]error{"JPY": jpyRefusal}}
+	r := newDashboardRates(f, dashboardNow)
+	jpy := ratePair{"JPY", "2026-10-31"}
+	got := refuseRounds(r, jpy, dashboardRateRefusedAfter, nil)
+	if want := []bool{true, true, false}; !equalBools(got, want) {
+		t.Fatalf("unsettled per refusal = %v, want %v", got, want)
 	}
-	got, unsettled := r.resolve(ctx, []ratePair{jpy, lkr})
-	if unsettled || got[lkr] != 300 {
-		t.Fatalf("after the service refused JPY again: rates %v unsettled=%v, want settled with LKR only", got, unsettled)
-	}
-	if _, ok := got[jpy]; ok || r.isPending(jpy) {
+	if r.isPending(jpy) {
 		t.Error("JPY must be settled with no rate")
+	}
+}
+
+func equalBools(a, b []bool) bool {
+	if len(a) != len(b) {
+		return false
+	}
+	for i := range a {
+		if a[i] != b[i] {
+			return false
+		}
+	}
+	return true
+}
+
+// A currency that has had rates, answering 500 now and then, is not taken as having none: 3 refusals are not enough,
+// and 10 need to span 10 minutes.
+func TestDashboardRates_KnownCurrencyNeedsManyRefusalsOverTime(t *testing.T) {
+	f := &fakeRates{rates: map[string]float64{"EUR": 0.9, "GBP": 0.8}}
+	clock := time.Date(2026, 11, 5, 9, 0, 0, 0, time.UTC)
+	r := newDashboardRates(f, func() time.Time { return clock })
+	ctx := context.Background()
+	if got, _ := r.resolve(ctx, []ratePair{{"EUR", "2026-09-30"}}); got[ratePair{"EUR", "2026-09-30"}] != 0.9 {
+		t.Fatal("EUR must resolve once, so it is a known currency")
+	}
+	f.mu.Lock()
+	f.errFor = map[string]error{"EUR": jpyRefusal}
+	f.mu.Unlock()
+	eur := ratePair{"EUR", "2026-10-31"}
+	// Ten refusals in 15 seconds: enough in number, not in time.
+	tick := func() { clock = clock.Add(time.Second) }
+	for i, unsettled := range refuseRounds(r, eur, dashboardRateRefusedAfterKnown, tick) {
+		if !unsettled {
+			t.Fatalf("refusal %d: settled a known currency too early", i+1)
+		}
+	}
+	// More, once the span has passed.
+	clock = clock.Add(dashboardRateRefusedSpan)
+	if got := refuseRounds(r, eur, 1, nil); got[0] {
+		t.Error("after 10 refusals over 10 minutes the pair must settle")
+	}
+}
+
+// After a restart with the rate table warm, the only pair missing is one the service always refuses.
+func TestDashboardRates_RefusedPairSettlesAfterAWarmStoreLoad(t *testing.T) {
+	f := &fakeRates{rates: map[string]float64{"LKR": 300}, errFor: map[string]error{"JPY": jpyRefusal}}
+	r := newDashboardRates(f, dashboardNow)
+	r.store = &fakeRateStore{kept: []engagemententity.DashboardFxRate{lkrStored}}
+	jpy := ratePair{"JPY", "2026-10-31"}
+	if got := refuseRounds(r, jpy, dashboardRateRefusedAfter, nil); got[2] {
+		t.Fatalf("unsettled per refusal = %v, want settled by the third", got)
+	}
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	probed := false
+	for _, c := range f.calls {
+		probed = probed || c == "LKR|2026-10-31"
+	}
+	if !probed {
+		t.Errorf("calls = %v, want a probe of a stored currency for the same rate date", f.calls)
+	}
+}
+
+// A refusal with a failed probe is an outage: it counts for nothing and never settles.
+func TestDashboardRates_RefusalWithFailedProbeNeverSettles(t *testing.T) {
+	f := &fakeRates{errFor: map[string]error{"JPY": jpyRefusal, "EUR": errors.New("dial tcp: timeout")}}
+	r := newDashboardRates(f, dashboardNow)
+	jpy := ratePair{"JPY", "2026-10-31"}
+	forget := func() { r.probes = map[string]probeAnswer{} }
+	for i, unsettled := range refuseRounds(r, jpy, dashboardRateRefusedAfter+3, forget) {
+		if !unsettled {
+			t.Fatalf("refusal %d: settled although the probe failed", i+1)
+		}
+	}
+	if r.refusals[r.key(jpy)] != 0 {
+		t.Error("an unconfirmed refusal must not be counted")
 	}
 }
 
@@ -335,6 +418,7 @@ func TestDashboardRates_KeptRatesAreUsedWithoutAskingNetSuite(t *testing.T) {
 	if unsettled || got[eur] != 0.9 || got[today] != 999 {
 		t.Fatalf("new rates: %v unsettled=%v", got, unsettled)
 	}
+	waitFor(t, func() bool { st.mu.Lock(); defer st.mu.Unlock(); return len(st.saved) > 0 })
 	st.mu.Lock()
 	defer st.mu.Unlock()
 	wantSaved := engagemententity.DashboardFxRate{Currency: "EUR", RateDate: "2026-09-30", Rate: 0.9}
@@ -372,60 +456,31 @@ func TestDashboardRates_FreshMonthEndIsNotFinal(t *testing.T) {
 
 var lkrStored = engagemententity.DashboardFxRate{Currency: "LKR", RateDate: "2026-10-31", Rate: 300}
 
-// After a restart the rate table is warm, and the only pair missing is one the service always refuses.
-func TestDashboardRates_RefusedPairSettlesThroughTheHealthProbe(t *testing.T) {
-	refuse := &apierror.UpstreamError{Service: "currency-convert-service", StatusCode: 500, Msg: "Internal Server Error"}
-	f := &fakeRates{rates: map[string]float64{"LKR": 300}, errFor: map[string]error{"JPY": refuse}}
-	r := newDashboardRates(f, dashboardNow)
-	r.store = &fakeRateStore{kept: []engagemententity.DashboardFxRate{lkrStored}}
-	jpy := ratePair{"JPY", "2026-10-31"}
-	ctx := context.Background()
-	for i := 1; i <= dashboardRateRefusedAfter; i++ {
-		_, unsettled := r.resolve(ctx, []ratePair{jpy})
-		if want := i < dashboardRateRefusedAfter; unsettled != want {
-			t.Fatalf("refusal %d: unsettled = %v, want %v", i, unsettled, want)
-		}
-		r.failed.Delete(r.key(jpy))
-	}
-	if r.isPending(jpy) {
-		t.Error("JPY must be settled with no rate")
-	}
-	if last := f.calls[len(f.calls)-1]; last != "LKR|"+dashboardNow().UTC().Format(dashboardDateLayout) {
-		t.Errorf("last call = %s, want the probe: a stored currency for today", last)
-	}
-}
-
-// If the probe fails too, it is an outage and nothing is settled.
-func TestDashboardRates_FailedProbeSettlesNothing(t *testing.T) {
-	refuse := &apierror.UpstreamError{Service: "currency-convert-service", StatusCode: 500, Msg: "Internal Server Error"}
-	f := &fakeRates{errFor: map[string]error{"JPY": refuse, "LKR": errors.New("dial tcp: timeout")}}
-	r := newDashboardRates(f, dashboardNow)
-	r.store = &fakeRateStore{kept: []engagemententity.DashboardFxRate{lkrStored}}
-	jpy := ratePair{"JPY", "2026-10-31"}
-	for i := 1; i <= dashboardRateRefusedAfter+1; i++ {
-		if _, unsettled := r.resolve(context.Background(), []ratePair{jpy}); !unsettled {
-			t.Fatalf("refusal %d: settled although the probe failed", i)
-		}
-		r.failed.Delete(r.key(jpy))
-		r.probed = time.Time{}
-	}
-}
-
-// A second caller does not wait for a store read that is already running.
-func TestDashboardRates_StoreLoadDoesNotBlockOtherCallers(t *testing.T) {
+// A slow rate store holds nobody past their budget; the lookups go to NetSuite meanwhile.
+func TestDashboardRates_SlowStoreDoesNotExceedTheBudget(t *testing.T) {
 	release := make(chan struct{})
-	r := newDashboardRates(&fakeRates{}, dashboardNow)
+	defer close(release)
+	r := newDashboardRates(&fakeRates{rates: map[string]float64{"LKR": 300}}, dashboardNow)
 	r.store = &blockingRateStore{release: release}
-	go r.loadStored(context.Background())
-	time.Sleep(50 * time.Millisecond)
-	done := make(chan struct{})
-	go func() { r.loadStored(context.Background()); close(done) }()
-	select {
-	case <-done:
-	case <-time.After(2 * time.Second):
-		t.Fatal("a caller waited for the running store read")
+	r.budget = 50 * time.Millisecond
+	p := ratePair{"LKR", "2026-10-31"}
+	start := time.Now()
+	got, unsettled := r.resolve(context.Background(), []ratePair{p})
+	if d := time.Since(start); d > 2*time.Second {
+		t.Fatalf("resolve took %v with the store blocked, want about the budget", d)
 	}
-	close(release)
+	if unsettled && got[p] == 0 {
+		waitFor(t, func() bool { return !r.isPending(p) })
+	}
+	if v, _ := r.answer(p); v != 300 {
+		t.Errorf("rate = %v, want 300 from NetSuite", v)
+	}
+	r.storeMu.Lock()
+	running := r.storeDone != nil
+	r.storeMu.Unlock()
+	if !running {
+		t.Error("the store read must still be running in the background")
+	}
 }
 
 type blockingRateStore struct{ release chan struct{} }

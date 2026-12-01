@@ -76,7 +76,12 @@ type loadCache[V any] struct {
 	gen      uint64   // bumped by clear; a load that started before it is not kept
 	inflight map[string]*cacheCall[V]
 	loads    chan struct{}
+	// failedUntil is when a key's recent load found a source down; until then it is not read again.
+	failedUntil map[string]time.Time
 }
+
+// errCacheLoadPanicked is what callers that joined a load get when it panicked.
+var errCacheLoadPanicked = errors.New("the cache load panicked")
 
 type cacheEntry[V any] struct {
 	val     V
@@ -116,7 +121,7 @@ func newLoadCache[V any](size int, ttl time.Duration, maxLoads int, now func() t
 	return &loadCache[V]{
 		size: size, ttl: ttl, now: now,
 		items: map[string]*cacheEntry[V]{}, inflight: map[string]*cacheCall[V]{},
-		loads: make(chan struct{}, maxLoads),
+		loads: make(chan struct{}, maxLoads), failedUntil: map[string]time.Time{},
 	}
 }
 
@@ -152,7 +157,34 @@ func (c *loadCache[V]) clear() {
 	c.order, c.total = nil, 0
 	c.gen++
 	c.inflight = map[string]*cacheCall[V]{}
+	c.failedUntil = map[string]time.Time{}
 	c.mu.Unlock()
+}
+
+// markFailed makes key skip reads for cacheIncompleteTTL, unless a clear happened since generation gen.
+func (c *loadCache[V]) markFailed(key string, gen uint64) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if gen == c.gen {
+		c.failedUntil[key] = c.now().Add(cacheIncompleteTTL)
+	}
+}
+
+// recentlyFailed reports whether key's last load found a source down less than cacheIncompleteTTL ago.
+func (c *loadCache[V]) recentlyFailed(key string) bool {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return c.failedLocked(key)
+}
+
+// failedLocked is recentlyFailed with mu held; it drops a marker that has run out.
+func (c *loadCache[V]) failedLocked(key string) bool {
+	until, ok := c.failedUntil[key]
+	if ok && !c.now().Before(until) {
+		delete(c.failedUntil, key)
+		return false
+	}
+	return ok
 }
 
 // acquire waits for one of the read slots until ctx ends. Every read from the
@@ -187,7 +219,7 @@ func (c *loadCache[V]) get(ctx context.Context, key string, load func() (V, erro
 			}
 			if c.usable != nil {
 				c.touch(key)
-				if _, busy := c.inflight[key]; !busy {
+				if _, busy := c.inflight[key]; !busy && !c.failedLocked(key) {
 					call := &cacheCall[V]{done: make(chan struct{})}
 					c.inflight[key] = call
 					go c.refresh(key, call, c.gen, load)
@@ -225,8 +257,7 @@ func (c *loadCache[V]) get(ctx context.Context, key string, load func() (V, erro
 			close(call.done)
 			return zero, err
 		}
-		call.val, call.err = load()
-		c.release()
+		c.run(key, call, load)
 
 		c.mu.Lock()
 		if c.inflight[key] == call {
@@ -241,11 +272,35 @@ func (c *loadCache[V]) get(ctx context.Context, key string, load func() (V, erro
 	}
 }
 
+// run runs load holding a read slot. If load panics, the slot is given back, the call is removed and
+// closed with an error so joiners do not wait forever, and the panic goes on.
+func (c *loadCache[V]) run(key string, call *cacheCall[V], load func() (V, error)) {
+	done := false
+	defer func() {
+		if done {
+			return
+		}
+		c.mu.Lock()
+		if c.inflight[key] == call {
+			delete(c.inflight, key)
+		}
+		c.mu.Unlock()
+		call.err = errCacheLoadPanicked
+		close(call.done)
+	}()
+	func() {
+		defer c.release()
+		call.val, call.err = load()
+	}()
+	done = true
+}
+
 // refresh reloads key in the background; a failed or unusable load keeps the old value.
 func (c *loadCache[V]) refresh(key string, call *cacheCall[V], gen uint64, load func() (V, error)) {
 	defer func() {
 		if rec := recover(); rec != nil {
 			slog.Error("dashboard cache refresh panicked", "panic", rec)
+			call.err = errCacheLoadPanicked
 		}
 		c.mu.Lock()
 		if c.inflight[key] == call {
@@ -254,9 +309,11 @@ func (c *loadCache[V]) refresh(key string, call *cacheCall[V], gen uint64, load 
 		c.mu.Unlock()
 		close(call.done)
 	}()
-	c.loads <- struct{}{}
-	call.val, call.err = load()
-	c.release()
+	func() {
+		c.loads <- struct{}{}
+		defer c.release()
+		call.val, call.err = load()
+	}()
 	if call.err != nil {
 		var prep *apierror.PreparingError
 		if errors.As(call.err, &prep) {

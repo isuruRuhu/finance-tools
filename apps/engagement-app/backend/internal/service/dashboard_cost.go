@@ -18,6 +18,7 @@ package service
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"log/slog"
 	"math"
@@ -131,6 +132,10 @@ func (s *dashboardService) costSetFor(ctx context.Context, from, to string) (*co
 		if s.preparing(key) {
 			return nil, errCostPreparing
 		}
+		// A source was down a moment ago: do not repeat the heavy read for every request.
+		if s.costCache.recentlyFailed(key) {
+			return nil, errCostSourceDown
+		}
 		// The load is shared with every caller that joined this key, so one caller leaving must not cancel it.
 		lctx := context.WithoutCancel(ctx)
 		gen := s.costCache.generation()
@@ -138,9 +143,16 @@ func (s *dashboardService) costSetFor(ctx context.Context, from, to string) (*co
 		defer cancel()
 		res, err := s.entity.DashboardCostLines(ectx, engagemententity.DashboardCostLinesFilter{From: from, To: to})
 		if err != nil {
+			var up *apierror.UpstreamError
+			if !(errors.As(err, &up) && up.ClientError()) {
+				s.costCache.markFailed(key, gen)
+			}
 			return nil, err
 		}
 		set := s.buildCostSet(lctx, res)
+		if len(set.failed) > 0 {
+			s.costCache.markFailed(key, gen)
+		}
 		if set.ratesPending && len(set.failed) == 0 {
 			s.finishInBackground(lctx, key, res, gen)
 		}
@@ -221,21 +233,7 @@ func (s *dashboardService) WarmTravelCosts(ctx context.Context) {
 	}
 	go func() {
 		for {
-			today := s.today()
-			from := time.Date(today.Year(), 1, 1, 0, 0, 0, 0, time.UTC)
-			for _, p := range []costPeriod{{from, today}, {shiftYear(from), shiftYear(today)}} {
-				f, t := p.strings()
-				if _, err := s.costSetFor(ctx, f, t); err != nil && ctx.Err() == nil {
-					slog.InfoContext(ctx, "travel costs warm-up: not ready yet", "from", f, "to", t, "reason", err.Error())
-				}
-			}
-			now := s.now()
-			wait := now.Truncate(s.cacheTTL).Add(s.cacheTTL).Sub(now) + 2*time.Second
-			f, t := costPeriod{from, today}.strings()
-			pf, pt := costPeriod{shiftYear(from), shiftYear(today)}.strings()
-			if !s.costCache.has(f+"|"+t) || !s.costCache.has(pf+"|"+pt) {
-				wait = min(wait, time.Minute)
-			}
+			wait := s.warmOnce(ctx)
 			select {
 			case <-time.After(wait):
 			case <-ctx.Done():
@@ -243,6 +241,32 @@ func (s *dashboardService) WarmTravelCosts(ctx context.Context) {
 			}
 		}
 	}()
+}
+
+// warmOnce prepares the default view once and returns how long to wait before the next one. A panic is logged.
+func (s *dashboardService) warmOnce(ctx context.Context) (wait time.Duration) {
+	defer func() {
+		if rec := recover(); rec != nil {
+			slog.ErrorContext(ctx, "travel costs warm-up panicked", "panic", rec)
+			wait = time.Minute
+		}
+	}()
+	today := s.today()
+	from := time.Date(today.Year(), 1, 1, 0, 0, 0, 0, time.UTC)
+	for _, p := range []costPeriod{{from, today}, {shiftYear(from), shiftYear(today)}} {
+		f, t := p.strings()
+		if _, err := s.costSetFor(ctx, f, t); err != nil && ctx.Err() == nil {
+			slog.InfoContext(ctx, "travel costs warm-up: not ready yet", "from", f, "to", t, "reason", err.Error())
+		}
+	}
+	now := s.now()
+	wait = now.Truncate(s.cacheTTL).Add(s.cacheTTL).Sub(now) + 2*time.Second
+	f, t := costPeriod{from, today}.strings()
+	pf, pt := costPeriod{shiftYear(from), shiftYear(today)}.strings()
+	if !s.costCache.has(f+"|"+t) || !s.costCache.has(pf+"|"+pt) {
+		wait = min(wait, time.Minute)
+	}
+	return wait
 }
 
 // buildCostSet turns the entity's cost lines into costLines: traveller names

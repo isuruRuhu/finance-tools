@@ -547,16 +547,25 @@ type fakeRates struct {
 	errFor map[string]error
 	calls  []string
 	delay  time.Duration
+	// gate, when set, holds every lookup until the test closes it.
+	gate chan struct{}
 }
 
 func (f *fakeRates) Rates(ctx context.Context, base, date string) (map[string]float64, error) {
 	f.mu.Lock()
 	f.calls = append(f.calls, base+"|"+date)
-	delay, fail := f.delay, f.err
+	delay, fail, gate := f.delay, f.err, f.gate
 	if e := f.errFor[base]; e != nil {
 		fail = e
 	}
 	f.mu.Unlock()
+	if gate != nil {
+		select {
+		case <-gate:
+		case <-ctx.Done():
+			return nil, ctx.Err()
+		}
+	}
 	if delay > 0 {
 		select {
 		case <-time.After(delay):

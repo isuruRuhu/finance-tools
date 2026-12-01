@@ -44,11 +44,15 @@ const (
 	dashboardRateStoreBudget = 10 * time.Second
 	dashboardRateCurrentTTL  = time.Hour
 	dashboardRateFailedTTL   = 30 * time.Second
-	// After this many refusals in a row, while other currencies are answered, the pair is taken as having no rate.
-	dashboardRateRefusedAfter = 3
-	dashboardRateRefusedTTL   = 6 * time.Hour
-	dashboardRateBudget       = 8 * time.Second
-	dashboardRateParallel     = 8
+	// A refusal counts only when a known-good currency is answered right after it. A currency with no known rate
+	// is taken as having none after this many counted refusals in a row; one with known rates (so more likely an
+	// outage) needs dashboardRateRefusedAfterKnown, spread over at least dashboardRateRefusedSpan.
+	dashboardRateRefusedAfter      = 3
+	dashboardRateRefusedAfterKnown = 10
+	dashboardRateRefusedSpan       = 10 * time.Minute
+	dashboardRateRefusedTTL        = 6 * time.Hour
+	dashboardRateBudget            = 8 * time.Second
+	dashboardRateParallel          = 8
 	// A lookup runs past the request budget: at most this long for the call,
 	// and at most this long waiting for a free slot.
 	dashboardRateLookupTimeout = 30 * time.Second
@@ -100,16 +104,17 @@ type dashboardRates struct {
 	failed   *cache.Cache[string, struct{}]
 	refused  *cache.Cache[string, struct{}] // pairs the service keeps refusing: settled, no rate
 	mu       sync.Mutex
-	refusals map[string]int       // refusals in a row per pair
-	firstBad map[string]time.Time // when each pair was first refused
-	lastGood time.Time            // when the service last gave any rate
-	goodPair ratePair             // a pair the service answered, for the health probe
-	probed   time.Time            // when the health probe last ran
+	refusals map[string]int       // counted refusals in a row per pair
+	firstBad map[string]time.Time // when each pair was first refused (counted)
+	goodCur  map[string]bool      // currencies with a positive rate known
+	goodLast string               // the latest of them, for the health probe
+	probes   map[string]probeAnswer
 
 	store       dashboardRateStore
 	storeMu     sync.Mutex
-	storeLoaded atomic.Bool // the kept rates were read into past
-	storeTried  time.Time   // when the store was last asked and failed
+	storeLoaded atomic.Bool   // the kept rates were read into past
+	storeTried  time.Time     // when the store was last asked and failed
+	storeDone   chan struct{} // closed when the read that is running ends; nil when none is
 	inflight    map[string]chan struct{}
 	queued      map[string]chan struct{} // background lookups, closed when each ends
 	sem         chan struct{}            // bounds lookups running at once
@@ -128,6 +133,7 @@ func newDashboardRates(conv FinanceCurrencyConverter, now func() time.Time) *das
 		failed:   cache.New[string, struct{}](dashboardRateFailedTTL),
 		refused:  cache.New[string, struct{}](dashboardRateRefusedTTL),
 		refusals: map[string]int{}, firstBad: map[string]time.Time{},
+		goodCur: map[string]bool{}, probes: map[string]probeAnswer{},
 		inflight: map[string]chan struct{}{},
 		queued:   map[string]chan struct{}{},
 		sem:      make(chan struct{}, dashboardRateParallel),
@@ -177,23 +183,53 @@ func (r *dashboardRates) final(p ratePair) bool {
 	return p.Date <= now.AddDate(0, 0, -dashboardRateSettleDays).Format(dashboardDateLayout)
 }
 
-// loadStored reads the kept rates into the past cache once; a failed read is retried later.
-func (r *dashboardRates) loadStored(ctx context.Context) {
-	if r.store == nil {
-		return
+var closedChan = func() chan struct{} { c := make(chan struct{}); close(c); return c }()
+
+// hydrating makes sure the kept rates are being read into past, in one background read at a time, and returns a
+// channel that closes when it ends. A failed read is not retried for dashboardRateStoreRetry; a caller that gets a
+// closed channel just goes on without them.
+func (r *dashboardRates) hydrating(ctx context.Context) <-chan struct{} {
+	if r.store == nil || r.storeLoaded.Load() {
+		return closedChan
 	}
-	if r.storeLoaded.Load() || !r.storeMu.TryLock() {
-		return // loaded, or another caller is loading it now
-	}
+	r.storeMu.Lock()
 	defer r.storeMu.Unlock()
-	if r.storeLoaded.Load() || (!r.storeTried.IsZero() && time.Since(r.storeTried) < dashboardRateStoreRetry) {
-		return
+	if r.storeLoaded.Load() {
+		return closedChan
 	}
-	lctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), dashboardRateStoreBudget)
+	if r.storeDone != nil {
+		return r.storeDone
+	}
+	if !r.storeTried.IsZero() && time.Since(r.storeTried) < dashboardRateStoreRetry {
+		return closedChan
+	}
+	done := make(chan struct{})
+	r.storeDone = done
+	lctx := context.WithoutCancel(ctx)
+	go func() {
+		defer func() {
+			if rec := recover(); rec != nil {
+				slog.ErrorContext(lctx, "dashboard rates: reading the kept rates panicked", "panic", rec)
+			}
+			r.storeMu.Lock()
+			r.storeDone = nil
+			r.storeMu.Unlock()
+			close(done)
+		}()
+		r.hydrate(lctx)
+	}()
+	return done
+}
+
+// hydrate reads the kept rates into the past cache.
+func (r *dashboardRates) hydrate(ctx context.Context) {
+	lctx, cancel := context.WithTimeout(ctx, dashboardRateStoreBudget)
 	defer cancel()
 	kept, err := r.store.DashboardFxRates(lctx)
 	if err != nil {
+		r.storeMu.Lock()
 		r.storeTried = time.Now()
+		r.storeMu.Unlock()
 		slog.WarnContext(ctx, "dashboard rates: the kept rates could not be read, asking NetSuite instead", "err", err)
 		return
 	}
@@ -206,19 +242,28 @@ func (r *dashboardRates) loadStored(ctx context.Context) {
 		if _, ok := r.past.Get(r.key(p)); !ok {
 			r.past.Set(r.key(p), k.Rate)
 			n++
-			r.mu.Lock()
-			if r.goodPair == (ratePair{}) {
-				r.goodPair = p
-			}
-			r.mu.Unlock()
 		}
+		r.known(p.Currency)
 	}
 	r.storeLoaded.Store(true)
 	slog.InfoContext(ctx, "dashboard rates: kept rates loaded", "rates", n)
 }
 
+// known notes that cur has a positive rate.
+func (r *dashboardRates) known(cur string) {
+	r.mu.Lock()
+	r.goodCur[cur] = true
+	r.goodLast = cur
+	r.mu.Unlock()
+}
+
 // keep stores one settled rate (v > 0) of a past month.
 func (r *dashboardRates) keep(ctx context.Context, p ratePair, v float64) {
+	defer func() {
+		if rec := recover(); rec != nil {
+			slog.ErrorContext(ctx, "dashboard rates: keeping a rate panicked", "panic", rec)
+		}
+	}()
 	if r.store == nil || !r.final(p) {
 		return
 	}
@@ -247,7 +292,14 @@ func (r *dashboardRates) resolveWithin(ctx context.Context, pairs []ratePair, bu
 	if r == nil || r.conv == nil {
 		return out, false
 	}
-	r.loadStored(ctx)
+	start := time.Now()
+	bctx, cancel := context.WithTimeout(ctx, budget)
+	defer cancel()
+	// The kept rates are read in the background; wait for them only within the budget.
+	select {
+	case <-r.hydrating(ctx):
+	case <-bctx.Done():
+	}
 	var todo []ratePair
 	unsettled := false
 	seen := map[ratePair]bool{}
@@ -272,13 +324,10 @@ func (r *dashboardRates) resolveWithin(ctx context.Context, pairs []ratePair, bu
 		return out, unsettled
 	}
 
-	start := time.Now()
 	waits := make([]chan struct{}, len(todo))
 	for i, p := range todo {
 		waits[i] = r.start(ctx, p)
 	}
-	bctx, cancel := context.WithTimeout(ctx, budget)
-	defer cancel()
 wait:
 	for _, ch := range waits {
 		select {
@@ -431,8 +480,6 @@ func (r *dashboardRates) fetch(ctx context.Context, p ratePair) (float64, bool) 
 		return 0, false
 	}
 	r.mu.Lock()
-	r.lastGood = time.Now()
-	r.goodPair = p
 	delete(r.refusals, k)
 	delete(r.firstBad, k)
 	r.mu.Unlock()
@@ -444,54 +491,69 @@ func (r *dashboardRates) fetch(ctx context.Context, p ratePair) (float64, bool) 
 		return 0, false
 	}
 	r.cacheFor(p).Set(k, v)
-	r.keep(ctx, p, v)
+	r.known(p.Currency)
+	// Saved on its own, so a slow rate store never holds back the requests waiting for this rate.
+	go r.keep(ctx, p, v)
 	return v, true
 }
 
-// refusedForGood counts a refusal of pair k and reports whether it is now taken as having no rate.
-// It needs proof the service is up: a rate given since the first refusal, or a passing health probe.
+// refusedForGood counts a refusal of pair k and reports whether it is now taken as having no rate. A refusal
+// counts only if a known-good currency is answered for the same date right after it; otherwise it may be an outage
+// and counts for nothing.
 func (r *dashboardRates) refusedForGood(ctx context.Context, p ratePair, k string) bool {
-	r.mu.Lock()
-	if r.refusals[k] == 0 {
-		r.firstBad[k] = time.Now()
-	}
-	r.refusals[k]++
-	enough := r.refusals[k] >= dashboardRateRefusedAfter
-	healthy := r.lastGood.After(r.firstBad[k])
-	r.mu.Unlock()
-	if !enough || (!healthy && !r.probe(ctx, p)) {
+	if !r.serviceUp(ctx, p) {
 		return false
 	}
 	r.mu.Lock()
 	defer r.mu.Unlock()
+	now := r.now()
+	if r.refusals[k] == 0 {
+		r.firstBad[k] = now
+	}
+	r.refusals[k]++
+	need, span := dashboardRateRefusedAfter, time.Duration(0)
+	if r.goodCur[p.Currency] {
+		need, span = dashboardRateRefusedAfterKnown, dashboardRateRefusedSpan
+	}
+	if r.refusals[k] < need || now.Sub(r.firstBad[k]) < span {
+		return false
+	}
 	delete(r.refusals, k)
 	delete(r.firstBad, k)
 	return true
 }
 
-// probe looks up a currency known to work, for today, to tell an outage from a refused pair; at most once per
-// dashboardRateFailedTTL. A usable USD answer shows the service is up.
-func (r *dashboardRates) probe(ctx context.Context, refused ratePair) bool {
+type probeAnswer struct {
+	at time.Time
+	ok bool
+}
+
+// serviceUp looks up a currency known to work for p's rate date, straight from the rate service, and reports
+// whether it answered with a usable USD rate. The answer for a date is reused for dashboardRateFailedTTL.
+func (r *dashboardRates) serviceUp(ctx context.Context, p ratePair) bool {
 	r.mu.Lock()
-	if !r.probed.IsZero() && time.Since(r.probed) < dashboardRateFailedTTL {
+	if a, ok := r.probes[p.Date]; ok && time.Since(a.at) < dashboardRateFailedTTL {
 		r.mu.Unlock()
-		return false
+		return a.ok
 	}
-	r.probed = time.Now()
-	cur := r.goodPair.Currency
-	if cur == "" || cur == refused.Currency {
+	cur := r.goodLast
+	if cur == "" || cur == p.Currency {
 		cur = "EUR"
+		if p.Currency == "EUR" {
+			cur = "GBP"
+		}
 	}
 	r.mu.Unlock()
-	rates, err := r.conv.Rates(ctx, cur, r.now().UTC().Format(dashboardDateLayout))
-	v, ok := rates["USD"]
-	if err != nil || !ok || v <= 0 || math.IsNaN(v) || math.IsInf(v, 0) {
+	rates, err := r.conv.Rates(ctx, cur, p.Date)
+	if ctx.Err() != nil {
 		return false
 	}
+	v, ok := rates["USD"]
+	up := err == nil && ok && v > 0 && !math.IsNaN(v) && !math.IsInf(v, 0)
 	r.mu.Lock()
-	r.lastGood = time.Now()
+	r.probes[p.Date] = probeAnswer{time.Now(), up}
 	r.mu.Unlock()
-	return true
+	return up
 }
 
 // dashboardUSD is one amount in USD with how it was got. USD is already

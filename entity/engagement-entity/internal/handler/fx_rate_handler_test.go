@@ -69,9 +69,11 @@ func TestFxRates_SaveRejectsBadRates(t *testing.T) {
 		`{"items":[{"currency":"L","rateDate":"2026-10-31","rate":1}]}`,
 		`{"items":[{"currency":"LKR","rateDate":"2026-10-31","rate":-1}]}`,
 		`{"items":[{"currency":"LKR","rateDate":"2026-10-31","rate":0}]}`,
-		`{"items":[{"currency":"LKR","rateDate":"2026-10-30","rate":1}]}`, // not a month end
-		`{"items":[{"currency":"LKR","rateDate":"2026-11-30","rate":1}]}`, // the current month
-		`{"items":[{"currency":"LKR","rateDate":"2026-12-31","rate":1}]}`, // a later month
+		`{"items":[{"currency":"LKR","rateDate":"2026-10-31"}]}`,             // no rate
+		`{"items":[{"currency":"LKR","rateDate":"2026-10-31","rate":null}]}`, // null rate
+		`{"items":[{"currency":"LKR","rateDate":"2026-10-30","rate":1}]}`,    // not a month end
+		`{"items":[{"currency":"LKR","rateDate":"2026-11-30","rate":1}]}`,    // the current month
+		`{"items":[{"currency":"LKR","rateDate":"2026-12-31","rate":1}]}`,    // a later month
 	} {
 		repo := &fakeFxRepo{}
 		w := httptest.NewRecorder()

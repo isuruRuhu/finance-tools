@@ -311,12 +311,15 @@ func TestTravelCosts_FailedSourcesAndTruncation(t *testing.T) {
 		Items:       []engagemententity.DashboardCostEntry{entry("INV-1", "invoice", "T1", "2026-10-01", "USD", 10)},
 		Unavailable: []string{"card", "claim"}, Truncated: []string{"invoice"},
 	}}
-	svc := NewDashboardService(f, nil, nil, dashboardNow)
+	clock := dashboardNow()
+	svc := NewDashboardService(f, nil, nil, func() time.Time { return clock })
+	svc.(*dashboardService).costCache.now = func() time.Time { return clock }
 	var sue *apierror.ServiceUnavailableError
 	if _, err := svc.TravelCosts(context.Background(), finPerms(39, 41), cq); !errors.As(err, &sue) {
 		t.Fatalf("with a source down: err = %v, want 503 and no figures", err)
 	}
 	f.costResp.Unavailable = nil
+	clock = clock.Add(cacheIncompleteTTL)
 	s := mustSummary(t, svc, finPerms(39, 41), cq)
 	if len(s.FailedSources) != 0 || !s.Truncated || s.Kpis.Total.Value != 10 {
 		t.Errorf("failedSources %v truncated %v total %v", s.FailedSources, s.Truncated, s.Kpis.Total.Value)
@@ -329,7 +332,8 @@ func TestTravelCosts_NoTotalUntilEveryRateHasArrived(t *testing.T) {
 		entry("INV-1", "invoice", "T1", "2026-10-01", "USD", 10),
 		entry("INV-2", "invoice", "T2", "2026-10-02", "LKR", 3000),
 	}}}
-	rates := &fakeRates{rates: map[string]float64{"LKR": 300}, delay: 250 * time.Millisecond}
+	gate := make(chan struct{})
+	rates := &fakeRates{rates: map[string]float64{"LKR": 300}, gate: gate}
 	svc := NewDashboardService(f, nil, rates, dashboardNow).(*dashboardService)
 	svc.rates.budget = 20 * time.Millisecond
 	q := CostQuery{From: "2026-01-01", To: "2026-11-05"}
@@ -344,6 +348,7 @@ func TestTravelCosts_NoTotalUntilEveryRateHasArrived(t *testing.T) {
 	if f.costCalls != 1 {
 		t.Errorf("cost lines read %d times while preparing, want 1", f.costCalls)
 	}
+	close(gate)
 	var got *domain.TravelCostSummary
 	waitFor(t, func() bool {
 		got, err = svc.TravelCosts(context.Background(), finPerms(39, 41), q)

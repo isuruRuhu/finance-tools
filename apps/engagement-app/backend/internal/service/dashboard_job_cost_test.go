@@ -105,7 +105,9 @@ func TestJobCostSummary_EqualsTravelCostsFilteredToTheJob(t *testing.T) {
 func TestJobCostSummary_UnsettledRateAnswersPreparingAtOnce(t *testing.T) {
 	svc, _ := jobCostFixture(jobCostLines())
 	ds := svc.(*dashboardService)
-	ds.rates.conv = &fakeRates{rates: map[string]float64{"LKR": 300}, delay: 5 * time.Second}
+	gate := make(chan struct{})
+	defer close(gate)
+	ds.rates.conv = &fakeRates{rates: map[string]float64{"LKR": 300}, gate: gate}
 	ds.rates.budget = 20 * time.Millisecond
 	start := time.Now()
 	got, err := svc.JobCostSummary(context.Background(), jobCostFullPerms(), jobCostTrip)

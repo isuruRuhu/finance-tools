@@ -17,9 +17,11 @@
 package repository
 
 import (
+	"cmp"
 	"context"
 	"database/sql"
 	"fmt"
+	"slices"
 	"strings"
 )
 
@@ -68,6 +70,11 @@ func (r *fxRateRepo) Save(ctx context.Context, rates []FxRate) error {
 	if len(rates) == 0 {
 		return nil
 	}
+	// A fixed order keeps two replicas saving overlapping batches from locking rows in opposite orders.
+	rates = slices.Clone(rates)
+	slices.SortFunc(rates, func(a, b FxRate) int {
+		return cmp.Or(strings.Compare(a.Currency, b.Currency), strings.Compare(a.RateDate, b.RateDate))
+	})
 	args := make([]any, 0, len(rates)*3)
 	for _, f := range rates {
 		args = append(args, f.Currency, f.RateDate, f.Rate)
