@@ -707,10 +707,8 @@ func (s *allocationService) toAllocationWith(ctx context.Context, p domain.Perms
 	// The trip shown is the one just created, else the latest open one,
 	// else the latest (rows come ordered by job number).
 	job, latest := "", ""
-	approval := map[string]string{}
 	for _, t := range a.TravelRequests {
 		latest = t.JobNumber
-		approval[t.JobNumber] = allocStr(t.ApprovalStatus)
 		if allocStr(t.Status) != "Cancelled" {
 			job = t.JobNumber
 		}
@@ -723,10 +721,6 @@ func (s *allocationService) toAllocationWith(ctx context.Context, p domain.Perms
 	}
 	if job != "" {
 		out.TravelRequest = &domain.AllocationTravelRequest{JobNumber: job, CanOpen: allocSeesTravel(p)}
-		if s.d.Budgets != nil {
-			st := approval[job]
-			out.TravelRequest.BudgetApproval = st
-		}
 	}
 	if s.d.Budgets != nil && a.Budget != nil {
 		if rowBudget == nil {

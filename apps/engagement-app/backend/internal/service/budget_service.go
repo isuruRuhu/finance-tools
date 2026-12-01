@@ -60,9 +60,6 @@ type BudgetOptions struct {
 	AllocationsGroup string
 	// CacheTTL is how long the summary and reference data are kept; 0 keeps nothing.
 	CacheTTL time.Duration
-	// ExpenseOptional (BUDGET_EXPENSE_OPTIONAL, default false) lets a decision go ahead when the
-	// expense app's processed costs could not be read, on a spent figure that is then too low.
-	ExpenseOptional bool
 	// RateWarmWithin is how long the background warm-up of missing rates keeps retrying (default one minute).
 	RateWarmWithin time.Duration
 	Now            func() time.Time
@@ -934,8 +931,7 @@ func (s *BudgetService) buildSummaryWith(ctx context.Context, y engagemententity
 		a.trips++
 		a.unconverted += unconvertedJobs[job]
 		a.pairs = append(a.pairs, unconvertedPairs[job]...)
-		approved := t.ApprovalStatus == nil || *t.ApprovalStatus == domain.BudgetApprovalApproved
-		if approved && t.Status != domain.TravelStatusCompleted {
+		if t.Status != domain.TravelStatusCompleted {
 			usd, _, _ := typ.forCountry(budgetCountry(t.Country))
 			if left := usd - cost; left > 0 {
 				a.open++
@@ -1058,8 +1054,7 @@ func (s *BudgetService) viewOf(ctx context.Context, p domain.Perms,
 		}
 		return &domain.BudgetLineRef{LineID: *id, Name: names[*id]}
 	}
-	return &domain.TripBudgetView{JobNumber: tb.JobNumber, Year: year, Line: ref(tb.BudgetLineID),
-		Approval: approvalView(tb)}
+	return &domain.TripBudgetView{JobNumber: tb.JobNumber, Year: year, Line: ref(tb.BudgetLineID)}
 }
 
 // TripView is the budget of a trip for people who may see or set budget lines.

@@ -1190,7 +1190,7 @@ paths:
         - { name: clearanceStatus, in: query, schema: { type: array, items: { $ref: '#/components/schemas/ClearanceStatus' } } }
         - { name: consultant, in: query, schema: { type: array, items: { type: string } } }
         - { name: allocationType, in: query, schema: { type: array, items: { type: string } } }
-        - { name: budget, in: query, description: 'Budget filter, only while BUDGETS_ENABLED and for callers who may view budgets, else ignored. Any of notSet, pending, approved, rejected, noApproval.', schema: { type: array, items: { type: string, enum: [notSet, pending, approved, rejected, noApproval] } } }
+        - { name: budget, in: query, description: 'Budget filter, only while BUDGETS_ENABLED and for callers who may view budgets, else ignored. Any of notSet (no line), pending or rejected (the allocation''s budget); a trip exists only once its budget is decided.', schema: { type: array, items: { type: string, enum: [notSet, pending, rejected] } } }
         - { name: travelRequired, in: query, schema: { type: boolean } }
         - { name: startFrom, in: query, schema: { type: string, format: date } }
         - { name: endTo, in: query, schema: { type: string, format: date } }
@@ -1461,7 +1461,7 @@ paths:
         - { name: country, in: query, schema: { type: array, items: { type: string } } }
         - { name: agency, in: query, schema: { type: array, items: { type: string } } }
         - { name: status, in: query, schema: { type: array, items: { $ref: '#/components/schemas/TravelStatus' } } }
-        - { name: budget, in: query, description: 'Budget filter, only while BUDGETS_ENABLED and for callers who may view budgets, else ignored. Any of notSet, pending, approved, rejected, noApproval.', schema: { type: array, items: { type: string, enum: [notSet, pending, approved, rejected, noApproval] } } }
+        - { name: budget, in: query, description: 'Budget filter, only while BUDGETS_ENABLED and for callers who may view budgets, else ignored. Any of notSet (no line), pending or rejected (the allocation''s budget); a trip exists only once its budget is decided.', schema: { type: array, items: { type: string, enum: [notSet, pending, rejected] } } }
         - { name: startFrom, in: query, schema: { type: string, format: date } }
         - { name: endTo, in: query, schema: { type: string, format: date } }
         - name: sort
@@ -4052,7 +4052,7 @@ components:
             comments: { type: string, nullable: true }
             allocations:
               type: array
-              description: Scope-filtered. In `consultants` scope only consultant and dates are set. Each row carries `budget` (the same row budget view as GET /allocations, while its trip does not exist yet or has no line) and `travelRequest.budgetApproval`, only while travel budgets are on.
+              description: Scope-filtered. In `consultants` scope only consultant and dates are set. Each row carries `budget` (the same row budget view as GET /allocations, while its trip does not exist yet or has no line) only while travel budgets are on.
               items: { $ref: '#/components/schemas/Allocation' }
             cascadePreview:
               type: object
@@ -4147,7 +4147,6 @@ components:
           properties:
             jobNumber: { type: string }
             canOpen: { type: boolean }
-            budgetApproval: { type: string, enum: [Pending, Approved, Rejected], description: 'Only when BUDGETS_ENABLED and the trip needs approval.' }
         budget:
           type: object
           nullable: true
@@ -4769,10 +4768,6 @@ components:
         jobNumber: { type: string }
         year: { type: integer, nullable: true }
         line: { allOf: [{ $ref: '#/components/schemas/BudgetLineRef' }], nullable: true }
-        approval:
-          allOf: [{ $ref: '#/components/schemas/BudgetApprovalView' }]
-          nullable: true
-          description: 'The owners'' approval. null when the trip needs none (UI: Awaiting Budget Approval, Budget Approved, Budget Rejected).'
     AllocationBudgetView:
       description: 'The TripBudgetView keys, plus the state of the allocation''s budget decision. jobNumber is empty until the trip is created.'
       allOf:
@@ -4782,6 +4777,10 @@ components:
             allocationId: { type: string }
             state: { type: string, enum: [NotRequired, Preparing, NoLine, PendingApproval, PendingLeadership, Approved, Rejected, Withdrawn] }
             message: { type: string, description: 'For example "Budget line to be decided" or "Waiting for budget approval".' }
+            approval:
+              allOf: [{ $ref: '#/components/schemas/BudgetApprovalView' }]
+              nullable: true
+              description: 'The owners'' decision. null while nothing is decided or none is needed.'
     BudgetBreakdown:
       type: object
       description: 'What an approver sees and what is recorded with a decision. overBudget is true when nothing is left before this trip (budget - spent - upcoming <= 0). The trip''s own typical cost is shown, never counted.'
@@ -4849,7 +4848,6 @@ components:
           properties:
             lineId: { type: integer }
             name: { type: string }
-            holderEmails: { type: array, items: { type: string } }
             budgetUsd: { type: number }
             spentUsd: { type: number }
             upcomingUsd: { type: number }

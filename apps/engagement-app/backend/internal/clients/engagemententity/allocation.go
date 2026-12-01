@@ -124,8 +124,6 @@ type AllocationTravelRef struct {
 	AllocationID   string  `json:"allocationId"`
 	TravellerEmail string  `json:"travellerEmail"`
 	Status         *string `json:"status"`
-	// ApprovalStatus is the trip's budget approval, when it has one.
-	ApprovalStatus *string `json:"approvalStatus,omitempty"`
 }
 
 // AllocationRecord is an engagement allocation (Engagement set) or a

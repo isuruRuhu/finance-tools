@@ -46,9 +46,6 @@ type AllocationActions struct {
 type AllocationTravelRequest struct {
 	JobNumber string `json:"jobNumber"`
 	CanOpen   bool   `json:"canOpen"`
-	// BudgetApproval is the trip's budget approval (Pending, Approved,
-	// Rejected). Only while travel budgets are on.
-	BudgetApproval string `json:"budgetApproval,omitempty"`
 }
 
 // AllocationRowBudget is the budget state of an allocation whose trip does not

@@ -160,11 +160,6 @@ func TestFigures_WithoutTheExpenseAppTheDecisionIsNotReady(t *testing.T) {
 	if _, err := f.bs.breakdownFrom(context.Background(), sum, 2027, 2, nil); err != nil {
 		t.Errorf("expense app readable: %v", err)
 	}
-	sum.ExpenseAvailable = false
-	f.bs.opts.ExpenseOptional = true
-	if _, err := f.bs.breakdownFrom(context.Background(), sum, 2027, 2, nil); err != nil {
-		t.Errorf("explicitly optional: %v", err)
-	}
 }
 
 func TestFigures_AnApprovalIsRefusedAndNothingChangesWhileTheExpenseAppIsDown(t *testing.T) {
@@ -486,7 +481,7 @@ func TestEngagementDetail_AllocationsCarryTheBudgetView(t *testing.T) {
 		{ID: "A3", Email: "kim@wso2.com", StartDate: engagementP("2027-02-01"), EndDate: engagementP("2027-02-05"),
 			ClearanceStatus:  engagementP("Confirmed"),
 			IsTravelRequired: engagementP("Yes"), TravelRequests: []engagemententity.EngagementTravelRef{{JobNumber: "TRV-9",
-				Status: engagementP("New"), ApprovalStatus: engagementP("Pending")}}},
+				Status: engagementP("New")}}},
 		{ID: "A4", Email: "lee@wso2.com", StartDate: engagementP("2027-02-01"), EndDate: engagementP("2027-02-05"),
 			ClearanceStatus:  engagementP("Confirmed"),
 			IsTravelRequired: engagementP("Yes"), Budget: &engagemententity.AllocationBudgetRef{Status: "Preparing",
@@ -507,7 +502,7 @@ func TestEngagementDetail_AllocationsCarryTheBudgetView(t *testing.T) {
 	if a[1].Budget == nil || a[1].Budget.State != domain.BudgetStateRejected || a[1].Budget.Reason != nil {
 		t.Errorf("rejected row, a caller who may not see the reason: %+v", a[1].Budget)
 	}
-	if a[2].Budget != nil || a[2].TravelRequest == nil || a[2].TravelRequest.BudgetApproval != "Pending" {
+	if a[2].Budget != nil || a[2].TravelRequest == nil {
 		t.Errorf("trip row: budget %+v travelRequest %+v", a[2].Budget, a[2].TravelRequest)
 	}
 	if a[3].Budget == nil || a[3].Budget.State != domain.BudgetStatePreparing {
@@ -523,7 +518,7 @@ func TestEngagementDetail_AllocationsCarryTheBudgetView(t *testing.T) {
 	off := engagementTestService(entity, &engagementFakeMail{})
 	d, _ = off.Get(ctx, engagementPerms("a@wso2.com", engagementAdmin, []int{2}), "E1")
 	for _, x := range d.Allocations {
-		if x.Budget != nil || (x.TravelRequest != nil && x.TravelRequest.BudgetApproval != "") {
+		if x.Budget != nil {
 			t.Errorf("budgets off but %+v", x)
 		}
 	}

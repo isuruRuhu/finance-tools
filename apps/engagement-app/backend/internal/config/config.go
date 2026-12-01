@@ -49,7 +49,7 @@ const (
 	DefaultDashboardCacheTTL = 12 * time.Hour
 
 	// DefaultBudgetsCacheTTL is how long a pod keeps the travel budget
-	// summary when BUDGETS_CACHE_TTL is not set.
+	// summary and reference data.
 	DefaultBudgetsCacheTTL = 10 * time.Minute
 )
 
@@ -117,12 +117,6 @@ type BudgetConfig struct {
 	LineRecipients []string
 	// DocsURL (BUDGET_DOCS_URL, optional, https) is the guide the webapp links to from the budget screens.
 	DocsURL string
-	// CacheTTL (BUDGETS_CACHE_TTL, default 10m, 0 turns it off) is how long a
-	// pod keeps the budget summary and the budget reference data.
-	CacheTTL time.Duration
-	// ExpenseOptional (BUDGET_EXPENSE_OPTIONAL, default false) accepts a decision when the expense app's
-	// processed costs are unavailable. Strict by default: the decision is refused as "figures not ready".
-	ExpenseOptional bool
 }
 
 // JWTConfig is how the caller's token is verified. There is no switch that
@@ -261,20 +255,10 @@ func Load() (*Config, error) {
 	if err != nil {
 		return nil, err
 	}
-	budgetsTTL, err := getDuration("BUDGETS_CACHE_TTL", DefaultBudgetsCacheTTL)
-	if err != nil {
-		return nil, err
-	}
 	budgetsEnabled := true // on by default: "false" is the off switch
 	if v := strings.TrimSpace(os.Getenv("BUDGETS_ENABLED")); v != "" {
 		if budgetsEnabled, err = strconv.ParseBool(v); err != nil {
 			return nil, errors.New("BUDGETS_ENABLED must be true or false")
-		}
-	}
-	expenseOptional := false
-	if v := strings.TrimSpace(os.Getenv("BUDGET_EXPENSE_OPTIONAL")); v != "" {
-		if expenseOptional, err = strconv.ParseBool(v); err != nil {
-			return nil, errors.New("BUDGET_EXPENSE_OPTIONAL must be true or false")
 		}
 	}
 	emailDisabled := false
@@ -363,9 +347,7 @@ func Load() (*Config, error) {
 		AccessRequestEmail:  strings.TrimSpace(getEnvOrDefault("ACCESS_REQUEST_EMAIL", DefaultAccessRequestEmail)),
 		DashboardCacheTTL:   cacheTTL,
 		Budgets: BudgetConfig{Enabled: budgetsEnabled, LineRecipients: getList("BUDGET_LINE_RECIPIENTS"),
-			DocsURL:         strings.TrimSpace(os.Getenv("BUDGET_DOCS_URL")),
-			CacheTTL:        budgetsTTL,
-			ExpenseOptional: expenseOptional},
+			DocsURL: strings.TrimSpace(os.Getenv("BUDGET_DOCS_URL"))},
 	}, nil
 }
 

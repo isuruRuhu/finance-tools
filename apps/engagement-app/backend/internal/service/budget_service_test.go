@@ -97,19 +97,16 @@ func TestBudgetSummary(t *testing.T) {
 }
 
 // Upcoming is the typical cost less what is processed, never below zero, only
-// for approved trips that are not Completed. Allocations awaiting approval
+// for trips that are not Completed. Allocations awaiting approval
 // are reported apart, with their estimate, and are not in upcoming.
 func TestBudgetSummary_UpcomingLessProcessedAndAwaitingApart(t *testing.T) {
 	f := summaryFake()
-	one, pending, approved := 1, "Pending", "Approved"
+	one := 1
 	// T3 (no cost) is upcoming at 600.50. T5 is part processed (USD 100): 500.50 left.
-	// T6 is processed past the typical cost: never below zero. T7 is still waiting
-	// for approval (a pre-existing row): not upcoming. T8 is Approved: upcoming.
-	t5, t6, t7, t8 := ltrip("T5", &one, "In Progress", "Germany", "2027-05-01"), ltrip("T6", &one, "In Progress",
-		"Germany", "2027-05-02"),
-		ltrip("T7", &one, "New", "Germany", "2027-06-01"), ltrip("T8", &one, "New", "Germany", "2027-06-02")
-	t7.ApprovalStatus, t8.ApprovalStatus = &pending, &approved
-	f.ledger.Trips = append(f.ledger.Trips, t5, t6, t7, t8)
+	// T6 is processed past the typical cost: never below zero. T8 is not started: upcoming.
+	t5, t6, t8 := ltrip("T5", &one, "In Progress", "Germany", "2027-05-01"), ltrip("T6", &one, "In Progress",
+		"Germany", "2027-05-02"), ltrip("T8", &one, "New", "Germany", "2027-06-02")
+	f.ledger.Trips = append(f.ledger.Trips, t5, t6, t8)
 	f.ledger.Costs = append(f.ledger.Costs, lcost("T5", "USD", 100), lcost("T6", "USD", 900))
 	f.ledger.Awaiting = []engagemententity.BudgetLedgerAwaiting{
 		{AllocationID: "A1", BudgetLineID: &one, Country: sp("Germany"), StartDate: "2027-07-01", Status: "Pending"},

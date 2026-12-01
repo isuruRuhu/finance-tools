@@ -158,11 +158,6 @@ type BudgetTrip struct {
 	// active people of the assigned travel agency.
 	AddedBy     *string  `json:"addedBy"`
 	AgentEmails []string `json:"agentEmails"`
-	// ApprovalStatus is Pending, Approved or Rejected; nil when no approval is needed.
-	ApprovalStatus    *string `json:"approvalStatus"`
-	ApprovalReason    *string `json:"approvalReason"`
-	ApprovalDecidedBy *string `json:"approvalDecidedBy"`
-	ApprovalDecidedAt *string `json:"approvalDecidedAt"`
 }
 
 // BudgetLedgerTrip is a trip of the ledger range with its line.
@@ -174,8 +169,6 @@ type BudgetLedgerTrip struct {
 	StartDate    string  `json:"startDate"`
 	EndDate      *string `json:"endDate"`
 	RateDate     *string `json:"rateDate"`
-	// ApprovalStatus is the v1 approval of the trip (nil when none).
-	ApprovalStatus *string `json:"approvalStatus"`
 }
 
 // BudgetLedgerCost is the sum of one trip's cost per source and currency.
@@ -203,7 +196,7 @@ type BudgetLedger struct {
 	Trips            []BudgetLedgerTrip       `json:"trips"`
 	Costs            []BudgetLedgerCost       `json:"costs"`
 	Unassigned       []BudgetLedgerUnassigned `json:"unassigned"`
-	// Awaiting are the allocations (and pre-existing trips) waiting for a budget
+	// Awaiting are the allocations waiting for a budget
 	// approval, owner or leadership. Their costs are not in Trips.
 	Awaiting []BudgetLedgerAwaiting `json:"awaiting"`
 	// AwaitingTruncated: more were waiting than the ledger returns.
@@ -213,7 +206,6 @@ type BudgetLedger struct {
 // BudgetLedgerAwaiting is an allocation or pre-existing trip waiting for approval.
 type BudgetLedgerAwaiting struct {
 	AllocationID string  `json:"allocationId"`
-	JobNumber    *string `json:"jobNumber"`
 	BudgetLineID *int    `json:"budgetLineId"`
 	Country      *string `json:"country"`
 	StartDate    string  `json:"startDate"`

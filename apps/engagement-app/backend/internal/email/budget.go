@@ -272,17 +272,17 @@ func BudgetOverApprovalNeededMessage(s BudgetApprovalSettings, t BudgetApprovalT
 	to := append([]string{}, t.Leadership...)
 	over := t.OverByUSD
 	desc := "An owner of the " + t.Line + " budget line approved this allocation, but it would take the line over its budget by " + budgetUSD(&over) +
-		". Any one leadership approver can approve or reject it. The travel request is created after the budget is approved."
+		". Any one special approver can approve or reject it. The travel request is created after the budget is approved."
 	return Message{
 		App:        AppTravel,
 		To:         to,
 		CC:         budgetCC(to, append(append([]string{}, t.Owners...), t.Allocator, t.TravellerEmail)...),
-		Subject:    subjectFor("Over Budget Approval Needed", "", tripName(t.TravellerName, t.Country)),
+		Subject:    subjectFor("Special Approval Needed", "", tripName(t.TravellerName, t.Country)),
 		TemplateID: FinanceTemplate,
 		Content: map[string]string{
-			"title":         "Over Budget Approval Needed",
+			"title":         "Special Approval Needed",
 			"description":   html.EscapeString(desc),
-			"greeting_name": "Leadership",
+			"greeting_name": "Special Approver",
 			"reason":        "You are receiving this because you approve travel that goes over a budget line, or because you are copied on it.",
 			"action_label":  "Approve or Reject",
 			"action_link":   approvalLink(s, t),
@@ -290,7 +290,7 @@ func BudgetOverApprovalNeededMessage(s BudgetApprovalSettings, t BudgetApprovalT
 		},
 		NotificationType: BudgetOverApprovalNeeded,
 		ReferenceID:      t.reference(),
-		Audience: Audience{To: []string{"the leadership approvers"},
+		Audience: Audience{To: []string{"the special approvers"},
 			CC: []string{"the budget owners", "the allocator", "the traveller"}},
 	}
 }
@@ -315,7 +315,7 @@ func BudgetDecisionMessage(s BudgetApprovalSettings, t BudgetApprovalTrip, appro
 	if t.Decider != "" {
 		stage := "Owner"
 		if t.Stage == "LEADERSHIP" {
-			stage = "Leadership"
+			stage = "Special Approver"
 		}
 		details += detailsSection("Decided By", row{stage, t.Decider})
 	}

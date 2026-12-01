@@ -20,6 +20,7 @@ import (
 	"log/slog"
 
 	"github.com/wso2-open-operations/finance-tools/apps/engagement-app/backend/internal/clients/engagemententity"
+	"github.com/wso2-open-operations/finance-tools/apps/engagement-app/backend/internal/config"
 	"github.com/wso2-open-operations/finance-tools/apps/engagement-app/backend/internal/domain"
 	"github.com/wso2-open-operations/finance-tools/apps/engagement-app/backend/internal/handler"
 	"github.com/wso2-open-operations/finance-tools/apps/engagement-app/backend/internal/service"
@@ -43,7 +44,7 @@ func newBudgets(a *area) *service.BudgetService {
 	}
 	return service.NewBudgetService(entity, a.HR, a.Email, a.Rates, service.BudgetOptions{
 		LineRecipients: a.Budgets.LineRecipients, DocsURL: a.Budgets.DocsURL, AppBaseURL: a.Recipients.AppBaseURL,
-		TravelGroup: a.Recipients.TravelGroup, AllocationsGroup: a.Recipients.AllocationsGroup, CacheTTL: a.Budgets.CacheTTL, ExpenseOptional: a.Budgets.ExpenseOptional, Now: a.Now})
+		TravelGroup: a.Recipients.TravelGroup, AllocationsGroup: a.Recipients.AllocationsGroup, CacheTTL: config.DefaultBudgetsCacheTTL, Now: a.Now})
 }
 
 // budgetHooks is the budgets service as the other areas see it: a nil

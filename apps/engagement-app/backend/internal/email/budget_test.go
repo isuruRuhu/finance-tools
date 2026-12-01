@@ -102,7 +102,7 @@ func TestBudgetApprovalNeededMessage(t *testing.T) {
 	}
 }
 
-// Over Budget Approval Needed: To leadership, CC the owners, the allocator and the traveller, with the breakdown.
+// Special Approval Needed: To the special approvers, CC the owners, the allocator and the traveller, with the breakdown.
 func TestBudgetOverApprovalNeededMessage(t *testing.T) {
 	s := BudgetApprovalSettings{AppBaseURL: "https://one.wso2.com"}
 	m := BudgetOverApprovalNeededMessage(s, approvalTrip())
@@ -112,7 +112,7 @@ func TestBudgetOverApprovalNeededMessage(t *testing.T) {
 	}
 	noAgency(t, m)
 	page := renderMessage(t, m)
-	for _, want := range []string{"Over Budget Approval Needed", "USD 350.10", "Typical Cost of This Trip", "USD 450.10",
+	for _, want := range []string{"Special Approval Needed", "USD 350.10", "Typical Cost of This Trip", "USD 450.10",
 		"Awaiting Approval"} {
 		if !strings.Contains(page, want) {
 			t.Errorf("page lacks %q", want)

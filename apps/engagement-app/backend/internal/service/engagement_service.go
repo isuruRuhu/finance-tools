@@ -646,9 +646,6 @@ func (s *engagementService) detail(ctx context.Context, p domain.Perms, r engage
 			if t := engagementTravelRef(a.TravelRequests); t != nil {
 				canOpen := p.Travel.Any(1, 2, 5) || (p.Travel.Has(36) && strings.EqualFold(a.Email, p.Email))
 				view.TravelRequest = &domain.EngagementTravelLink{JobNumber: t.JobNumber, CanOpen: canOpen}
-				if s.budgets != nil {
-					view.TravelRequest.BudgetApproval = engagementVal(t.ApprovalStatus)
-				}
 			}
 		}
 		if rowBudget != nil && a.Budget != nil {

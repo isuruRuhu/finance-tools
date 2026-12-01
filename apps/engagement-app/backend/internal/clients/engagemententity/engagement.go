@@ -208,9 +208,8 @@ type EngagementFacetLists struct {
 
 // EngagementTravelRef is a travel request raised for an allocation.
 type EngagementTravelRef struct {
-	JobNumber      string  `json:"jobNumber"`
-	Status         *string `json:"status"`
-	ApprovalStatus *string `json:"approvalStatus"`
+	JobNumber string  `json:"jobNumber"`
+	Status    *string `json:"status"`
 }
 
 // EngagementRosterAllocation is an allocation of an engagement.

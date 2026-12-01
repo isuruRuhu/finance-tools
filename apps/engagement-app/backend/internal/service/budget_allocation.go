@@ -99,7 +99,7 @@ func stateMessage(state string) string {
 	case domain.BudgetStatePendingApproval:
 		return "Waiting for budget approval"
 	case domain.BudgetStatePendingLeadership:
-		return "Waiting for leadership approval"
+		return "Waiting for special approval"
 	case domain.BudgetStateRejected:
 		return "Budget rejected"
 	}
@@ -259,10 +259,9 @@ func (s *BudgetService) breakdownFrom(ctx context.Context, sum *domain.BudgetSum
 	if sum.Truncated {
 		return nil, errFiguresNotReady
 	}
-	if !sum.ExpenseAvailable && !s.opts.ExpenseOptional {
+	if !sum.ExpenseAvailable {
 		// Spent counts processed costs from the expense app. Without it the figure is too low
-		// and a decision would rest on it: retryable, nothing changes. (BUDGET_EXPENSE_OPTIONAL=true
-		// accepts the lower figure; the default is strict.)
+		// and a decision would rest on it: retryable, nothing changes.
 		return nil, errFiguresNotReady
 	}
 	b := &domain.BudgetBreakdown{}
@@ -631,7 +630,7 @@ func (s *BudgetService) DecideAllocation(ctx context.Context, p domain.Perms, al
 			return none, lerr
 		}
 		if len(leaders) == 0 {
-			return none, budgetBad("This trip needs leadership approval because the line has nothing left, and no leadership approver is set yet. Contact the Travel Team.")
+			return none, budgetBad("This trip needs special approval because the line has nothing left, and no special approver is set yet. Contact the Travel Team.")
 		}
 		d.OverBudget = true
 	}
@@ -1193,8 +1192,7 @@ func (s *BudgetService) Preview(ctx context.Context, q BudgetPreviewQuery) (doma
 		}
 	}
 	out.Line = &domain.BudgetFigures{LineID: line.ID, Name: budgetLineName(*line),
-		HolderEmails: budgetEmails(line.HolderEmails),
-		BudgetUSD:    line.AmountUSD, SpentUSD: f.SpentUSD, UpcomingUSD: f.UpcomingUSD, LeftUSD: f.LeftUSD, UsedPercent: f.UsedPercent}
+		BudgetUSD: line.AmountUSD, SpentUSD: f.SpentUSD, UpcomingUSD: f.UpcomingUSD, LeftUSD: f.LeftUSD, UsedPercent: f.UsedPercent}
 	out.ApprovalRequired = requiresApproval(ctx, *line)
 	out.Warning = out.TypicalCost.USD != nil && *out.TypicalCost.USD > f.LeftUSD
 	return out, nil

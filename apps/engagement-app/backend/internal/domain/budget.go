@@ -156,11 +156,10 @@ type BudgetLineRef struct {
 
 // BudgetFigures are the money figures of one line. Left may be negative.
 type BudgetFigures struct {
-	LineID       int      `json:"lineId"`
-	Name         string   `json:"name"`
-	HolderEmails []string `json:"holderEmails"`
-	BudgetUSD    float64  `json:"budgetUsd"`
-	SpentUSD     float64  `json:"spentUsd"`
+	LineID    int     `json:"lineId"`
+	Name      string  `json:"name"`
+	BudgetUSD float64 `json:"budgetUsd"`
+	SpentUSD  float64 `json:"spentUsd"`
 	// UpcomingUSD is what approved trips still have to cost: their typical cost less what is processed.
 	UpcomingUSD float64 `json:"upcomingUsd"`
 	LeftUSD     float64 `json:"leftUsd"`
@@ -292,8 +291,6 @@ type TripBudgetView struct {
 	JobNumber string         `json:"jobNumber"`
 	Year      *int           `json:"year"`
 	Line      *BudgetLineRef `json:"line"`
-	// Approval is the owners' approval of the trip, null when none is needed.
-	Approval *BudgetApprovalView `json:"approval"`
 }
 
 // AllocationBudgetView is the budget of an allocation: the trip's budget once
@@ -309,9 +306,11 @@ type AllocationBudgetView struct {
 	// Message is a sentence for the client ("Budget line to be decided",
 	// "Waiting for budget approval", ...), empty when there is nothing to say.
 	Message string `json:"message"`
+	// Approval is the owners' decision, null while nothing is decided or none is needed.
+	Approval *BudgetApprovalView `json:"approval"`
 }
 
-// BudgetApprovalView is the approval of a trip. Status is Pending, Approved or
+// BudgetApprovalView is the approval of a budget decision. Status is Pending, Approved or
 // Rejected. The UI says "Awaiting Budget Approval", "Budget Approved" and
 // "Budget Rejected".
 type BudgetApprovalView struct {

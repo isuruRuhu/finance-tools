@@ -142,8 +142,6 @@ type EngagementHourly struct {
 type EngagementTravelLink struct {
 	JobNumber string `json:"jobNumber"`
 	CanOpen   bool   `json:"canOpen"`
-	// BudgetApproval is the trip's budget approval (Pending, Approved, Rejected), only with travel budgets on.
-	BudgetApproval string `json:"budgetApproval,omitempty"`
 }
 
 // EngagementAllocationActions is what the caller may do on an allocation.

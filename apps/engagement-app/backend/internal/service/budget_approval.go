@@ -45,10 +45,10 @@ func budgetListStates(p domain.Perms, on bool, in []string) ([]string, error) {
 	var out []string
 	for _, v := range in {
 		switch v {
-		case "notSet", "pending", "approved", "rejected", "noApproval":
+		case "notSet", "pending", "rejected":
 			out = append(out, v)
 		default:
-			return nil, budgetBad("budget must be notSet, pending, approved, rejected or noApproval.")
+			return nil, budgetBad("budget must be notSet, pending or rejected.")
 		}
 	}
 	return out, nil
@@ -106,15 +106,6 @@ func (s *BudgetService) allLines(ctx context.Context) ([]engagemententity.Budget
 // canDecide: an owner of the line, or a person in both super admin groups.
 func canDecide(p domain.Perms, l engagemententity.BudgetLine) bool {
 	return bothSuperAdmins(p) || budgetOwns(l, p.Email)
-}
-
-// approvalView is the approval of a trip row for the trip screens, nil when it has none.
-func approvalView(tb engagemententity.BudgetTrip) *domain.BudgetApprovalView {
-	if tb.ApprovalStatus == nil || *tb.ApprovalStatus == "" {
-		return nil
-	}
-	return &domain.BudgetApprovalView{Status: *tb.ApprovalStatus, Reason: tb.ApprovalReason,
-		DecidedBy: tb.ApprovalDecidedBy, DecidedAt: tb.ApprovalDecidedAt}
 }
 
 // teamOf is the traveller's department and team from HR, "" when unknown.

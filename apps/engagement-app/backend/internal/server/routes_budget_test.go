@@ -101,7 +101,7 @@ func newBudgetRouter(enabled bool, groups ...string) http.Handler {
 	return NewRouter(Deps{
 		Verifier: fakeVerifier{claims: oidc.Claims{Email: "mgr@wso2.com", Groups: groups, GroupsPresent: true}},
 		Entity:   budgetRouteEntity{},
-		Budgets:  config.BudgetConfig{Enabled: enabled, CacheTTL: time.Minute},
+		Budgets:  config.BudgetConfig{Enabled: enabled},
 		Now:      func() time.Time { return time.Date(2027, 3, 10, 0, 0, 0, 0, time.UTC) },
 	})
 }
