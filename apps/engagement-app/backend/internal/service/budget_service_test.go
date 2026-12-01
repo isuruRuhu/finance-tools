@@ -450,3 +450,19 @@ func TestBudgetPreview_CreatesAYearOnlyWhenATripNeedsIt(t *testing.T) {
 		}
 	}
 }
+
+// The default year is the one holding today, else the nearest upcoming one, else the latest past one.
+func TestBudgetDefaultYear(t *testing.T) {
+	years := []engagemententity.BudgetYear{
+		{Year: 2027, StartDate: "2027-01-01", EndDate: "2027-12-31", IsActive: true},
+		{Year: 2028, StartDate: "2028-01-01", EndDate: "2028-12-31", IsActive: true},
+	}
+	for today, want := range map[string]int{"2026-12-02": 2027, "2027-06-15": 2027, "2028-03-01": 2028, "2030-01-01": 2028} {
+		if got, ok := budgetDefaultYear(years, today); !ok || got.Year != want {
+			t.Errorf("today %s: %d %v, want %d", today, got.Year, ok, want)
+		}
+	}
+	if _, ok := budgetDefaultYear(nil, "2027-01-01"); ok {
+		t.Error("no years, no default")
+	}
+}

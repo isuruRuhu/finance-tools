@@ -325,19 +325,25 @@ func budgetYearFor(years []engagemententity.BudgetYear, date string) (engagement
 	return engagemententity.BudgetYear{}, false
 }
 
-// budgetDefaultYear is the active year holding today, else the latest year.
+// budgetDefaultYear is the year holding today, else the nearest upcoming year, else the latest past one.
 func budgetDefaultYear(years []engagemententity.BudgetYear, today string) (engagemententity.BudgetYear, bool) {
 	if y, ok := budgetYearFor(years, today); ok {
 		return y, true
 	}
-	var best engagemententity.BudgetYear
-	found := false
+	var next, last engagemententity.BudgetYear
+	haveNext, haveLast := false, false
 	for _, y := range years {
-		if !found || y.Year > best.Year {
-			best, found = y, true
+		if y.StartDate > today && (!haveNext || y.Year < next.Year) {
+			next, haveNext = y, true
+		}
+		if !haveLast || y.Year > last.Year {
+			last, haveLast = y, true
 		}
 	}
-	return best, found
+	if haveNext {
+		return next, true
+	}
+	return last, haveLast
 }
 
 // pickYear resolves a requested year (0 is the default year).
