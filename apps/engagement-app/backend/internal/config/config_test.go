@@ -459,7 +459,8 @@ func TestLoadBudgetSettings(t *testing.T) {
 	if err := c.Validate(); err != nil {
 		t.Fatalf("Validate: %v", err)
 	}
-	if !c.Budgets.Enabled || !slices.Equal(c.Budgets.LineRecipients, []string{"a@example.com", "b@example.com"}) || c.Budgets.CacheTTL != 0 {
+	if !c.Budgets.Enabled || !slices.Equal(c.Budgets.LineRecipients,
+		[]string{"a@example.com", "b@example.com"}) || c.Budgets.CacheTTL != 0 {
 		t.Errorf("Budgets = %+v", c.Budgets)
 	}
 
@@ -473,6 +474,16 @@ func TestLoadBudgetSettings(t *testing.T) {
 		t.Error("Load accepted BUDGETS_ENABLED=perhaps")
 	}
 	t.Setenv("BUDGETS_ENABLED", "")
+	// BUDGET_EXPENSE_OPTIONAL is parsed as strictly as BUDGETS_ENABLED.
+	t.Setenv("BUDGET_EXPENSE_OPTIONAL", "perhaps")
+	if _, err := Load(); err == nil || !strings.Contains(err.Error(), "BUDGET_EXPENSE_OPTIONAL") {
+		t.Errorf("Load accepted BUDGET_EXPENSE_OPTIONAL=perhaps: %v", err)
+	}
+	t.Setenv("BUDGET_EXPENSE_OPTIONAL", "true")
+	if c, err := Load(); err != nil || !c.Budgets.ExpenseOptional {
+		t.Errorf("BUDGET_EXPENSE_OPTIONAL=true: %v %v", c, err)
+	}
+	t.Setenv("BUDGET_EXPENSE_OPTIONAL", "")
 	t.Setenv("BUDGETS_CACHE_TTL", "-1m")
 	if _, err := Load(); err == nil {
 		t.Error("Load accepted a negative BUDGETS_CACHE_TTL")

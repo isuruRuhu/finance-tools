@@ -21,6 +21,7 @@ import (
 	"crypto/rand"
 	"encoding/hex"
 	"errors"
+	"fmt"
 	"log/slog"
 	"strings"
 	"time"
@@ -57,6 +58,7 @@ func notifiable(status string) bool {
 	return false
 }
 
+// newClaimID is a random identifier for one sender's claim.
 func newClaimID() string {
 	b := make([]byte, 16)
 	if _, err := rand.Read(b); err != nil {
@@ -98,6 +100,7 @@ func (s *BudgetService) failures(key string) int {
 	return s.failed[key]
 }
 
+// countFailure counts one more failed send of an email and returns the count.
 func (s *BudgetService) countFailure(key string) int {
 	s.failMu.Lock()
 	defer s.failMu.Unlock()
@@ -108,6 +111,7 @@ func (s *BudgetService) countFailure(key string) int {
 	return s.failed[key]
 }
 
+// clearFailures forgets the failed sends of an email after it was sent.
 func (s *BudgetService) clearFailures(key string) {
 	s.failMu.Lock()
 	defer s.failMu.Unlock()
@@ -127,7 +131,8 @@ func (s *BudgetService) unit(ctx context.Context, id, key string, send func() er
 	claim := newClaimID()
 	ok, err := s.entity.ClaimAllocationNotification(ctx, id, claim, key)
 	if err != nil {
-		slog.ErrorContext(ctx, "budget email: the claim failed, the sweep will retry", "allocation", id, "state", key)
+		slog.ErrorContext(ctx, "budget email: the claim failed, the sweep will retry", "allocation", id, "state", key,
+			"err", err.Error())
 		return notifyResult{}
 	}
 	if !ok {
@@ -135,32 +140,39 @@ func (s *BudgetService) unit(ctx context.Context, id, key string, send func() er
 	}
 	if err := send(); err != nil {
 		if rerr := s.entity.ReleaseAllocationNotification(ctx, id, claim, key); rerr != nil {
-			slog.ErrorContext(ctx, "budget email claim not released: it expires on its own", "allocation", id)
+			slog.ErrorContext(ctx, "budget email claim not released: it expires on its own", "allocation", id, "err",
+				rerr.Error())
 		}
 		if n := s.countFailure(fk); n >= budgetNotifyMaxFailures {
-			slog.ErrorContext(ctx, "budget email given up after repeated failures: a person must look at it", "allocation", id, "state", key, "failures", n)
+			slog.ErrorContext(ctx, "budget email given up after repeated failures: a person must look at it", "allocation", id,
+				"state", key, "failures", n,
+				"errType", fmt.Sprintf("%T", err))
 			return notifyResult{gaveUp: 1}
 		}
-		slog.ErrorContext(ctx, "budget email not sent, released for the sweep", "allocation", id, "state", key)
+		slog.ErrorContext(ctx, "budget email not sent, released for the sweep", "allocation", id, "state", key, "errType",
+			fmt.Sprintf("%T", err))
 		return notifyResult{}
 	}
 	s.clearFailures(fk)
 	if err := s.entity.AllocationNotificationDone(ctx, id, claim, key); err != nil {
-		slog.ErrorContext(ctx, "budget email sent but not marked done: it may be sent again", "allocation", id, "state", key)
+		slog.ErrorContext(ctx, "budget email sent but not marked done: it may be sent again", "allocation", id, "state",
+			key, "err", err.Error())
 	}
 	return notifyResult{sent: 1}
 }
 
 // notifyRowSync sends what the row's state still needs: the state's own email (marker notified_key) and, for an
 // Approved state with a trip, the allocation confirmation (marker confirm_notified_key), each on its own.
-func (s *BudgetService) notifyRowSync(ctx context.Context, rec engagemententity.AllocationBudget, hint notifyHint) notifyResult {
+func (s *BudgetService) notifyRowSync(ctx context.Context, rec engagemententity.AllocationBudget,
+	hint notifyHint) notifyResult {
 	var out notifyResult
 	add := func(r notifyResult) { out.sent += r.sent; out.gaveUp += r.gaveUp }
 	if rec.NotifiedKey != rec.StateKey {
 		add(s.unit(ctx, rec.AllocationID, rec.StateKey, func() error { return s.sendState(ctx, rec, hint) }))
 	}
 	if s.confirmDue(rec) {
-		add(s.unit(ctx, rec.AllocationID, rec.StateKey+confirmSuffix, func() error { return s.tripCreated(ctx, rec.AllocationID) }))
+		add(s.unit(ctx, rec.AllocationID, rec.StateKey+confirmSuffix,
+			func() error { return s.tripCreated(ctx, rec.AllocationID) }))
 	}
 	return out
 }
@@ -174,9 +186,10 @@ func (s *BudgetService) sendState(ctx context.Context, rec engagemententity.Allo
 		if rec.BudgetYear != nil {
 			year = *rec.BudgetYear
 		}
-		return s.sendLineNeeded(ctx, email.BudgetLineTrip{AllocationID: rec.AllocationID, Year: year, TravellerEmail: rec.TravellerEmail,
-			Country: allocStr(rec.Country), StartDate: rec.StartDate, EndDate: rec.EndDate, AllocationType: allocStr(rec.AllocationType),
-			Engagement: strings.TrimSpace(rec.EngagementID + " " + allocStr(rec.CustomerName)), Allocator: rec.AddedBy})
+		return s.sendLineNeeded(ctx,
+			email.BudgetLineTrip{AllocationID: rec.AllocationID, Year: year, TravellerEmail: rec.TravellerEmail,
+				Country: allocStr(rec.Country), StartDate: rec.StartDate, EndDate: rec.EndDate, AllocationType: allocStr(rec.AllocationType),
+				Engagement: strings.TrimSpace(rec.EngagementID + " " + allocStr(rec.CustomerName)), Allocator: rec.AddedBy})
 	case engagemententity.AllocationBudgetPending, engagemententity.AllocationBudgetPendingLeadership:
 		l, err := s.lineOfRecord(ctx, rec)
 		if err != nil || l == nil {

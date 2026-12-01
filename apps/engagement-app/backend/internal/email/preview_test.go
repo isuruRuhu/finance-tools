@@ -108,8 +108,9 @@ func previewSamples() (time.Time, []previewSample) {
 	inv2 := FinanceInvoiceItem{Number: "EMAILTEST-002", CostType: "Hotel", Currency: "USD", Amount: 250}
 	left, typical := 45249.9, 2800.0
 	approval := BudgetApprovalSettings{AppBaseURL: base, TravelGroup: "travel-team@example.com"}
-	bt := BudgetApprovalTrip{BudgetLineTrip: BudgetLineTrip{JobNumber: trip.JobNumber, TravellerName: trip.TravellerName, TravellerEmail: trip.TravellerEmail,
-		Country: trip.Country, StartDate: trip.StartDate, EndDate: trip.EndDate, Engagement: "INT00118 Bug Bash - Q4", AllocationType: "Bug Busting"},
+	bt := BudgetApprovalTrip{BudgetLineTrip: BudgetLineTrip{JobNumber: trip.JobNumber, TravellerName: trip.TravellerName,
+		TravellerEmail: trip.TravellerEmail,
+		Country:        trip.Country, StartDate: trip.StartDate, EndDate: trip.EndDate, Engagement: "INT00118 Bug Bash - Q4", AllocationType: "Bug Busting"},
 		Line: "Sales: EU", LeftUSD: &left, TypicalUSD: &typical, Owners: []string{"owner1@example.com", "owner2@example.com"},
 		Allocator: "allocator@example.com", Decider: "owner1@example.com", Reason: "The line is nearly used up."}
 
@@ -142,15 +143,18 @@ func previewSamples() (time.Time, []previewSample) {
 		{"travelFinanceUpdate-invoices-approved", FinanceTravelMessage(fin, FinanceInvoicesApproved, trip.JobNumber, "", "invoices", items(FinanceItems{Invoices: []FinanceInvoiceItem{inv1, inv2}})), false},
 		{"travelFinanceUpdate-invoices-rejected", FinanceTravelMessage(fin, FinanceInvoicesRejected, trip.JobNumber, "WSO2 - LK", "invoices", items(FinanceItems{
 			Reason: "The hotel invoice covers two extra nights.", Invoices: []FinanceInvoiceItem{inv2}})), false},
-		{"travelFinanceUpdate-budget-line-needed", BudgetLineNeededMessage(BudgetSettings{Recipients: []string{"budget-owner@example.com"}, AppBaseURL: base},
-			BudgetLineTrip{JobNumber: trip.JobNumber, TravellerName: trip.TravellerName, TravellerEmail: trip.TravellerEmail, Country: trip.Country,
-				StartDate: trip.StartDate, EndDate: trip.EndDate, Engagement: "INT00118 Bug Bash - Q4", AllocationType: "Bug Busting"}), false},
+		{"travelFinanceUpdate-budget-line-needed",
+			BudgetLineNeededMessage(BudgetSettings{Recipients: []string{"budget-owner@example.com"}, AppBaseURL: base},
+				BudgetLineTrip{JobNumber: trip.JobNumber, TravellerName: trip.TravellerName, TravellerEmail: trip.TravellerEmail,
+					Country:   trip.Country,
+					StartDate: trip.StartDate, EndDate: trip.EndDate, Engagement: "INT00118 Bug Bash - Q4", AllocationType: "Bug Busting"}), false},
 		{"travelFinanceUpdate-budget-approval-needed", BudgetApprovalNeededMessage(approval, bt), false},
-		{"travelFinanceUpdate-budget-over-approval-needed", BudgetOverApprovalNeededMessage(approval, func() BudgetApprovalTrip {
-			o := bt
-			o.Leadership, o.OverBudget, o.OverByUSD = []string{"leader@example.com"}, true, 350.1
-			return o
-		}()), false},
+		{"travelFinanceUpdate-budget-over-approval-needed",
+			BudgetOverApprovalNeededMessage(approval, func() BudgetApprovalTrip {
+				o := bt
+				o.Leadership, o.OverBudget, o.OverByUSD = []string{"leader@example.com"}, true, 350.1
+				return o
+			}()), false},
 		{"travelFinanceUpdate-budget-approved", BudgetDecisionMessage(approval, bt, true), false},
 		{"travelFinanceUpdate-budget-rejected", BudgetDecisionMessage(approval, bt, false), false},
 	}

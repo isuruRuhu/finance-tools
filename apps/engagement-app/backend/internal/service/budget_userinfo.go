@@ -42,5 +42,10 @@ func (s *BudgetService) UserInfoBudgets(ctx context.Context) *domain.BudgetsInfo
 		slog.DebugContext(ctx, "user-info: budgets left out, the entity is not applying budgets", "applying", st.Applying)
 		return nil
 	}
-	return &domain.BudgetsInfo{Enabled: true, Enforcing: !s.now().Before(*from), EffectiveFrom: from.UTC().Format(time.RFC3339)}
+	return &domain.BudgetsInfo{Enabled: true, Enforcing: !s.now().Before(*from),
+		EffectiveFrom: from.UTC().Format(time.RFC3339)}
 }
+
+// LinesRequired says whether an allocation type must have a line now: only while the entity is applying budgets,
+// the same condition that puts the budgets object in /user-info.
+func (s *BudgetService) LinesRequired(ctx context.Context) bool { return s.UserInfoBudgets(ctx) != nil }

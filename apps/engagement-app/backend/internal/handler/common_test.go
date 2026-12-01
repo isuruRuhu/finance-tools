@@ -171,8 +171,10 @@ func TestWriteServiceError_PreparingReachesThePerson(t *testing.T) {
 		}
 	}
 	rec := httptest.NewRecorder()
-	writeServiceError(rec, httptest.NewRequest(http.MethodPost, "/x", nil), &apierror.ServiceUnavailableError{Msg: "internal storage detail"})
-	if rec.Code != 503 || strings.Contains(rec.Body.String(), "internal storage detail") || !strings.Contains(rec.Body.String(), "temporarily unavailable") {
+	writeServiceError(rec, httptest.NewRequest(http.MethodPost, "/x", nil),
+		&apierror.ServiceUnavailableError{Msg: "internal storage detail"})
+	if rec.Code != 503 || strings.Contains(rec.Body.String(),
+		"internal storage detail") || !strings.Contains(rec.Body.String(), "temporarily unavailable") {
 		t.Errorf("a plain 503 leaked or changed: %d %s", rec.Code, rec.Body)
 	}
 }

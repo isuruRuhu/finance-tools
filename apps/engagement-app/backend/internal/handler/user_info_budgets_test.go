@@ -36,7 +36,8 @@ func (userInfoSvc) UserInfo(_ context.Context, c reqcontext.Caller) (domain.User
 
 func userInfoBody(t *testing.T, h *UserInfoHandler) (string, http.Header) {
 	t.Helper()
-	req := httptest.NewRequest(http.MethodGet, "/user-info", nil).WithContext(reqcontext.WithCaller(context.Background(), reqcontext.Caller{Email: "a@wso2.com"}))
+	req := httptest.NewRequest(http.MethodGet, "/user-info",
+		nil).WithContext(reqcontext.WithCaller(context.Background(), reqcontext.Caller{Email: "a@wso2.com"}))
 	rec := httptest.NewRecorder()
 	h.Get(rec, req)
 	return rec.Body.String(), rec.Header()
@@ -46,12 +47,12 @@ func userInfoBody(t *testing.T, h *UserInfoHandler) (string, http.Header) {
 func TestUserInfo_BudgetsObject(t *testing.T) {
 	h := &UserInfoHandler{svc: userInfoSvc{}}
 	body, hdr := userInfoBody(t, h)
-	if strings.Contains(body, `"budgets"`) || hdr.Get("Cache-Control") != "private, no-cache" {
-		t.Errorf("no hook: %s %v", body, hdr)
+	if strings.Contains(body, `"budgets"`) || hdr.Get("Cache-Control") != "" {
+		t.Errorf("budgets off: %s %v (the response must be what it always was, no header added)", body, hdr)
 	}
 	h.Budgets = func(context.Context) *domain.BudgetsInfo { return nil }
-	if body, _ = userInfoBody(t, h); strings.Contains(body, `"budgets"`) {
-		t.Errorf("nil: %s", body)
+	if body, hdr = userInfoBody(t, h); strings.Contains(body, `"budgets"`) || hdr.Get("Cache-Control") != "private, no-cache" {
+		t.Errorf("nil: %s %v", body, hdr)
 	}
 	h.Budgets = func(context.Context) *domain.BudgetsInfo {
 		return &domain.BudgetsInfo{Enabled: true, Enforcing: false, EffectiveFrom: "2027-01-01T00:00:00Z"}

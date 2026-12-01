@@ -381,20 +381,12 @@ func (s *travelService) detail(ctx context.Context, p domain.Perms, r engagement
 	goSafe(ctx, &wg, nil, func() { person = s.people.get(ctx, r.TravellerEmail) })
 	goSafe(ctx, &wg, nil, func() { s.opts.Campaigns.Fill(ctx, d.Campaign) })
 	goSafe(ctx, &wg, nil, func() { d.Counts = s.counts(ctx, p, r.JobNumber, d.Tabs) })
-	var hold string
 	if s.opts.Budgets != nil {
 		goSafe(ctx, &wg, nil, func() { budget = s.opts.Budgets.TripView(ctx, p, r.JobNumber) })
-		if scope == domain.TravelScopeAgency {
-			goSafe(ctx, &wg, nil, func() { hold = s.opts.Budgets.ApprovalHold(ctx, r.JobNumber) })
-		}
 	}
 	wg.Wait()
 	if s.opts.Budgets != nil {
-		d.Budget = budget // a typed nil is written as null
-		if hold != "" {
-			// The agent sees why nothing can be done yet, and no action buttons.
-			d.BudgetHold, d.Actions = hold, domain.TravelRequestActions{}
-		}
+		d.Budget = domain.Present(budget) // a nil view is written as null
 	}
 	d.Traveller.Name, d.BaseLocation = person.Name, person.Location
 	if travelSees(scope, "allocation") {
@@ -512,13 +504,6 @@ func (s *travelService) Update(ctx context.Context, p domain.Perms, jobNumber st
 		return domain.TravelRequestDetail{}, travelForbidden(travelNoAccess)
 	}
 
-	// A travel agent cannot proceed while the trip waits for budget approval or was rejected.
-	if s.opts.Budgets != nil && scope == domain.TravelScopeAgency {
-		if hold := s.opts.Budgets.ApprovalHold(ctx, jobNumber); hold != "" {
-			return domain.TravelRequestDetail{}, travelForbidden(budgetHoldMessage(hold))
-		}
-	}
-
 	newStatus := before.Status
 	if in.Status != nil {
 		newStatus = strings.TrimSpace(*in.Status)
@@ -545,13 +530,6 @@ func (s *travelService) Update(ctx context.Context, p domain.Perms, jobNumber st
 	statusChanged := newStatus != before.Status
 	agentChanged := !travelSameID(agentID, before.TravelAgentID)
 	visaChanged := !travelSameID(visaID, before.VisaID)
-
-	// The Travel Team assigns or changes the agent only once the budget is approved.
-	if agentChanged && agentID != nil && s.opts.Budgets != nil {
-		if hold := s.opts.Budgets.ApprovalHold(ctx, jobNumber); hold != "" {
-			return domain.TravelRequestDetail{}, &apierror.ConflictError{Msg: budgetAssignMessage(hold)}
-		}
-	}
 
 	assign := before.Status == domain.TravelStatusNew && p.Travel.Has(travelPrivNewRequests)
 	if assign {

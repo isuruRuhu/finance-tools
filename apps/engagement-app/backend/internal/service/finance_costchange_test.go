@@ -27,13 +27,15 @@ import (
 
 type failAddEntity struct{ addEntity }
 
-func (failAddEntity) FinanceAddInvoices(context.Context, string, engagemententity.FinanceInvoicesCreate) ([]engagemententity.FinanceInvoice, error) {
+func (failAddEntity) FinanceAddInvoices(context.Context, string,
+	engagemententity.FinanceInvoicesCreate) ([]engagemententity.FinanceInvoice, error) {
 	return nil, errors.New("entity down")
 }
 
 func TestFinanceCostWritesRunTheCostChangeHook(t *testing.T) {
 	ctx := context.Background()
-	rows := []domain.InvoiceCreate{{InvoiceNumber: "A1", Month: "Nov", CostType: "Air Ticket", Amount: 10, Currency: "USD"}}
+	rows := []domain.InvoiceCreate{{InvoiceNumber: "A1", Month: "Nov", CostType: "Air Ticket", Amount: 10,
+		Currency: "USD"}}
 
 	// Invoice add calls the hook; a failed add does not.
 	s, _ := newFin(&finEntity{trip: openTrip()}, nil)
@@ -68,7 +70,8 @@ func TestFinanceCostWritesRunTheCostChangeHook(t *testing.T) {
 	s, _ = newFin(pe, nil)
 	n = 0
 	s.OnCostChange = func() { n++ }
-	if res, err := s.PushPayments(ctx, perms("f@wso2.com", 40), []string{job + "-001"}); err != nil || !res.Results[0].OK || n != 1 {
+	if res, err := s.PushPayments(ctx, perms("f@wso2.com", 40),
+		[]string{job + "-001"}); err != nil || !res.Results[0].OK || n != 1 {
 		t.Fatalf("payment push: %+v, %v, hook calls %d", res, err, n)
 	}
 

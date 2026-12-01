@@ -19,10 +19,13 @@ package service
 import (
 	"context"
 	"errors"
+	"fmt"
 	"log/slog"
 	"net/http"
+	"runtime/debug"
 	"sort"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/wso2-open-operations/finance-tools/apps/engagement-app/backend/internal/apierror"
@@ -35,15 +38,14 @@ import (
 // (and its job number) is created only after the budget is approved: by the
 // owners of the line and, when the line has nothing left, by leadership too.
 
-// budgetTablesMissingMarker is the stable code the entity puts at the start of
-// the 503 message that means "the budget tables do not exist". Only it means
-// "not installed"; any other failure is an error.
-const budgetTablesMissingMarker = "budget_tables_missing"
+// budgetTablesMissingReason is the stable `reason` field of the entity's 503 that means "the budget tables do
+// not exist". Only it means "not installed"; any other failure is an error.
+const budgetTablesMissingReason = "budget_tables_missing"
 
 // budgetUnavailable: the entity says the budget tables are not there.
 func budgetUnavailable(err error) bool {
 	var up *apierror.UpstreamError
-	return errors.As(err, &up) && up.StatusCode == http.StatusServiceUnavailable && strings.Contains(up.Msg, budgetTablesMissingMarker)
+	return errors.As(err, &up) && up.StatusCode == http.StatusServiceUnavailable && up.Reason == budgetTablesMissingReason
 }
 
 // Settle runs after the entity answered an allocation write. The entity decided
@@ -68,6 +70,7 @@ func (s *BudgetService) Settle(ctx context.Context, p domain.Perms, res TripResu
 	return &v
 }
 
+// holdState maps the entity's row status to the state the screens show.
 func holdState(status string) string {
 	switch status {
 	case engagemententity.AllocationBudgetPreparing:
@@ -86,6 +89,7 @@ func holdState(status string) string {
 	return domain.BudgetStatePendingApproval
 }
 
+// stateMessage is the sentence a screen shows for a state, empty for the ones that need none.
 func stateMessage(state string) string {
 	switch state {
 	case domain.BudgetStatePreparing:
@@ -113,9 +117,11 @@ func (s *BudgetService) sendLineNeeded(ctx context.Context, trip email.BudgetLin
 	if s.people != nil {
 		trip.TravellerName = engagementVal(s.people.get(ctx, trip.TravellerEmail).Name)
 	}
-	m := email.BudgetLineNeededMessage(email.BudgetSettings{Recipients: s.opts.LineRecipients, AppBaseURL: s.opts.AppBaseURL}, trip)
+	m := email.BudgetLineNeededMessage(email.BudgetSettings{Recipients: s.opts.LineRecipients,
+		AppBaseURL: s.opts.AppBaseURL}, trip)
 	if err := s.mail.Send(ctx, m); err != nil {
-		slog.ErrorContext(ctx, "budget line email not sent", "allocation", trip.AllocationID)
+		slog.ErrorContext(ctx, "budget line email not sent", "allocation", trip.AllocationID, "errType",
+			fmt.Sprintf("%T", err))
 		return err
 	}
 	return nil
@@ -143,14 +149,16 @@ func (s *BudgetService) TypeLine(ctx context.Context, allocationTypeID int) *dom
 }
 
 // RowBudget is the budget state of an allocation row that has a decision.
-func (s *BudgetService) RowBudget(ctx context.Context, p domain.Perms, a engagemententity.AllocationRecord) *domain.AllocationRowBudget {
+func (s *BudgetService) RowBudget(ctx context.Context, p domain.Perms,
+	a engagemententity.AllocationRecord) *domain.AllocationRowBudget {
 	return s.RowBudgetFunc(ctx, p)(a)
 }
 
 // RowBudgetFunc returns the row budget view for a page of allocations: the lines and the leadership list are
 // read once, on the first row that needs them, and every row of the page is answered from them. This is the
 // one implementation of the view; every endpoint that returns allocation rows uses it.
-func (s *BudgetService) RowBudgetFunc(ctx context.Context, p domain.Perms) func(a engagemententity.AllocationRecord) *domain.AllocationRowBudget {
+func (s *BudgetService) RowBudgetFunc(ctx context.Context,
+	p domain.Perms) func(a engagemententity.AllocationRecord) *domain.AllocationRowBudget {
 	var (
 		lines       []engagemententity.BudgetLine
 		haveLines   bool
@@ -204,7 +212,8 @@ var errBudgetsNotActive = &apierror.ConflictError{Msg: "Travel budgets are not a
 
 // breakdown is the breakdown of a line from this pod's cached summary, for
 // display (the approvals list). A decision uses freshBreakdown.
-func (s *BudgetService) breakdown(ctx context.Context, year, lineID int, country *string) (*domain.BudgetBreakdown, error) {
+func (s *BudgetService) breakdown(ctx context.Context, year, lineID int, country *string) (*domain.BudgetBreakdown,
+	error) {
 	sum, err := s.yearSummary(ctx, year)
 	if err != nil {
 		return nil, err
@@ -215,7 +224,8 @@ func (s *BudgetService) breakdown(ctx context.Context, year, lineID int, country
 // freshBreakdown is the breakdown a decision rests on: the line's budget and the
 // ledger are read from the entity now, and no shared cache is cleared or written
 // (caches are dropped only after the decision succeeded).
-func (s *BudgetService) freshBreakdown(ctx context.Context, year, lineID int, country *string) (*domain.BudgetBreakdown, error) {
+func (s *BudgetService) freshBreakdown(ctx context.Context, year, lineID int,
+	country *string) (*domain.BudgetBreakdown, error) {
 	lines, err := s.entity.BudgetLines(ctx, year, true)
 	if err != nil {
 		return nil, err
@@ -224,7 +234,8 @@ func (s *BudgetService) freshBreakdown(ctx context.Context, year, lineID int, co
 }
 
 // freshBreakdownWith is freshBreakdown over lines the caller has just read (no second read of them).
-func (s *BudgetService) freshBreakdownWith(ctx context.Context, year int, lines []engagemententity.BudgetLine, lineID int, country *string) (*domain.BudgetBreakdown, error) {
+func (s *BudgetService) freshBreakdownWith(ctx context.Context, year int, lines []engagemententity.BudgetLine,
+	lineID int, country *string) (*domain.BudgetBreakdown, error) {
 	y, err := s.pickYear(ctx, year)
 	if err != nil {
 		return nil, err
@@ -243,7 +254,8 @@ func (s *BudgetService) freshBreakdownWith(ctx context.Context, year int, lines 
 // needs (or the typical cost's) are still being fetched, it answers
 // errFiguresNotReady (retryable); costs in a currency with no rate at all
 // cannot improve, so the line is treated as over budget and the breakdown says so.
-func (s *BudgetService) breakdownFrom(ctx context.Context, sum *domain.BudgetSummary, year, lineID int, country *string) (*domain.BudgetBreakdown, error) {
+func (s *BudgetService) breakdownFrom(ctx context.Context, sum *domain.BudgetSummary, year, lineID int,
+	country *string) (*domain.BudgetBreakdown, error) {
 	if sum.Truncated {
 		return nil, errFiguresNotReady
 	}
@@ -295,6 +307,7 @@ func (s *BudgetService) breakdownFrom(ctx context.Context, sum *domain.BudgetSum
 	return b, nil
 }
 
+// entityBreakdown converts the figures of a decision to the entity's type, nil when there are none.
 func entityBreakdown(b *domain.BudgetBreakdown) *engagemententity.BudgetBreakdown {
 	if b == nil {
 		return nil
@@ -303,6 +316,7 @@ func entityBreakdown(b *domain.BudgetBreakdown) *engagemententity.BudgetBreakdow
 	return &e
 }
 
+// domainBreakdown converts the stored figures of a decision to the screen's type, nil when there are none.
 func domainBreakdown(b *engagemententity.BudgetBreakdown) *domain.BudgetBreakdown {
 	if b == nil {
 		return nil
@@ -314,8 +328,10 @@ func domainBreakdown(b *engagemententity.BudgetBreakdown) *domain.BudgetBreakdow
 // ── Mail ────────────────────────────────────────────────────────────────────
 
 // recordTrip is the trip an email names, from the allocation's decision record.
-func (s *BudgetService) recordTrip(rec engagemententity.AllocationBudget, l engagemententity.BudgetLine, job string) email.BudgetApprovalTrip {
-	t := email.BudgetApprovalTrip{BudgetLineTrip: email.BudgetLineTrip{JobNumber: job, AllocationID: rec.AllocationID, Year: l.Year,
+func (s *BudgetService) recordTrip(rec engagemententity.AllocationBudget, l engagemententity.BudgetLine,
+	job string) email.BudgetApprovalTrip {
+	t := email.BudgetApprovalTrip{BudgetLineTrip: email.BudgetLineTrip{JobNumber: job, AllocationID: rec.AllocationID,
+		Year:           l.Year,
 		TravellerEmail: rec.TravellerEmail, Country: allocStr(rec.Country), StartDate: rec.StartDate, EndDate: rec.EndDate,
 		Engagement: strings.TrimSpace(rec.EngagementID + " " + allocStr(rec.CustomerName)), AllocationType: allocStr(rec.AllocationType)},
 		Line: budgetLineName(l), Owners: l.HolderEmails, Allocator: rec.AddedBy, EngagementID: rec.EngagementID, Customer: allocStr(rec.CustomerName)}
@@ -325,7 +341,8 @@ func (s *BudgetService) recordTrip(rec engagemententity.AllocationBudget, l enga
 // sendMail sends one approval email in the background (the legacy trips'
 // emails). kind is one of the email.Budget... types. bd (nil: read now) is the
 // breakdown the email shows.
-func (s *BudgetService) sendMail(ctx context.Context, kind string, t email.BudgetApprovalTrip, bd *domain.BudgetBreakdown) {
+func (s *BudgetService) sendMail(ctx context.Context, kind string, t email.BudgetApprovalTrip,
+	bd *domain.BudgetBreakdown) {
 	goSafe(ctx, &s.bg, nil, func() {
 		mctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 30*time.Second)
 		defer cancel()
@@ -335,13 +352,15 @@ func (s *BudgetService) sendMail(ctx context.Context, kind string, t email.Budge
 
 // sendMailSync builds and sends one approval email and returns the send error.
 // Nothing to send (no owner and no line recipients) is not an error.
-func (s *BudgetService) sendMailSync(mctx context.Context, kind string, t email.BudgetApprovalTrip, bd *domain.BudgetBreakdown) error {
+func (s *BudgetService) sendMailSync(mctx context.Context, kind string, t email.BudgetApprovalTrip,
+	bd *domain.BudgetBreakdown) error {
 	if kind != email.BudgetOverApprovalNeeded && len(t.Owners) == 0 {
 		// A line that requires approval but has no owner: nobody to ask, so the
 		// budget line recipients are (super admins of both apps can decide).
 		t.Owners = append([]string{}, s.opts.LineRecipients...)
 		if len(t.Owners) == 0 {
-			slog.WarnContext(mctx, "budget email skipped: the line has no owner and BUDGET_LINE_RECIPIENTS is empty", "allocation", t.AllocationID, "kind", kind)
+			slog.WarnContext(mctx, "budget email skipped: the line has no owner and BUDGET_LINE_RECIPIENTS is empty",
+				"allocation", t.AllocationID, "kind", kind)
 			return nil
 		}
 	}
@@ -371,7 +390,8 @@ func (s *BudgetService) sendMailSync(mctx context.Context, kind string, t email.
 		if s.people != nil && t.AllocatedBy == "" && t.Allocator != "" {
 			t.AllocatedBy = s.nameOrEmail(mctx, t.Allocator)
 		}
-		set := email.BudgetApprovalSettings{AppBaseURL: s.opts.AppBaseURL, TravelGroup: s.opts.TravelGroup, AllocationsGroup: s.opts.AllocationsGroup}
+		set := email.BudgetApprovalSettings{AppBaseURL: s.opts.AppBaseURL, TravelGroup: s.opts.TravelGroup,
+			AllocationsGroup: s.opts.AllocationsGroup}
 		var m email.Message
 		switch kind {
 		case email.BudgetApprovalNeeded:
@@ -383,7 +403,8 @@ func (s *BudgetService) sendMailSync(mctx context.Context, kind string, t email.
 		}
 		if err := s.mail.Send(mctx, m); err != nil {
 			// The SMTP error may carry an address: log the kind and the allocation only.
-			slog.ErrorContext(mctx, "budget email not sent", "allocation", t.AllocationID, "kind", kind)
+			slog.ErrorContext(mctx, "budget email not sent", "allocation", t.AllocationID, "kind", kind, "errType",
+				fmt.Sprintf("%T", err))
 			return err
 		}
 	}
@@ -406,10 +427,12 @@ func (s *BudgetService) lineIDOf(ctx context.Context, year int, name string) int
 
 // ── Leadership ──────────────────────────────────────────────────────────────
 
+// leadership returns the leadership approvers' emails through the reference cache.
 func (s *BudgetService) leadership(ctx context.Context) ([]string, error) {
 	return budgetRef(ctx, s, "leadership", func() ([]string, error) { return s.entity.LeadershipApprovers(ctx) })
 }
 
+// isLeader reports whether addr is a leadership approver, false when the list cannot be read.
 func (s *BudgetService) isLeader(ctx context.Context, addr string) bool {
 	emails, err := s.leadership(ctx)
 	if err != nil {
@@ -437,7 +460,8 @@ func (s *BudgetService) LeadershipApprovers(ctx context.Context, p domain.Perms)
 }
 
 // SaveLeadershipApprovers replaces the leadership approvers.
-func (s *BudgetService) SaveLeadershipApprovers(ctx context.Context, p domain.Perms, emails []string) ([]string, error) {
+func (s *BudgetService) SaveLeadershipApprovers(ctx context.Context, p domain.Perms, emails []string) ([]string,
+	error) {
 	if !budgetAdmin(p) {
 		return nil, engagementForbidden()
 	}
@@ -451,7 +475,9 @@ func (s *BudgetService) SaveLeadershipApprovers(ctx context.Context, p domain.Pe
 
 // ── Decisions ───────────────────────────────────────────────────────────────
 
-func (s *BudgetService) lineOfRecord(ctx context.Context, rec engagemententity.AllocationBudget) (*engagemententity.BudgetLine, error) {
+// lineOfRecord finds the row's line among the cached lines, nil when it has none or it is unknown.
+func (s *BudgetService) lineOfRecord(ctx context.Context,
+	rec engagemententity.AllocationBudget) (*engagemententity.BudgetLine, error) {
 	if rec.BudgetLineID == nil {
 		return nil, nil
 	}
@@ -468,13 +494,16 @@ func (s *BudgetService) lineOfRecord(ctx context.Context, rec engagemententity.A
 }
 
 // view is the budget of an allocation for the response of a decision.
-func (s *BudgetService) viewOfRecord(ctx context.Context, rec engagemententity.AllocationBudget) domain.AllocationBudgetView {
+func (s *BudgetService) viewOfRecord(ctx context.Context,
+	rec engagemententity.AllocationBudget) domain.AllocationBudgetView {
 	return s.viewOfRecordWith(ctx, rec, nil)
 }
 
 // viewOfRecordWith is viewOfRecord with the line when the caller already has it (no lookup).
-func (s *BudgetService) viewOfRecordWith(ctx context.Context, rec engagemententity.AllocationBudget, known *engagemententity.BudgetLine) domain.AllocationBudgetView {
-	v := domain.AllocationBudgetView{AllocationID: rec.AllocationID, State: holdState(rec.Status), Message: stateMessage(holdState(rec.Status))}
+func (s *BudgetService) viewOfRecordWith(ctx context.Context, rec engagemententity.AllocationBudget,
+	known *engagemententity.BudgetLine) domain.AllocationBudgetView {
+	v := domain.AllocationBudgetView{AllocationID: rec.AllocationID, State: holdState(rec.Status),
+		Message: stateMessage(holdState(rec.Status))}
 	v.Year, v.Source = rec.BudgetYear, domain.BudgetSourceAllocationType
 	if rec.JobNumber != nil {
 		v.JobNumber = *rec.JobNumber
@@ -505,9 +534,11 @@ func (s *BudgetService) viewOfRecordWith(ctx context.Context, rec engagemententi
 // breakdown at that moment and records it with the decision; a client never
 // sends figures. The entity applies a decision once and refuses it when the
 // allocation changed since it was asked about.
-func (s *BudgetService) DecideAllocation(ctx context.Context, p domain.Perms, allocationID string, in domain.BudgetApprovalDecide) (domain.AllocationBudgetView, error) {
+func (s *BudgetService) DecideAllocation(ctx context.Context, p domain.Perms, allocationID string,
+	in domain.BudgetApprovalDecide) (domain.AllocationBudgetView, error) {
 	none := domain.AllocationBudgetView{}
-	decision, ok := map[string]string{"approved": domain.BudgetApprovalApproved, "rejected": domain.BudgetApprovalRejected}[strings.ToLower(strings.TrimSpace(in.Decision))]
+	decision, ok := map[string]string{"approved": domain.BudgetApprovalApproved,
+		"rejected": domain.BudgetApprovalRejected}[strings.ToLower(strings.TrimSpace(in.Decision))]
 	if !ok {
 		return none, budgetBad("The decision must be Approved or Rejected.")
 	}
@@ -544,18 +575,12 @@ func (s *BudgetService) DecideAllocation(ctx context.Context, p domain.Perms, al
 	// The leadership list and the line are independent reads: they run together, and the owner stage does
 	// not wait for the list at all (it is needed only for the leadership stage and the over-budget check).
 	started := s.now()
-	leadersCh := make(chan leadersRead, 1)
-	go func() {
-		l, lerr := s.entity.LeadershipApprovers(ctx)
-		leadersCh <- leadersRead{l, lerr}
-	}()
-	var leadersOnce *leadersRead
+	var leadersWG sync.WaitGroup
+	var lr leadersRead
+	goSafe(ctx, &leadersWG, &lr.err, func() { lr.emails, lr.err = s.entity.LeadershipApprovers(ctx) })
 	getLeaders := func() ([]string, error) {
-		if leadersOnce == nil {
-			r := <-leadersCh
-			leadersOnce = &r
-		}
-		return leadersOnce.emails, leadersOnce.err
+		leadersWG.Wait()
+		return lr.emails, lr.err
 	}
 	lines, err := s.entity.BudgetLines(ctx, *rec.BudgetYear, true)
 	if err != nil {
@@ -585,7 +610,8 @@ func (s *BudgetService) DecideAllocation(ctx context.Context, p domain.Perms, al
 	// Figures as they are now. A rejection never depends on them: it is recorded
 	// with the breakdown when there is one and goes ahead without it otherwise.
 	bd, err := s.freshBreakdownWith(ctx, *rec.BudgetYear, lines, line.ID, rec.Country)
-	slog.DebugContext(ctx, "budget decision: figures read", "allocation", allocationID, "elapsed", s.now().Sub(started).String())
+	slog.DebugContext(ctx, "budget decision: figures read", "allocation", allocationID, "elapsed",
+		s.now().Sub(started).String())
 	if err != nil {
 		if decision != domain.BudgetApprovalRejected {
 			return none, err
@@ -593,7 +619,8 @@ func (s *BudgetService) DecideAllocation(ctx context.Context, p domain.Perms, al
 		slog.WarnContext(ctx, "budget rejection recorded without its breakdown", "allocation", allocationID, "err", err)
 		bd = nil
 	}
-	d := engagemententity.AllocationBudgetDecisionRequest{Stage: stage, Decision: decision, BudgetLineID: line.ID, DecidedBy: p.Email,
+	d := engagemententity.AllocationBudgetDecisionRequest{Stage: stage, Decision: decision, BudgetLineID: line.ID,
+		DecidedBy: p.Email,
 		Breakdown: entityBreakdown(bd)}
 	if reason != "" {
 		d.Reason = &reason
@@ -635,6 +662,7 @@ type leadersRead struct {
 	err    error
 }
 
+// containsFold reports whether list holds addr, ignoring case.
 func containsFold(list []string, addr string) bool {
 	for _, e := range list {
 		if strings.EqualFold(e, addr) {
@@ -644,14 +672,12 @@ func containsFold(list []string, addr string) bool {
 	return false
 }
 
-// There is no separation of duties: whoever holds the privilege may decide. The traveller may approve
-// their own trip when they own the line (or are super admin of both apps), and the same person may approve
-// as owner and then as leadership when they are on both lists.
 // ChangeAllocationLine sets another line on a Rejected allocation. Only a
 // super admin of both apps may, and only here: a rejection is final for
 // everyone else. The flow restarts on the new line. The previous decision is
 // kept by the entity in the audit trail.
-func (s *BudgetService) ChangeAllocationLine(ctx context.Context, p domain.Perms, allocationID string, lineID int) (domain.AllocationBudgetView, error) {
+func (s *BudgetService) ChangeAllocationLine(ctx context.Context, p domain.Perms, allocationID string,
+	lineID int) (domain.AllocationBudgetView, error) {
 	none := domain.AllocationBudgetView{}
 	if !budgetAdmin(p) {
 		return none, engagementForbidden()
@@ -693,12 +719,14 @@ func (s *BudgetService) ChangeAllocationLine(ctx context.Context, p domain.Perms
 	if err != nil {
 		return none, err
 	}
-	slog.InfoContext(ctx, "budget line set after rejection", "allocation", allocationID, "previousLine", intOr(rec.BudgetLineID), "newLine", lineID)
+	slog.InfoContext(ctx, "budget line set after rejection", "allocation", allocationID, "previousLine",
+		intOr(rec.BudgetLineID), "newLine", lineID)
 	s.dropFigures()
 	s.notifyRow(ctx, res.Record, notifyHint{before: &rec})
 	return s.viewOfRecord(ctx, res.Record), nil
 }
 
+// lineName is the display name of a line by id, "" when unknown.
 func (s *BudgetService) lineName(ctx context.Context, id int) string {
 	lines, err := s.allLines(ctx)
 	if err != nil {
@@ -722,7 +750,8 @@ func (s *BudgetService) resumeNoLine(ctx context.Context, allocationTypeID int, 
 		rctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Minute)
 		defer cancel()
 		if _, err := s.reconcileNow(rctx, allocationTypeID, actor); err != nil {
-			slog.ErrorContext(rctx, "budget continuation failed: allocations still wait for their line", "type", allocationTypeID)
+			slog.ErrorContext(rctx, "budget continuation failed: allocations still wait for their line", "type",
+				allocationTypeID, "err", err.Error())
 		}
 	})
 }
@@ -733,8 +762,10 @@ func (s *BudgetService) resumeNoLine(ctx context.Context, allocationTypeID int, 
 // of the states the pass moved allocations into are sent once each by the
 // notification claim, which is also what the next sweep falls back on. The pass's
 // counts are logged, every phase of them.
-func (s *BudgetService) reconcileNow(ctx context.Context, allocationTypeID int, actor string) (engagemententity.BudgetReconcile, error) {
-	res, err := s.entity.ReconcileAllocationBudgets(ctx, engagemententity.BudgetReconcileRequest{AllocationTypeID: allocationTypeID, UpdatedBy: actor})
+func (s *BudgetService) reconcileNow(ctx context.Context, allocationTypeID int,
+	actor string) (engagemententity.BudgetReconcile, error) {
+	res, err := s.entity.ReconcileAllocationBudgets(ctx,
+		engagemententity.BudgetReconcileRequest{AllocationTypeID: allocationTypeID, UpdatedBy: actor})
 	if err != nil {
 		return res, err
 	}
@@ -743,17 +774,20 @@ func (s *BudgetService) reconcileNow(ctx context.Context, allocationTypeID int, 
 		s.notifyRow(ctx, r.Record, notifyHint{})
 	}
 	if res.Missing+res.Evaluated+res.Withdrawn+res.NeedsAttention+res.Failed > 0 || res.Capped || res.Aborted {
-		slog.InfoContext(ctx, "budget reconciliation", "type", allocationTypeID, "missing", res.Missing, "evaluated", res.Evaluated,
+		slog.InfoContext(ctx, "budget reconciliation", "type", allocationTypeID, "missing", res.Missing, "evaluated",
+			res.Evaluated,
 			"withdrawn", res.Withdrawn, "needsAttention", res.NeedsAttention, "failed", res.Failed, "capped", res.Capped, "aborted", res.Aborted)
 	}
 	if res.Failed > 0 {
 		slog.ErrorContext(ctx, "budget reconciliation: some allocations could not be handled", "failed", res.Failed)
 	}
 	if res.NeedsAttention > 0 {
-		slog.ErrorContext(ctx, "budget reconciliation: approved trips of allocations that no longer qualify need a person's attention (see the entity log)", "count", res.NeedsAttention)
+		slog.ErrorContext(ctx,
+			"budget reconciliation: approved trips of allocations that no longer qualify need a person's attention (see the entity log)", "count", res.NeedsAttention)
 	}
 	if res.Aborted {
-		slog.ErrorContext(ctx, "budget reconciliation: the withdrawals were not made, too many orphan rows", "reason", res.AbortReason)
+		slog.ErrorContext(ctx, "budget reconciliation: the withdrawals were not made, too many orphan rows", "reason",
+			res.AbortReason)
 	}
 	return res, nil
 }
@@ -768,6 +802,7 @@ const budgetSweepActor = "budget-sweep"
 // backend's flag with the entity's. Safe on several pods at once.
 func (s *BudgetService) Sweep(ctx context.Context) SweepResult {
 	var out SweepResult
+	s.RefreshUserSnapshot(ctx)
 	if !s.checkEntityState(ctx) {
 		return out
 	}
@@ -777,7 +812,10 @@ func (s *BudgetService) Sweep(ctx context.Context) SweepResult {
 	if err != nil {
 		if budgetUnavailable(err) {
 			// The tables are not installed: nothing to repair, say so once.
-			s.noTablesOnce.Do(func() { slog.WarnContext(ctx, "budget sweep skipped: the entity's budget tables do not exist yet") })
+			s.noTablesOnce.Do(func() {
+				slog.WarnContext(ctx,
+					"budget sweep skipped: the entity's budget tables do not exist yet")
+			})
 			return out
 		}
 		slog.ErrorContext(ctx, "budget sweep failed", "err", err.Error())
@@ -806,7 +844,8 @@ const entityStateTTL = 10 * time.Minute
 
 // entityState is the entity's budget state, read at most every entityStateTTL (the sweep forces a read). ok is
 // false when it has never been read.
-func (s *BudgetService) entityState(ctx context.Context, force bool) (st engagemententity.BudgetsState, ok bool, err error) {
+func (s *BudgetService) entityState(ctx context.Context, force bool) (st engagemententity.BudgetsState, ok bool,
+	err error) {
 	s.stateMu.Lock()
 	cached, at, have := s.stateVal, s.stateAt, s.stateOK
 	s.stateMu.Unlock()
@@ -860,7 +899,8 @@ func (s *BudgetService) checkEntityState(ctx context.Context) bool {
 		var up *apierror.UpstreamError
 		if errors.As(err, &up) && up.StatusCode == http.StatusNotFound {
 			s.mismatchOnce.Do(func() {
-				slog.ErrorContext(ctx, "this backend has budgets on but the Engagement Entity does not know GET /budgets/state: deploy the entity first")
+				slog.ErrorContext(ctx,
+					"this backend has budgets on but the Engagement Entity does not know GET /budgets/state: deploy the entity first")
 			})
 			s.entityApplying.Store(stateNotApplying)
 			return false
@@ -872,13 +912,15 @@ func (s *BudgetService) checkEntityState(ctx context.Context) bool {
 	case !st.TablesPresent:
 		s.entityApplying.Store(stateNotApplying)
 		s.noTablesOnce.Do(func() {
-			slog.InfoContext(ctx, "travel budgets are not installed in the entity yet (the budget DDL has not run): nothing is held and nothing is swept")
+			slog.InfoContext(ctx,
+				"travel budgets are not installed in the entity yet (the budget DDL has not run): nothing is held and nothing is swept")
 		})
 		return false
 	case !st.Applying:
 		s.entityApplying.Store(stateNotApplying)
 		s.mismatchOnce.Do(func() {
-			slog.ErrorContext(ctx, "this backend has budgets on but the Engagement Entity is not applying them (its BUDGETS_ENABLED is false or its BUDGETS_EFFECTIVE_FROM is unusable): trips are created at once and nothing waits for approval",
+			slog.ErrorContext(ctx,
+				"this backend has budgets on but the Engagement Entity is not applying them (its BUDGETS_ENABLED is false or its BUDGETS_EFFECTIVE_FROM is unusable): trips are created at once and nothing waits for approval",
 				"entityEnabled", st.Enabled, "entityHasEffectiveFrom", st.EffectiveFrom != nil)
 		})
 		return false
@@ -905,8 +947,8 @@ func (s *BudgetService) EntityNotApplying() bool { return s.entityApplying.Load(
 // its own; the entity's steps are conditional, so they do not clash.
 func (s *BudgetService) RunSweep(ctx context.Context, every time.Duration) {
 	go func() {
-		s.logReadiness(ctx, "start")
-		s.Sweep(ctx)
+		s.sweepSafely(ctx, func() { s.logReadiness(ctx, "start") })
+		s.sweepSafely(ctx, func() { s.Sweep(ctx) })
 		t := time.NewTicker(every)
 		defer t.Stop()
 		for {
@@ -914,10 +956,21 @@ func (s *BudgetService) RunSweep(ctx context.Context, every time.Duration) {
 			case <-ctx.Done():
 				return
 			case <-t.C:
-				s.Sweep(ctx)
+				s.sweepSafely(ctx, func() { s.Sweep(ctx) })
 			}
 		}
 	}()
+}
+
+// sweepSafely runs one pass of the sweep loop and recovers from a panic, so one bad pass is logged and the loop
+// goes on instead of ending the process (a crash loop on every pod).
+func (s *BudgetService) sweepSafely(ctx context.Context, pass func()) {
+	defer func() {
+		if r := recover(); r != nil {
+			slog.ErrorContext(ctx, "budget sweep pass panicked and was skipped", "panic", r, "stack", string(debug.Stack()))
+		}
+	}()
+	pass()
 }
 
 // ── Approvals list ──────────────────────────────────────────────────────────
@@ -925,8 +978,10 @@ func (s *BudgetService) RunSweep(ctx context.Context, every time.Duration) {
 // Approvals lists what waits for the caller: owners see the owner stage of
 // their lines (super admins of both apps all), leadership approvers the
 // leadership stage. Decided shows the last 90 days.
-func (s *BudgetService) Approvals(ctx context.Context, p domain.Perms, decided bool, limit, offset int) (domain.BudgetApprovalPage, error) {
-	out := domain.BudgetApprovalPage{Items: []domain.BudgetApprovalItem{}, LegacyTrips: []domain.BudgetApprovalItem{}, NotActive: s.EntityNotApplying(), BudgetGoLive: s.goLive(ctx)}
+func (s *BudgetService) Approvals(ctx context.Context, p domain.Perms, decided bool, limit,
+	offset int) (domain.BudgetApprovalPage, error) {
+	out := domain.BudgetApprovalPage{Items: []domain.BudgetApprovalItem{}, NotActive: s.EntityNotApplying(),
+		BudgetGoLive: s.goLive(ctx)}
 	lines, err := s.allLines(ctx)
 	if err != nil {
 		return out, err
@@ -946,9 +1001,6 @@ func (s *BudgetService) Approvals(ctx context.Context, p domain.Perms, decided b
 	if !out.Approver {
 		return out, nil
 	}
-	if limit <= 0 {
-		limit = 50
-	}
 	ownerIDs := ids
 	if admin {
 		ownerIDs = nil
@@ -961,13 +1013,15 @@ func (s *BudgetService) Approvals(ctx context.Context, p domain.Perms, decided b
 	case decided:
 		sources = []engagemententity.AllocationBudgetFilter{{Decided: true, LineIDs: ownerIDs}}
 	case admin && leader:
-		sources = []engagemententity.AllocationBudgetFilter{{Statuses: []string{pending, engagemententity.AllocationBudgetPendingLeadership}}}
+		sources = []engagemententity.AllocationBudgetFilter{{Statuses: []string{pending,
+			engagemententity.AllocationBudgetPendingLeadership}}}
 	default:
 		if admin || len(ids) > 0 {
 			sources = append(sources, engagemententity.AllocationBudgetFilter{Statuses: []string{pending}, LineIDs: ownerIDs})
 		}
 		if leader {
-			sources = append(sources, engagemententity.AllocationBudgetFilter{Statuses: []string{engagemententity.AllocationBudgetPendingLeadership}})
+			sources = append(sources,
+				engagemententity.AllocationBudgetFilter{Statuses: []string{engagemententity.AllocationBudgetPendingLeadership}})
 		}
 	}
 	// One source pages in the entity with its real total. Two sources (an owner who
@@ -1013,9 +1067,11 @@ func (s *BudgetService) Approvals(ctx context.Context, p domain.Perms, decided b
 			stage = domain.BudgetStageLeadership
 		}
 		tr, al := r.TravellerEmail, r.AddedBy
-		it := domain.BudgetApprovalItem{AllocationID: r.AllocationID, Stage: stage, JobNumber: r.JobNumber, TravellerEmail: &tr,
-			TravellerName: name(tr), Country: r.Country, StartDate: &r.StartDate, EndDate: &r.EndDate, AllocationType: r.AllocationType,
-			CustomerName: r.CustomerName, Line: &domain.BudgetLineRef{LineID: l.ID, Name: budgetLineName(l)}, AllocatorEmail: &al,
+		it := domain.BudgetApprovalItem{AllocationID: r.AllocationID, Stage: stage, JobNumber: r.JobNumber,
+			TravellerEmail: &tr,
+			TravellerName:  name(tr), Country: r.Country, StartDate: &r.StartDate, EndDate: &r.EndDate, AllocationType: r.AllocationType,
+			CustomerName: r.CustomerName, Line: &domain.BudgetLineRef{LineID: l.ID,
+				Name: budgetLineName(l)}, AllocatorEmail: &al,
 			AllocatorName: name(al), Approval: domain.BudgetApprovalView{Status: r.Status, Reason: r.Reason}}
 		switch r.Status {
 		case engagemententity.AllocationBudgetPending:
@@ -1031,9 +1087,6 @@ func (s *BudgetService) Approvals(ctx context.Context, p domain.Perms, decided b
 			}
 		}
 		out.Items = append(out.Items, it)
-	}
-	if !decided && offset == 0 && out.Approver {
-		out.LegacyTrips = s.legacyTrips(ctx, p, admin, ids, byID)
 	}
 	return out, nil
 }
@@ -1103,8 +1156,9 @@ func (s *BudgetService) Preview(ctx context.Context, q BudgetPreviewQuery) (doma
 	if err != nil {
 		return none, err
 	}
-	out := domain.BudgetPreview{InScope: true, BudgetGoLive: gl, Year: y.Year, Country: country, Source: domain.BudgetSourceNone,
-		Alternatives: []domain.BudgetAlternative{}, RatesPending: typ.pending}
+	out := domain.BudgetPreview{InScope: true, BudgetGoLive: gl, Year: y.Year, Country: country,
+		Source:       domain.BudgetSourceNone,
+		RatesPending: typ.pending}
 	line := budgetLineOf(rules[typeID], lines)
 	usd, basis, n := typ.forCountry(budgetCountry(&country))
 	out.TypicalCost = domain.BudgetTypicalCost{Basis: basis, SampleSize: n}
@@ -1127,9 +1181,11 @@ func (s *BudgetService) Preview(ctx context.Context, q BudgetPreviewQuery) (doma
 		}
 	}
 	out.Source = domain.BudgetSourceAllocationType
-	out.Suggested = &domain.BudgetSuggested{LineID: line.ID, Code: line.Code, Name: budgetLineName(*line), Source: out.Source}
-	out.Line = &domain.BudgetFigures{LineID: line.ID, Name: budgetLineName(*line), HolderEmails: budgetEmails(line.HolderEmails),
-		BudgetUSD: line.AmountUSD, SpentUSD: f.SpentUSD, CommittedUSD: f.CommittedUSD, UpcomingUSD: f.UpcomingUSD, LeftUSD: f.LeftUSD, UsedPercent: f.UsedPercent}
+	out.Suggested = &domain.BudgetSuggested{LineID: line.ID, Code: line.Code, Name: budgetLineName(*line),
+		Source: out.Source}
+	out.Line = &domain.BudgetFigures{LineID: line.ID, Name: budgetLineName(*line),
+		HolderEmails: budgetEmails(line.HolderEmails),
+		BudgetUSD:    line.AmountUSD, SpentUSD: f.SpentUSD, UpcomingUSD: f.UpcomingUSD, LeftUSD: f.LeftUSD, UsedPercent: f.UsedPercent}
 	out.ApprovalRequired = requiresApproval(ctx, *line)
 	out.Warning = out.TypicalCost.USD != nil && *out.TypicalCost.USD > f.LeftUSD
 	return out, nil
@@ -1162,7 +1218,8 @@ func (s *BudgetService) TypeLineCode(ctx context.Context, allocationTypeID int) 
 
 // SaveTypeLine maps the allocation type to the line (see SaveAllocationTypeRule).
 func (s *BudgetService) SaveTypeLine(ctx context.Context, p domain.Perms, allocationTypeID int, code string) error {
-	_, err := s.SaveAllocationTypeRule(ctx, p, allocationTypeID, domain.BudgetRuleInput{RuleKind: domain.BudgetRuleLine, LineCode: &code})
+	_, err := s.SaveAllocationTypeRule(ctx, p, allocationTypeID,
+		domain.BudgetRuleInput{RuleKind: domain.BudgetRuleLine, LineCode: &code})
 	return err
 }
 
@@ -1179,7 +1236,8 @@ const budgetApprovalPageMax = 200
 
 // fetchUpTo reads decisions page by page until n are collected or none are left,
 // and returns them with the entity's total.
-func (s *BudgetService) fetchUpTo(ctx context.Context, f engagemententity.AllocationBudgetFilter, n int) ([]engagemententity.AllocationBudget, int, error) {
+func (s *BudgetService) fetchUpTo(ctx context.Context, f engagemententity.AllocationBudgetFilter,
+	n int) ([]engagemententity.AllocationBudget, int, error) {
 	var out []engagemententity.AllocationBudget
 	total := 0
 	for len(out) < n {

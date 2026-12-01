@@ -44,12 +44,16 @@ type flow struct {
 // flowBudgetTTL is the reference cache of the flow tests: none, unless a test runs a "warm pod".
 var flowBudgetTTL time.Duration
 
+// flowBackendBudgetsOff makes the flow tests run a backend with BUDGETS_ENABLED=false against an entity that enforces.
+var flowBackendBudgetsOff bool
+
 func newFlow(enabled bool, approval bool) *flow {
 	eng := allocTestEngagement(1)
 	eng.StartDate, eng.EndDate = sp("2027-01-01"), sp("2027-12-31")
 	ent := &allocFakeEntity{engagement: eng, allocations: map[string]engagemententity.AllocationRecord{}}
-	ent.allocations["A0000000099"] = engagemententity.AllocationRecord{ID: "A0000000099", Email: "jane@wso2.com", StartDate: "2027-02-01",
-		EndDate: "2027-02-05", ClearanceStatus: sp("Confirmed"), IsTravelRequired: sp("Yes"), AddedBy: sp("mgr@wso2.com"),
+	ent.allocations["A0000000099"] = engagemententity.AllocationRecord{ID: "A0000000099", Email: "jane@wso2.com",
+		StartDate: "2027-02-01",
+		EndDate:   "2027-02-05", ClearanceStatus: sp("Confirmed"), IsTravelRequired: sp("Yes"), AddedBy: sp("mgr@wso2.com"),
 		EngagementID: sp("E07201"), Engagement: &engagemententity.AllocationEngagementRef{ID: "E07201", EngagementTypeID: 1}}
 	bf := newBudgetFake()
 	if approval {
@@ -59,7 +63,7 @@ func newFlow(enabled bool, approval bool) *flow {
 	bsnd, msnd := &allocFakeSender{}, &allocFakeSender{}
 	bs := newBudgetSvc(bf, nil, bsnd, flowBudgetTTL)
 	deps := allocTestDeps(ent, allocTestHR(), msnd)
-	if enabled {
+	if enabled && !flowBackendBudgetsOff {
 		deps.Budgets = bs
 	}
 	return &flow{alloc: NewAllocationService(deps), ent: ent, bf: bf, bs: bs, budget: bsnd, mail: msnd}
@@ -69,7 +73,7 @@ func (f *flow) create(t *testing.T) domain.AllocationCreated {
 	t.Helper()
 	out, err := f.alloc.Create(context.Background(), allocPerms(16), "E07201", domain.AllocationCreateRequest{
 		ConsultantEmail: sp("jane@wso2.com"), StartDate: sp("2027-02-01"), EndDate: sp("2027-02-05"), TravelRequired: bp(true),
-		ClearanceStatus: sp("Confirmed"), BudgetLineID: ip(1)}) // budgetLineId is ignored
+		ClearanceStatus: sp("Confirmed")})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -80,7 +84,8 @@ func (f *flow) create(t *testing.T) domain.AllocationCreated {
 // rec is the entity's record of A0000000099 in a status on a line.
 func rec(status string, line int) engagemententity.AllocationBudget {
 	y, ty := 2027, 12
-	return engagemententity.AllocationBudget{AllocationID: "A0000000099", Status: status, BudgetYear: &y, BudgetLineID: &line,
+	return engagemententity.AllocationBudget{AllocationID: "A0000000099", Status: status, BudgetYear: &y,
+		BudgetLineID:     &line,
 		AllocationTypeID: &ty, EngagementID: "E07201", TravellerEmail: "jane@wso2.com", StartDate: "2027-02-01", EndDate: "2027-02-05",
 		Country: sp("Sri Lanka"), AllocationType: sp("Consulting"), AddedBy: "mgr@wso2.com"}
 }
@@ -97,7 +102,7 @@ func isConflict(err error) bool { return errors.As(err, new(*apierror.ConflictEr
 func TestFlow_NoApprovalCreatesTheTripAtOnce(t *testing.T) {
 	f := newFlow(true, false)
 	out := f.create(t)
-	b, ok := out.Budget.(*domain.AllocationBudgetView)
+	b, ok := out.Budget.Value, out.Budget.Set
 	if out.TravelRequest == nil || !ok || b == nil || b.JobNumber != *out.TravelRequest || b.State != "NotRequired" || b.Line == nil || b.Line.LineID != 2 {
 		t.Fatalf("out = %+v budget = %+v", out, out.Budget)
 	}
@@ -107,7 +112,8 @@ func TestFlow_NoApprovalCreatesTheTripAtOnce(t *testing.T) {
 	// The confirmation is sent in ONE place, the budget notification of the Approved state: not by the
 	// allocation flow as well. Exactly one confirmation goes out (a duplicate doubles the count).
 	if len(f.budget.sent) != 0 || out.EmailsSent || len(f.mail.sent) != 1 {
-		t.Errorf("budget mails %d, allocation mails %d, direct send = %v", len(f.budget.sent), len(f.mail.sent), out.EmailsSent)
+		t.Errorf("budget mails %d, allocation mails %d, direct send = %v", len(f.budget.sent), len(f.mail.sent),
+			out.EmailsSent)
 	}
 }
 
@@ -116,7 +122,7 @@ func TestFlow_NoApprovalCreatesTheTripAtOnce(t *testing.T) {
 func TestFlow_ApprovalRequiredCreatesNoTripUntilApproved(t *testing.T) {
 	f := newFlow(true, true)
 	out := f.create(t)
-	b, _ := out.Budget.(*domain.AllocationBudgetView)
+	b := out.Budget.Value
 	if out.TravelRequest != nil || b == nil || b.State != "PendingApproval" || b.JobNumber != "" || b.Message != "Waiting for budget approval" ||
 		out.Allocation.TravelRequest != nil || out.Allocation.Budget == nil || out.Allocation.Budget.State != "PendingApproval" {
 		t.Fatalf("out = %+v budget = %+v", out, out.Budget)
@@ -142,29 +148,14 @@ func TestFlow_ApprovalRequiredCreatesNoTripUntilApproved(t *testing.T) {
 	}
 }
 
-// The line is the type's only: a line sent by an older client is ignored and an
-// unknown one does not fail the allocation.
-func TestFlow_BudgetLineIdIsAcceptedAndIgnored(t *testing.T) {
-	f := newFlow(true, false)
-	if _, err := f.alloc.Create(context.Background(), allocPerms(16), "E07201", domain.AllocationCreateRequest{ConsultantEmail: sp("jane@wso2.com"),
-		StartDate: sp("2027-02-01"), EndDate: sp("2027-02-05"), TravelRequired: bp(true), ClearanceStatus: sp("Confirmed"), BudgetLineID: ip(999)}); err != nil {
-		t.Fatalf("an unknown budgetLineId must not fail: %v", err)
-	}
-	if got := f.bf.allocs["A0000000099"]; *got.BudgetLineID != 2 {
-		t.Errorf("line = %d", *got.BudgetLineID)
-	}
-	if b, _ := json.Marshal(f.ent.bulk[0]); strings.Contains(string(b), "travelBudget") || strings.Contains(string(b), "budgetLine") {
-		t.Errorf("the backend sends the entity nothing budget related: %s", b)
-	}
-}
-
 // Owner approves within budget: the trip is created by the entity, "Budget
 // Approved" goes to the owners (CC allocator, traveller, Travel Team, never the
 // agency) and the allocation email the confirmation sends is sent now.
 func TestFlow_OwnerApprovalCreatesTheTripAndSendsWhatConfirmationSends(t *testing.T) {
 	f := newFlow(true, true)
 	f.bf.addAlloc(rec("Pending", 2))
-	v, err := f.bs.DecideAllocation(context.Background(), ownerPerms("owner1@wso2.com"), "A0000000099", domain.BudgetApprovalDecide{Decision: "approved"})
+	v, err := f.bs.DecideAllocation(context.Background(), ownerPerms("owner1@wso2.com"), "A0000000099",
+		domain.BudgetApprovalDecide{Decision: "approved"})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -205,7 +196,8 @@ func TestFlow_NothingLeftSendsTheOwnersApprovalToLeadership(t *testing.T) {
 		Costs: []engagemententity.BudgetLedgerCost{lcost("T1", "USD", 5000)}}
 	f.bf.addAlloc(rec("Pending", 2))
 	ctx := context.Background()
-	v, err := f.bs.DecideAllocation(ctx, ownerPerms("owner1@wso2.com"), "A0000000099", domain.BudgetApprovalDecide{Decision: "Approved"})
+	v, err := f.bs.DecideAllocation(ctx, ownerPerms("owner1@wso2.com"), "A0000000099",
+		domain.BudgetApprovalDecide{Decision: "Approved"})
 	if err != nil || v.State != "PendingLeadership" || v.JobNumber != "" {
 		t.Fatalf("owner stage: %+v %v", v, err)
 	}
@@ -223,12 +215,14 @@ func TestFlow_NothingLeftSendsTheOwnersApprovalToLeadership(t *testing.T) {
 	}
 	// An owner cannot decide the leadership stage, a stranger neither.
 	for _, who := range []string{"owner1@wso2.com", "stranger@wso2.com"} {
-		if _, err := f.bs.DecideAllocation(ctx, ownerPerms(who), "A0000000099", domain.BudgetApprovalDecide{Decision: "Approved"}); !isForbidden(err) {
+		if _, err := f.bs.DecideAllocation(ctx, ownerPerms(who), "A0000000099",
+			domain.BudgetApprovalDecide{Decision: "Approved"}); !isForbidden(err) {
 			t.Errorf("%s decided the leadership stage: %v", who, err)
 		}
 	}
 	// Any one leadership approver approves: the trip is created.
-	v, err = f.bs.DecideAllocation(ctx, ownerPerms("lead1@wso2.com"), "A0000000099", domain.BudgetApprovalDecide{Decision: "Approved"})
+	v, err = f.bs.DecideAllocation(ctx, ownerPerms("lead1@wso2.com"), "A0000000099",
+		domain.BudgetApprovalDecide{Decision: "Approved"})
 	f.bs.wait()
 	if err != nil || v.State != "Approved" || v.JobNumber == "" || f.bf.alDecided[1].Stage != "LEADERSHIP" {
 		t.Fatalf("leadership stage: %+v %v", v, err)
@@ -255,10 +249,13 @@ func TestFlow_LeadershipOnlyWhenNothingIsLeft(t *testing.T) {
 		f.bf.leaders = []string{"lead1@wso2.com"}
 		two := 2
 		f.bf.ledger = engagemententity.BudgetLedger{ExpenseAvailable: true,
-			Trips: []engagemententity.BudgetLedgerTrip{ltrip("T1", &two, "Completed", "Sri Lanka", "2027-02-10"), ltrip("P1", nil, "Completed", "Sri Lanka", "2026-06-10")},
-			Costs: []engagemententity.BudgetLedgerCost{lcost("T1", "USD", c.spent), lcost("P1", "USD", 9000)}} // a typical trip far above what is left
+			Trips: []engagemententity.BudgetLedgerTrip{ltrip("T1", &two, "Completed", "Sri Lanka", "2027-02-10"),
+				ltrip("P1", nil, "Completed", "Sri Lanka", "2026-06-10")},
+			Costs: []engagemententity.BudgetLedgerCost{lcost("T1", "USD", c.spent),
+				lcost("P1", "USD", 9000)}} // a typical trip far above what is left
 		f.bf.addAlloc(rec("Pending", 2))
-		v, err := f.bs.DecideAllocation(context.Background(), ownerPerms("owner1@wso2.com"), "A0000000099", domain.BudgetApprovalDecide{Decision: "Approved"})
+		v, err := f.bs.DecideAllocation(context.Background(), ownerPerms("owner1@wso2.com"), "A0000000099",
+			domain.BudgetApprovalDecide{Decision: "Approved"})
 		if err != nil {
 			t.Fatalf("%s: %v", name, err)
 		}
@@ -275,10 +272,12 @@ func TestFlow_LeadershipOnlyWhenNothingIsLeft(t *testing.T) {
 func TestFlow_NoLeadershipApproverRefusesTheOwnersApproval(t *testing.T) {
 	f := newFlow(true, true)
 	two := 2
-	f.bf.ledger = engagemententity.BudgetLedger{Trips: []engagemententity.BudgetLedgerTrip{ltrip("T1", &two, "Completed", "Germany", "2027-02-10")},
+	f.bf.ledger = engagemententity.BudgetLedger{Trips: []engagemententity.BudgetLedgerTrip{ltrip("T1", &two, "Completed",
+		"Germany", "2027-02-10")},
 		Costs: []engagemententity.BudgetLedgerCost{lcost("T1", "USD", 5000)}}
 	f.bf.addAlloc(rec("Pending", 2))
-	_, err := f.bs.DecideAllocation(context.Background(), ownerPerms("owner1@wso2.com"), "A0000000099", domain.BudgetApprovalDecide{Decision: "Approved"})
+	_, err := f.bs.DecideAllocation(context.Background(), ownerPerms("owner1@wso2.com"), "A0000000099",
+		domain.BudgetApprovalDecide{Decision: "Approved"})
 	if !isAllocValidation(err, "") || len(f.bf.alDecided) != 0 {
 		t.Errorf("err = %v decided = %v", err, f.bf.alDecided)
 	}
@@ -289,7 +288,8 @@ func TestFlow_NoLeadershipApproverRefusesTheOwnersApproval(t *testing.T) {
 func TestFlow_RejectionIsFinalAndMailed(t *testing.T) {
 	f := newFlow(true, true)
 	f.bf.addAlloc(rec("Pending", 2))
-	v, err := f.bs.DecideAllocation(context.Background(), ownerPerms("owner2@wso2.com"), "A0000000099", domain.BudgetApprovalDecide{Decision: "rejected", Reason: "Not this quarter"})
+	v, err := f.bs.DecideAllocation(context.Background(), ownerPerms("owner2@wso2.com"), "A0000000099",
+		domain.BudgetApprovalDecide{Decision: "rejected", Reason: "Not this quarter"})
 	f.bs.wait()
 	if err != nil || v.State != "Rejected" || v.JobNumber != "" || v.Approval == nil || v.Approval.Reason == nil {
 		t.Fatalf("view = %+v %v", v, err)
@@ -301,7 +301,8 @@ func TestFlow_RejectionIsFinalAndMailed(t *testing.T) {
 		t.Errorf("rejected mail: %+v", m)
 	}
 	// Nobody can decide it again.
-	if _, err := f.bs.DecideAllocation(context.Background(), ownerPerms("owner1@wso2.com"), "A0000000099", domain.BudgetApprovalDecide{Decision: "approved"}); !isConflict(err) {
+	if _, err := f.bs.DecideAllocation(context.Background(), ownerPerms("owner1@wso2.com"), "A0000000099",
+		domain.BudgetApprovalDecide{Decision: "approved"}); !isConflict(err) {
 		t.Errorf("second decision: %v", err)
 	}
 }
@@ -317,7 +318,8 @@ func TestFlow_DoubleDecisionOneWins(t *testing.T) {
 		wg.Add(1)
 		go func() {
 			defer wg.Done()
-			_, errs[i] = f.bs.DecideAllocation(context.Background(), ownerPerms(who), "A0000000099", domain.BudgetApprovalDecide{Decision: "approved"})
+			_, errs[i] = f.bs.DecideAllocation(context.Background(), ownerPerms(who), "A0000000099",
+				domain.BudgetApprovalDecide{Decision: "approved"})
 		}()
 	}
 	wg.Wait()
@@ -339,17 +341,22 @@ func TestFlow_DoubleDecisionOneWins(t *testing.T) {
 func TestFlow_OnlyOwnersAndSuperAdminsDecide(t *testing.T) {
 	f := newFlow(true, true)
 	f.bf.addAlloc(rec("Pending", 2))
-	agent := domain.Perms{Email: "agent@acme.com", Alloc: domain.NewPrivilegeSet(nil), Travel: domain.NewPrivilegeSet([]int{4, 6, 49})}
+	agent := domain.Perms{Email: "agent@acme.com", Alloc: domain.NewPrivilegeSet(nil),
+		Travel: domain.NewPrivilegeSet([]int{4, 6, 49})}
 	for name, p := range map[string]domain.Perms{"non-owner": ownerPerms("stranger@wso2.com"), "agent": agent,
-		"allocator": domain.Perms{Email: "mgr@wso2.com", Alloc: domain.NewPrivilegeSet([]int{6, 16, 21}), Travel: domain.NewPrivilegeSet(nil)}} {
-		if _, err := f.bs.DecideAllocation(context.Background(), p, "A0000000099", domain.BudgetApprovalDecide{Decision: "approved"}); !isForbidden(err) {
+		"allocator": domain.Perms{Email: "mgr@wso2.com", Alloc: domain.NewPrivilegeSet([]int{6, 16, 21}),
+			Travel: domain.NewPrivilegeSet(nil)}} {
+		if _, err := f.bs.DecideAllocation(context.Background(), p, "A0000000099",
+			domain.BudgetApprovalDecide{Decision: "approved"}); !isForbidden(err) {
 			t.Errorf("%s: %v", name, err)
 		}
 	}
-	if _, err := f.bs.DecideAllocation(context.Background(), budgetAdminPerms(), "A0000000099", domain.BudgetApprovalDecide{Decision: "rejected"}); err != nil {
+	if _, err := f.bs.DecideAllocation(context.Background(), budgetAdminPerms(), "A0000000099",
+		domain.BudgetApprovalDecide{Decision: "rejected"}); err != nil {
 		t.Errorf("a super admin of both apps decides the owner stage: %v", err)
 	}
-	if _, err := f.bs.DecideAllocation(context.Background(), ownerPerms("owner1@wso2.com"), "A0000000099", domain.BudgetApprovalDecide{Decision: "maybe"}); !isAllocValidation(err, "") {
+	if _, err := f.bs.DecideAllocation(context.Background(), ownerPerms("owner1@wso2.com"), "A0000000099",
+		domain.BudgetApprovalDecide{Decision: "maybe"}); !isAllocValidation(err, "") {
 		t.Errorf("bad decision: %v", err)
 	}
 }
@@ -361,9 +368,11 @@ func TestFlow_OnlySuperAdminSetsAnotherLineAfterARejection(t *testing.T) {
 	for _, status := range []string{"Pending", "PendingLeadership", "Rejected", "Approved", "NoLine"} {
 		f := newFlow(true, true)
 		f.bf.addAlloc(rec(status, 2))
-		creator := domain.Perms{Email: "mgr@wso2.com", Alloc: domain.NewPrivilegeSet([]int{6, 16, 21}), Travel: domain.NewPrivilegeSet([]int{1, 5, 29})}
+		creator := domain.Perms{Email: "mgr@wso2.com", Alloc: domain.NewPrivilegeSet([]int{6, 16, 21}),
+			Travel: domain.NewPrivilegeSet([]int{1, 5, 29})}
 		for name, p := range map[string]domain.Perms{"creator": creator, "owner": ownerPerms("owner1@wso2.com"),
-			"only the allocations group": {Email: "x@wso2.com", Alloc: domain.NewPrivilegeSet([]int{23}), Travel: domain.NewPrivilegeSet([]int{29}),
+			"only the allocations group": {Email: "x@wso2.com", Alloc: domain.NewPrivilegeSet([]int{23}),
+				Travel:     domain.NewPrivilegeSet([]int{29}),
 				AllocRoles: []string{domain.AllocationsSuperAdminGroup}}} {
 			if _, err := f.bs.ChangeAllocationLine(ctx, p, "A0000000099", 1); !isForbidden(err) {
 				t.Errorf("%s (%s): %v", name, status, err)
@@ -388,7 +397,8 @@ func TestFlow_OnlySuperAdminSetsAnotherLineAfterARejection(t *testing.T) {
 	// A line that needs no approval creates the trip (and sends the allocation email).
 	f = newFlow(true, true)
 	f.bf.addAlloc(rec("Rejected", 2))
-	if v, err = f.bs.ChangeAllocationLine(ctx, budgetAdminPerms(), "A0000000099", 3); err != nil || v.State != "Approved" || v.JobNumber == "" {
+	if v, err = f.bs.ChangeAllocationLine(ctx, budgetAdminPerms(), "A0000000099",
+		3); err != nil || v.State != "Approved" || v.JobNumber == "" {
 		t.Fatalf("no approval line: %+v %v", v, err)
 	}
 	f.bs.wait()
@@ -413,7 +423,7 @@ func TestFlow_NoLineSavesTheAllocationAndEmailsOnce(t *testing.T) {
 	f := newFlow(true, false)
 	f.bf.rules = nil // the type has no line
 	out := f.create(t)
-	b, _ := out.Budget.(*domain.AllocationBudgetView)
+	b := out.Budget.Value
 	if out.TravelRequest != nil || b == nil || b.State != "NoLine" || b.Message != "Budget line to be decided" || out.Allocation.ID == "" {
 		t.Fatalf("out = %+v budget = %+v", out, out.Budget)
 	}
@@ -446,7 +456,8 @@ func TestFlow_SettingTheTypesLineContinuesPendingAllocationsOnce(t *testing.T) {
 		return o
 	}()) // another type
 	ctx := context.Background()
-	if _, err := f.bs.SaveAllocationTypeRule(ctx, budgetAdminPerms(), 12, domain.BudgetRuleInput{RuleKind: "LINE", LineCode: sp("SALES_APAC")}); err != nil {
+	if _, err := f.bs.SaveAllocationTypeRule(ctx, budgetAdminPerms(), 12,
+		domain.BudgetRuleInput{RuleKind: "LINE", LineCode: sp("SALES_APAC")}); err != nil {
 		t.Fatal(err)
 	}
 	f.bs.wait()
@@ -460,7 +471,8 @@ func TestFlow_SettingTheTypesLineContinuesPendingAllocationsOnce(t *testing.T) {
 		t.Fatalf("mails = %+v", f.budget.sent)
 	}
 	// Saved again: nothing is NoLine any more for this type.
-	if _, err := f.bs.SaveAllocationTypeRule(ctx, budgetAdminPerms(), 12, domain.BudgetRuleInput{RuleKind: "LINE", LineCode: sp("SALES_APAC")}); err != nil {
+	if _, err := f.bs.SaveAllocationTypeRule(ctx, budgetAdminPerms(), 12,
+		domain.BudgetRuleInput{RuleKind: "LINE", LineCode: sp("SALES_APAC")}); err != nil {
 		t.Fatal(err)
 	}
 	f.bs.wait()
@@ -471,7 +483,8 @@ func TestFlow_SettingTheTypesLineContinuesPendingAllocationsOnce(t *testing.T) {
 	f = newFlow(true, false)
 	f.bf.rules = nil
 	f.bf.addAlloc(r)
-	if _, err := f.bs.SaveAllocationTypeRule(ctx, budgetAdminPerms(), 12, domain.BudgetRuleInput{RuleKind: "LINE", LineCode: sp("SALES_APAC")}); err != nil {
+	if _, err := f.bs.SaveAllocationTypeRule(ctx, budgetAdminPerms(), 12,
+		domain.BudgetRuleInput{RuleKind: "LINE", LineCode: sp("SALES_APAC")}); err != nil {
 		t.Fatal(err)
 	}
 	f.bs.wait()
@@ -483,7 +496,8 @@ func TestFlow_SettingTheTypesLineContinuesPendingAllocationsOnce(t *testing.T) {
 // Only a super admin of both apps maps allocation types to lines.
 func TestFlow_OnlySuperAdminsMapTypesToLines(t *testing.T) {
 	f := newFlow(true, false)
-	if _, err := f.bs.SaveAllocationTypeRule(context.Background(), budgetPerms(29), 12, domain.BudgetRuleInput{RuleKind: "LINE", LineCode: sp("SALES_EU")}); !isForbidden(err) {
+	if _, err := f.bs.SaveAllocationTypeRule(context.Background(), budgetPerms(29), 12,
+		domain.BudgetRuleInput{RuleKind: "LINE", LineCode: sp("SALES_EU")}); !isForbidden(err) {
 		t.Errorf("err = %v", err)
 	}
 }
@@ -492,13 +506,15 @@ func TestFlow_OnlySuperAdminsMapTypesToLines(t *testing.T) {
 // inputs is not adopted) and the owners are asked again, once, by the call that moved it.
 func TestFlow_EditedAllocationRestartsTheApproval(t *testing.T) {
 	f := newFlow(true, true)
-	f.ent.allocations["A0000000099"] = engagemententity.AllocationRecord{ID: "A0000000099", Email: "jane@wso2.com", StartDate: "2027-02-01",
-		EndDate: "2027-02-05", ClearanceStatus: sp("Accepted by Consultant"), IsTravelRequired: sp("Yes"), AddedBy: sp("mgr@wso2.com"),
+	f.ent.allocations["A0000000099"] = engagemententity.AllocationRecord{ID: "A0000000099", Email: "jane@wso2.com",
+		StartDate: "2027-02-01",
+		EndDate:   "2027-02-05", ClearanceStatus: sp("Accepted by Consultant"), IsTravelRequired: sp("Yes"), AddedBy: sp("mgr@wso2.com"),
 		AllocationTypeID: ip(12), EngagementID: sp("E07201"), Engagement: &engagemententity.AllocationEngagementRef{ID: "E07201", EngagementTypeID: 1}}
 	old := rec("Pending", 2)
 	old.Fingerprint = "an older version of the trip"
 	f.bf.addAlloc(old)
-	if _, err := f.alloc.UpdateStatus(context.Background(), allocPerms(6, 16, 20, 21, 32, 33), "A0000000099", domain.AllocationStatusUpdate{ClearanceStatus: sp("Confirmed")}); err != nil {
+	if _, err := f.alloc.UpdateStatus(context.Background(), allocPerms(6, 16, 20, 21, 32, 33), "A0000000099",
+		domain.AllocationStatusUpdate{ClearanceStatus: sp("Confirmed")}); err != nil {
 		t.Fatal(err)
 	}
 	f.bs.wait()
@@ -508,7 +524,7 @@ func TestFlow_EditedAllocationRestartsTheApproval(t *testing.T) {
 }
 
 // Budgets off: the entity request and the response are what they were before
-// travel budgets existed, even when the client sends a budgetLineId.
+// travel budgets existed.
 func TestFlow_BudgetsOffIsByteIdentical(t *testing.T) {
 	f := newFlow(false, true)
 	out := f.create(t)
@@ -588,11 +604,13 @@ func TestSettings_AllocationTypeNeedsALineOnlyWithBudgetsOn(t *testing.T) {
 	f := newFlow(true, false)
 	ctx := context.Background()
 	ent := &settingsFake{}
-	f.bf.types = append(f.bf.types, engagemententity.AllocationType{ID: 77, AllocationTypeName: "New type", EngagementTypeID: 1})
+	f.bf.types = append(f.bf.types,
+		engagemententity.AllocationType{ID: 77, AllocationTypeName: "New type", EngagementTypeID: 1})
 	on := &settingsService{entity: ent, refs: noRefs{}, typeLines: f.bs}
 	off := &settingsService{entity: ent, refs: noRefs{}}
 	in := domain.SettingsAllocationTypeInput{EngagementTypeID: 1, AllocationTypeName: "New type"}
-	if _, err := on.CreateAllocationType(ctx, budgetAdminPerms(), in); !isAllocValidation(err, "Choose the travel budget line of the allocation type.") || ent.created != 0 {
+	if _, err := on.CreateAllocationType(ctx, budgetAdminPerms(), in); !isAllocValidation(err,
+		"Choose the travel budget line of the allocation type.") || ent.created != 0 {
 		t.Errorf("create without a line: %v (created %d)", err, ent.created)
 	}
 	in.BudgetLineCode = sp("NOPE")
@@ -613,7 +631,8 @@ func TestSettings_AllocationTypeNeedsALineOnlyWithBudgetsOn(t *testing.T) {
 	}
 	// Edit: a type without a line needs one, a type with one may omit it.
 	in.BudgetLineCode = nil
-	if _, err := on.UpdateAllocationType(ctx, budgetAdminPerms(), 13, in); !isAllocValidation(err, "Choose the travel budget line of the allocation type.") || ent.updated != 0 {
+	if _, err := on.UpdateAllocationType(ctx, budgetAdminPerms(), 13, in); !isAllocValidation(err,
+		"Choose the travel budget line of the allocation type.") || ent.updated != 0 {
 		t.Errorf("edit of a type without a line: %v", err)
 	}
 	if _, err := on.UpdateAllocationType(ctx, budgetAdminPerms(), 12, in); err != nil {
@@ -644,33 +663,14 @@ func (f *settingsFake) SettingsDeleteAllocationType(context.Context, int, string
 	return nil
 }
 
-func (f *settingsFake) SettingsCreateAllocationType(context.Context, engagemententity.SettingsAllocationTypeFields) (engagemententity.AllocationType, error) {
+func (f *settingsFake) SettingsCreateAllocationType(context.Context,
+	engagemententity.SettingsAllocationTypeFields) (engagemententity.AllocationType, error) {
 	f.created++
 	return engagemententity.AllocationType{ID: 77}, nil
 }
 
-func (f *settingsFake) SettingsUpdateAllocationType(_ context.Context, id int, _ engagemententity.SettingsAllocationTypeFields) (engagemententity.AllocationType, error) {
+func (f *settingsFake) SettingsUpdateAllocationType(_ context.Context, id int,
+	_ engagemententity.SettingsAllocationTypeFields) (engagemententity.AllocationType, error) {
 	f.updated++
 	return engagemententity.AllocationType{ID: id}, nil
-}
-
-// Only a trip that exists without an approval of the new flow (a pre-existing
-// row) can be held, and an unreadable record fails open.
-func TestFlow_ApprovalHoldOnlyForPreExistingRows(t *testing.T) {
-	f := newBudgetFake()
-	one, year := 1, 2027
-	pending, approved, rejected := "Pending", "Approved", "Rejected"
-	f.trips = map[string]engagemententity.BudgetTrip{
-		"P": {JobNumber: "P", BudgetLineID: &one, ApprovalStatus: &pending, BudgetYear: &year},
-		"R": {JobNumber: "R", BudgetLineID: &one, ApprovalStatus: &rejected, BudgetYear: &year},
-		"A": {JobNumber: "A", BudgetLineID: &one, ApprovalStatus: &approved, BudgetYear: &year},
-		"N": {JobNumber: "N", StartDate: sp("2027-03-01")},
-		"O": {JobNumber: "O", StartDate: sp("2026-03-01")},
-	}
-	bs := newBudgetSvc(f, nil, &allocFakeSender{}, 0)
-	for job, want := range map[string]string{"P": "Pending", "R": "Rejected", "A": "", "N": "NoLine", "O": "", "missing": ""} {
-		if got := bs.ApprovalHold(context.Background(), job); got != want {
-			t.Errorf("%s: hold = %q, want %q", job, got, want)
-		}
-	}
 }

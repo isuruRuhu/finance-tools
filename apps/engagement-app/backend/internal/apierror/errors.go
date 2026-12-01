@@ -92,6 +92,8 @@ type UpstreamError struct {
 	Service    string
 	StatusCode int
 	Msg        string
+	// Reason is the stable machine-readable `reason` the dependency sent with its error, "" when it sent none.
+	Reason string
 }
 
 func (e *UpstreamError) Error() string {

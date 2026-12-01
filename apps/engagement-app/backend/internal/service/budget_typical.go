@@ -85,6 +85,7 @@ func (s *BudgetService) typical(ctx context.Context) (*budgetTypical, error) {
 	return s.typicals.get(ctx, "typical", func() (*budgetTypical, error) { return s.buildTypical(ctx) })
 }
 
+// buildTypical computes the typical cost of a trip per country and overall from the last year's processed trips.
 func (s *BudgetService) buildTypical(ctx context.Context) (*budgetTypical, error) {
 	now := s.now().UTC()
 	from := budgetTypicalFrom(now)

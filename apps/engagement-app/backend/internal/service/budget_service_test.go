@@ -27,7 +27,8 @@ import (
 
 func ltrip(job string, line *int, status, country, start string) engagemententity.BudgetLedgerTrip {
 	rd := "2027-02-01"
-	return engagemententity.BudgetLedgerTrip{JobNumber: job, BudgetLineID: line, Status: status, Country: sp(country), StartDate: start, RateDate: &rd}
+	return engagemententity.BudgetLedgerTrip{JobNumber: job, BudgetLineID: line, Status: status, Country: sp(country),
+		StartDate: start, RateDate: &rd}
 }
 
 func lcost(job, cur string, amount float64) engagemententity.BudgetLedgerCost {
@@ -47,8 +48,10 @@ func summaryFake() *budgetFake {
 			ltrip("T3", &one, "New", "Germany", "2027-04-01"),
 			ltrip("T4", nil, "In Progress", "Germany", "2027-05-01"),
 		},
-		Costs:      []engagemententity.BudgetLedgerCost{lcost("T1", "USD", 1000), lcost("T1", "LKR", 300), lcost("T4", "USD", 200)},
-		Unassigned: []engagemententity.BudgetLedgerUnassigned{{Source: "card", Month: "2027-03", Currency: "USD", Amount: 12.5}}}
+		Costs: []engagemententity.BudgetLedgerCost{lcost("T1", "USD", 1000), lcost("T1", "LKR", 300),
+			lcost("T4", "USD", 200)},
+		Unassigned: []engagemententity.BudgetLedgerUnassigned{{Source: "card", Month: "2027-03", Currency: "USD",
+			Amount: 12.5}}}
 	return f
 }
 
@@ -59,14 +62,14 @@ func TestBudgetSummary(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if sum.Year != 2027 || sum.RatesPending || !sum.ExpenseAvailable || sum.NeedsLineCount != 0 || len(sum.Lines) != 3 {
+	if sum.Year != 2027 || sum.RatesPending || !sum.ExpenseAvailable || len(sum.Lines) != 3 {
 		t.Fatalf("summary = %+v", sum)
 	}
 	eu := sum.Lines[0]
 	// Spent is processed: 1000 + 300/300. Upcoming: the open trip at the global
 	// median of the sample (trips of 1001 and 200 USD, median 600.50). The
 	// Completed trip is fully processed, so it adds nothing upcoming.
-	if eu.SpentUSD != 1001 || eu.UpcomingUSD != 600.5 || eu.CommittedUSD != 600.5 || eu.LeftUSD != 8398.5 || eu.UsedPercent != 16 ||
+	if eu.SpentUSD != 1001 || eu.UpcomingUSD != 600.5 || eu.LeftUSD != 8398.5 || eu.UsedPercent != 16 ||
 		eu.Trips != 2 || eu.OpenTripsWithoutCost != 1 || eu.AwaitingApprovalCount != 0 {
 		t.Errorf("line = %+v", eu)
 	}
@@ -83,7 +86,8 @@ func TestBudgetSummary(t *testing.T) {
 		t.Errorf("not cached: %v %d %d", err, f.ledgerCalls, calls)
 	}
 	// A write drops it.
-	if _, err := svc.UpdateLine(context.Background(), budgetAdminPerms(), 1, domain.BudgetLineInput{FunctionName: "Sales", SubFunction: "EU", AmountUSD: 20000, Status: "Active"}); err != nil {
+	if _, err := svc.UpdateLine(context.Background(), budgetAdminPerms(), 1,
+		domain.BudgetLineInput{FunctionName: "Sales", SubFunction: "EU", AmountUSD: 20000, Status: "Active"}); err != nil {
 		t.Fatal(err)
 	}
 	sum, _ = svc.Summary(context.Background(), budgetPerms(35), 2027)
@@ -101,14 +105,16 @@ func TestBudgetSummary_UpcomingLessProcessedAndAwaitingApart(t *testing.T) {
 	// T3 (no cost) is upcoming at 600.50. T5 is part processed (USD 100): 500.50 left.
 	// T6 is processed past the typical cost: never below zero. T7 is still waiting
 	// for approval (a pre-existing row): not upcoming. T8 is Approved: upcoming.
-	t5, t6, t7, t8 := ltrip("T5", &one, "In Progress", "Germany", "2027-05-01"), ltrip("T6", &one, "In Progress", "Germany", "2027-05-02"),
+	t5, t6, t7, t8 := ltrip("T5", &one, "In Progress", "Germany", "2027-05-01"), ltrip("T6", &one, "In Progress",
+		"Germany", "2027-05-02"),
 		ltrip("T7", &one, "New", "Germany", "2027-06-01"), ltrip("T8", &one, "New", "Germany", "2027-06-02")
 	t7.ApprovalStatus, t8.ApprovalStatus = &pending, &approved
 	f.ledger.Trips = append(f.ledger.Trips, t5, t6, t7, t8)
 	f.ledger.Costs = append(f.ledger.Costs, lcost("T5", "USD", 100), lcost("T6", "USD", 900))
 	f.ledger.Awaiting = []engagemententity.BudgetLedgerAwaiting{
 		{AllocationID: "A1", BudgetLineID: &one, Country: sp("Germany"), StartDate: "2027-07-01", Status: "Pending"},
-		{AllocationID: "A2", BudgetLineID: &one, Country: sp("Germany"), StartDate: "2027-07-02", Status: "PendingLeadership"},
+		{AllocationID: "A2", BudgetLineID: &one, Country: sp("Germany"), StartDate: "2027-07-02",
+			Status: "PendingLeadership"},
 	}
 	svc := newBudgetSvc(f, &budgetRates{rate: 300}, &allocFakeSender{}, time.Minute)
 	sum, err := svc.Summary(context.Background(), budgetPerms(1), 2027)
@@ -162,7 +168,8 @@ func TestBudgetSummary_UnresolvedRatesArePendingAndNotCached(t *testing.T) {
 // summary reports it as unconverted and is cached as usual.
 func TestBudgetSummary_UnconvertibleRowsDoNotMarkPending(t *testing.T) {
 	f := summaryFake()
-	f.ledger.Costs = []engagemententity.BudgetLedgerCost{lcost("T1", "USD", 1000), lcost("T1", "", 40), lcost("T1", "XYZ", 5)}
+	f.ledger.Costs = []engagemententity.BudgetLedgerCost{lcost("T1", "USD", 1000), lcost("T1", "", 40),
+		lcost("T1", "XYZ", 5)}
 	rates := &budgetRates{rate: 0} // answers, but with no usable USD rate
 	svc := newBudgetSvc(f, rates, &allocFakeSender{}, time.Minute)
 	sum, err := svc.Summary(context.Background(), budgetPerms(1), 2027)
@@ -222,7 +229,8 @@ func TestBudgetLines_NamesOnlyWithoutBudgetAccess(t *testing.T) {
 	f := summaryFake()
 	f.lines[0].HolderEmails = []string{"r@wso2.com"}
 	svc := newBudgetSvc(f, nil, &allocFakeSender{}, 0)
-	picker := domain.Perms{Email: "e@wso2.com", Alloc: domain.NewPrivilegeSet([]int{12}), Travel: domain.NewPrivilegeSet(nil)}
+	picker := domain.Perms{Email: "e@wso2.com", Alloc: domain.NewPrivilegeSet([]int{12}),
+		Travel: domain.NewPrivilegeSet(nil)}
 	ls, err := svc.Lines(context.Background(), picker, 2027, false)
 	if err != nil || len(ls) == 0 {
 		t.Fatalf("lines = %v %v", ls, err)
@@ -232,7 +240,8 @@ func TestBudgetLines_NamesOnlyWithoutBudgetAccess(t *testing.T) {
 			t.Errorf("picker line = %+v", l)
 		}
 	}
-	if ls, _ = svc.Lines(context.Background(), budgetPerms(35), 2027, false); ls[0].AmountUSD == 0 || len(ls[0].HolderEmails) != 1 {
+	if ls, _ = svc.Lines(context.Background(), budgetPerms(35), 2027,
+		false); ls[0].AmountUSD == 0 || len(ls[0].HolderEmails) != 1 {
 		t.Errorf("viewer line = %+v", ls[0])
 	}
 }
@@ -313,11 +322,14 @@ func TestBudgetLineValidation(t *testing.T) {
 			t.Errorf("%+v accepted: %v", in, err)
 		}
 	}
-	if _, err := svc.UpdateLine(context.Background(), budgetAdminPerms(), 1, domain.BudgetLineInput{FunctionName: "a", SubFunction: "b", Status: "Gone"}); !isAllocValidation(err, "Status must be Active or Retired.") {
+	if _, err := svc.UpdateLine(context.Background(), budgetAdminPerms(), 1,
+		domain.BudgetLineInput{FunctionName: "a", SubFunction: "b",
+			Status: "Gone"}); !isAllocValidation(err, "Status must be Active or Retired.") {
 		t.Errorf("status: %v", err)
 	}
 	// Holders: trimmed, lower-cased, de-duplicated, sorted, 10 at most.
-	if got, err := budgetHolders(&[]string{" B@wso2.com", "a@wso2.com", "b@WSO2.com"}); err != nil || len(*got) != 2 || (*got)[0] != "a@wso2.com" {
+	if got, err := budgetHolders(&[]string{" B@wso2.com", "a@wso2.com",
+		"b@WSO2.com"}); err != nil || len(*got) != 2 || (*got)[0] != "a@wso2.com" {
 		t.Errorf("holders = %v, %v", got, err)
 	}
 	many := []string{}
@@ -328,13 +340,16 @@ func TestBudgetLineValidation(t *testing.T) {
 		t.Error("11 holders accepted")
 	}
 	// One rule only: LINE with a code. Old kinds and unknown lines are refused.
-	for _, in := range []domain.BudgetRuleInput{{RuleKind: "LINE"}, {RuleKind: "TEAM", LineCode: sp("SALES_EU")}, {RuleKind: "REGION"},
+	for _, in := range []domain.BudgetRuleInput{{RuleKind: "LINE"}, {RuleKind: "TEAM", LineCode: sp("SALES_EU")},
+		{RuleKind: "REGION"},
 		{RuleKind: "ENGAGEMENT"}, {RuleKind: "NONE"}, {RuleKind: "X"}, {RuleKind: "LINE", LineCode: sp("NOPE")}} {
-		if _, err := svc.SaveAllocationTypeRule(context.Background(), budgetAdminPerms(), 12, in); !isAllocValidation(err, "") {
+		if _, err := svc.SaveAllocationTypeRule(context.Background(), budgetAdminPerms(), 12, in); !isAllocValidation(err,
+			"") {
 			t.Errorf("rule %+v accepted: %v", in, err)
 		}
 	}
-	r, err := svc.SaveAllocationTypeRule(context.Background(), budgetAdminPerms(), 12, domain.BudgetRuleInput{RuleKind: "LINE", LineCode: sp("SALES_EU")})
+	r, err := svc.SaveAllocationTypeRule(context.Background(), budgetAdminPerms(), 12,
+		domain.BudgetRuleInput{RuleKind: "LINE", LineCode: sp("SALES_EU")})
 	if err != nil || r.LineName == nil || *r.LineName != "Sales: EU" {
 		t.Errorf("rule = %+v %v", r, err)
 	}
@@ -356,13 +371,14 @@ func TestBudgetPreview(t *testing.T) {
 	}
 	f.lines[1].HolderEmails, f.lines[1].ApprovalRequired, f.lines[1].AmountUSD = []string{"o@wso2.com"}, true, 2000 // SALES_APAC, the line of type 12
 	svc := newBudgetSvc(f, &budgetRates{rate: 300}, &allocFakeSender{}, time.Minute)
-	q := BudgetPreviewQuery{EngagementID: "E07201", TravellerEmail: "jane@wso2.com", StartDate: "2027-02-01", EndDate: "2027-02-05", Country: "Germany"}
+	q := BudgetPreviewQuery{EngagementID: "E07201", TravellerEmail: "jane@wso2.com", StartDate: "2027-02-01",
+		EndDate: "2027-02-05", Country: "Germany"}
 	pv, err := svc.Preview(context.Background(), q)
 	if err != nil {
 		t.Fatal(err)
 	}
 	if !pv.InScope || pv.Year != 2027 || pv.Source != "ALLOCATION_TYPE" || pv.Suggested == nil || pv.Suggested.Code != "SALES_APAC" ||
-		pv.Line == nil || pv.Line.LineID != 2 || len(pv.Alternatives) != 0 || !pv.ApprovalRequired || pv.NoLine {
+		pv.Line == nil || pv.Line.LineID != 2 || !pv.ApprovalRequired || pv.NoLine {
 		t.Fatalf("preview = %+v", pv)
 	}
 	if pv.TypicalCost.Basis != "country" || pv.TypicalCost.USD == nil || *pv.TypicalCost.USD != 3000 {

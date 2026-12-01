@@ -38,20 +38,15 @@ type budgetFake struct {
 	years       []engagemententity.BudgetYear
 	lines       []engagemententity.BudgetLine
 	rules       []engagemententity.BudgetAllocationTypeRule
-	regionRules []engagemententity.BudgetRegionRule
-	teamRules   []engagemententity.BudgetTeamRule
 	engLine     map[string]string
 	trips       map[string]engagemententity.BudgetTrip
 	ledger      engagemententity.BudgetLedger
 	ledgerCalls int
-	needs       engagemententity.BudgetNeedsLinePage
 	types       []engagemententity.AllocationType
 	engagement  engagemententity.AllocationEngagement
 	failLines   error
 	failRules   error
 	setTrip     []*int
-	decisions   []engagemententity.BudgetApprovalDecision
-	needsFilter engagemententity.NeedsLineFilter
 
 	// Allocation budget decisions, as the entity keeps them.
 	allocs    map[string]engagemententity.AllocationBudget
@@ -88,6 +83,11 @@ type budgetFake struct {
 	// calls counts the entity calls by name; claimGate, when set, blocks the notification claim until it is closed.
 	calls     map[string]int
 	claimGate chan struct{}
+	// readGate, when set, blocks the reads of the lines and of the leadership list until it is closed.
+	readGate chan struct{}
+	// panicState makes the next n reads of the entity state panic; failAllocBudget fails the read of one decision.
+	panicState      int
+	failAllocBudget error
 	// goLive overrides the go-live instant the fake entity reports; noTables says the budget DDL has not run.
 	goLive        string
 	noTables      bool
@@ -138,6 +138,9 @@ func (f *budgetFake) BudgetYears(context.Context) ([]engagemententity.BudgetYear
 
 func (f *budgetFake) BudgetLines(_ context.Context, year int, _ bool) ([]engagemententity.BudgetLine, error) {
 	f.count("BudgetLines")
+	if f.readGate != nil {
+		<-f.readGate
+	}
 	if f.failLines != nil {
 		return nil, f.failLines
 	}
@@ -150,14 +153,16 @@ func (f *budgetFake) BudgetLines(_ context.Context, year int, _ bool) ([]engagem
 	return out, nil
 }
 
-func (f *budgetFake) CreateBudgetLine(_ context.Context, in engagemententity.BudgetLineCreate) (engagemententity.BudgetLine, error) {
+func (f *budgetFake) CreateBudgetLine(_ context.Context,
+	in engagemententity.BudgetLineCreate) (engagemententity.BudgetLine, error) {
 	l := engagemententity.BudgetLine{ID: len(f.lines) + 1, Year: in.Year, Code: in.Code, FunctionName: in.FunctionName,
 		SubFunction: in.SubFunction, AmountUSD: in.AmountUSD, Status: "Active"}
 	f.lines = append(f.lines, l)
 	return l, nil
 }
 
-func (f *budgetFake) UpdateBudgetLine(_ context.Context, id int, in engagemententity.BudgetLineUpdate) (engagemententity.BudgetLine, error) {
+func (f *budgetFake) UpdateBudgetLine(_ context.Context, id int,
+	in engagemententity.BudgetLineUpdate) (engagemententity.BudgetLine, error) {
 	for i := range f.lines {
 		if f.lines[i].ID == id {
 			f.lines[i].AmountUSD, f.lines[i].Status = in.AmountUSD, in.Status
@@ -180,37 +185,11 @@ func (f *budgetFake) BudgetAllocationTypeRules(context.Context) ([]engagementent
 	return f.rules, f.failRules
 }
 
-func (f *budgetFake) SaveBudgetAllocationTypeRule(_ context.Context, id int, in engagemententity.BudgetRuleSave) (engagemententity.BudgetAllocationTypeRule, error) {
+func (f *budgetFake) SaveBudgetAllocationTypeRule(_ context.Context, id int,
+	in engagemententity.BudgetRuleSave) (engagemententity.BudgetAllocationTypeRule, error) {
 	r := engagemententity.BudgetAllocationTypeRule{AllocationTypeID: id, RuleKind: in.RuleKind, LineCode: in.LineCode}
 	f.rules = append(f.rules, r)
 	return r, nil
-}
-
-func (f *budgetFake) BudgetRegionRules(context.Context) ([]engagemententity.BudgetRegionRule, error) {
-	return f.regionRules, nil
-}
-
-func (f *budgetFake) BudgetTeamRules(context.Context) ([]engagemententity.BudgetTeamRule, error) {
-	return f.teamRules, nil
-}
-
-func (f *budgetFake) BudgetEngagementLine(_ context.Context, id string) (*string, error) {
-	if c, ok := f.engLine[id]; ok {
-		return &c, nil
-	}
-	return nil, nil
-}
-
-func (f *budgetFake) SetBudgetEngagementLine(_ context.Context, id string, code *string, _ string) (*string, error) {
-	if f.engLine == nil {
-		f.engLine = map[string]string{}
-	}
-	if code == nil {
-		delete(f.engLine, id)
-	} else {
-		f.engLine[id] = *code
-	}
-	return code, nil
 }
 
 func (f *budgetFake) BudgetTrip(_ context.Context, job string) (engagemententity.BudgetTrip, error) {
@@ -218,72 +197,6 @@ func (f *budgetFake) BudgetTrip(_ context.Context, job string) (engagemententity
 	if !ok {
 		return t, &apierror.UpstreamError{Service: "e", StatusCode: 404, Msg: "not found"}
 	}
-	return t, nil
-}
-
-func (f *budgetFake) SetBudgetTrip(_ context.Context, job string, id *int, _ string) (engagemententity.BudgetTrip, error) {
-	f.setTrip = append(f.setTrip, id)
-	t := f.trips[job]
-	changed := (t.BudgetLineID == nil) != (id == nil) || t.BudgetLineID != nil && id != nil && *t.BudgetLineID != *id
-	if changed {
-		// The entity starts a new approval when the line changes.
-		t.ApprovalStatus, t.ApprovalReason, t.ApprovalDecidedBy = nil, nil, nil
-		for _, l := range f.lines {
-			if id != nil && l.ID == *id && l.ApprovalRequired && len(l.HolderEmails) > 0 {
-				pending := "Pending"
-				t.ApprovalStatus = &pending
-			}
-		}
-	}
-	t.JobNumber, t.BudgetLineID, t.HasRow = job, id, true
-	by := "USER"
-	t.ChosenBy = &by
-	if f.trips == nil {
-		f.trips = map[string]engagemententity.BudgetTrip{}
-	}
-	f.trips[job] = t
-	return t, nil
-}
-
-func (f *budgetFake) BudgetNeedsLineFiltered(_ context.Context, _, _, _ int, nf engagemententity.NeedsLineFilter) (engagemententity.BudgetNeedsLinePage, error) {
-	f.needsFilter = nf
-	return f.needs, nil
-}
-
-func (f *budgetFake) BudgetApprovals(_ context.Context, decided bool, lineIDs []int, _, _ int) (engagemententity.BudgetNeedsLinePage, error) {
-	page := engagemententity.BudgetNeedsLinePage{Items: []engagemententity.BudgetTrip{}}
-	for _, t := range f.trips {
-		st := ""
-		if t.ApprovalStatus != nil {
-			st = *t.ApprovalStatus
-		}
-		if (decided && (st == "Approved" || st == "Rejected") || !decided && st == "Pending") && t.BudgetLineID != nil {
-			for _, id := range lineIDs {
-				if id == *t.BudgetLineID {
-					page.Items = append(page.Items, t)
-				}
-			}
-			if lineIDs == nil {
-				page.Items = append(page.Items, t)
-			}
-		}
-	}
-	page.Total = len(page.Items)
-	return page, nil
-}
-
-// DecideBudgetApproval answers 409 unless the trip is Pending on the line, as the entity does.
-func (f *budgetFake) DecideBudgetApproval(_ context.Context, job string, in engagemententity.BudgetApprovalDecision) (engagemententity.BudgetTrip, error) {
-	f.mu.Lock()
-	defer f.mu.Unlock()
-	t := f.trips[job]
-	if t.ApprovalStatus == nil || *t.ApprovalStatus != "Pending" || t.BudgetLineID == nil || *t.BudgetLineID != in.BudgetLineID {
-		return t, &apierror.UpstreamError{Service: "e", StatusCode: 409, Msg: "not pending"}
-	}
-	f.decisions = append(f.decisions, in)
-	st, by := in.Decision, in.DecidedBy
-	t.ApprovalStatus, t.ApprovalDecidedBy, t.ApprovalReason = &st, &by, in.Reason
-	f.trips[job] = t
 	return t, nil
 }
 
@@ -297,10 +210,6 @@ func (f *budgetFake) BudgetLedger(context.Context, string, string, bool) (engage
 	return l, nil
 }
 
-func (f *budgetFake) BudgetNeedsLine(context.Context, int, int, int) (engagemententity.BudgetNeedsLinePage, error) {
-	return f.needs, nil
-}
-
 func (f *budgetFake) AllocationEngagement(_ context.Context, id string) (engagemententity.AllocationEngagement, error) {
 	if f.engagement.ID != id {
 		return engagemententity.AllocationEngagement{}, allocNotFound()
@@ -308,7 +217,8 @@ func (f *budgetFake) AllocationEngagement(_ context.Context, id string) (engagem
 	return f.engagement, nil
 }
 
-func (f *budgetFake) AllocationTypes(context.Context, engagemententity.AllocationTypeFilter) ([]engagemententity.AllocationType, error) {
+func (f *budgetFake) AllocationTypes(context.Context,
+	engagemententity.AllocationTypeFilter) ([]engagemententity.AllocationType, error) {
 	return f.types, nil
 }
 
@@ -333,7 +243,8 @@ func (r *budgetRates) Rates(_ context.Context, base, date string) (map[string]fl
 var budgetNow = time.Date(2027, 3, 10, 9, 0, 0, 0, time.UTC)
 
 func budgetLine(id int, code, fn, sub string, amount float64) engagemententity.BudgetLine {
-	return engagemententity.BudgetLine{ID: id, Year: 2027, Code: code, FunctionName: fn, SubFunction: sub, AmountUSD: amount, Status: "Active", SortOrder: id * 10}
+	return engagemententity.BudgetLine{ID: id, Year: 2027, Code: code, FunctionName: fn, SubFunction: sub,
+		AmountUSD: amount, Status: "Active", SortOrder: id * 10}
 }
 
 // newBudgetFake has year 2027, three lines and the seed-like rules.
@@ -350,9 +261,9 @@ func newBudgetFake() *budgetFake {
 			{AllocationTypeID: 13, RuleKind: "REGION"},
 			{AllocationTypeID: 14, RuleKind: "ENGAGEMENT"},
 		},
-		regionRules: []engagemententity.BudgetRegionRule{{Region: "EU", LineCode: sp("SALES_EU")}},
-		engagement:  allocTestEngagement(2),
-		types: []engagemententity.AllocationType{{ID: 12, AllocationTypeName: "Consulting", EngagementTypeID: 2, EngagementTypeName: "Paid"},
+		engagement: allocTestEngagement(2),
+		types: []engagemententity.AllocationType{{ID: 12, AllocationTypeName: "Consulting", EngagementTypeID: 2,
+			EngagementTypeName: "Paid"},
 			{ID: 14, AllocationTypeName: "Board", EngagementTypeID: 1, EngagementTypeName: "Internal"}},
 	}
 }
@@ -362,10 +273,13 @@ func newBudgetSvc(f *budgetFake, rates *budgetRates, snd *allocFakeSender, ttl t
 	if rates != nil {
 		conv = rates
 	}
-	return NewBudgetService(f, nil, snd, NewRateCache(conv, func() time.Time { return budgetNow }),
+	s := NewBudgetService(f, nil, snd, NewRateCache(conv, func() time.Time { return budgetNow }),
 		BudgetOptions{LineRecipients: []string{"owner@example.com"}, AppBaseURL: "https://one.example", CacheTTL: ttl,
-			TravelGroup: "travel@example.com", AllocationsGroup: "allocations@example.com",
+			RateWarmWithin: 300 * time.Millisecond,
+			TravelGroup:    "travel@example.com", AllocationsGroup: "allocations@example.com",
 			Now: func() time.Time { return budgetNow }})
+	_, _, _ = s.entityState(context.Background(), true) // a running pod has read the entity's state
+	return s
 }
 
 func budgetPerms(travel ...int) domain.Perms {
@@ -373,7 +287,8 @@ func budgetPerms(travel ...int) domain.Perms {
 }
 
 func budgetAdminPerms() domain.Perms {
-	return domain.Perms{Email: "admin@wso2.com", Alloc: domain.NewPrivilegeSet([]int{23, 25}), Travel: domain.NewPrivilegeSet([]int{29}),
+	return domain.Perms{Email: "admin@wso2.com", Alloc: domain.NewPrivilegeSet([]int{23, 25}),
+		Travel:     domain.NewPrivilegeSet([]int{29}),
 		AllocRoles: []string{domain.AllocationsSuperAdminGroup}, TravelRoles: []string{domain.TravelSuperAdminGroup}}
 }
 
@@ -392,7 +307,8 @@ func upstream(code int) error {
 	return &apierror.UpstreamError{Service: "e", StatusCode: code, Msg: "refused"}
 }
 
-func (f *budgetFake) AllocationBudgets(_ context.Context, flt engagemententity.AllocationBudgetFilter) (engagemententity.AllocationBudgetPage, error) {
+func (f *budgetFake) AllocationBudgets(_ context.Context,
+	flt engagemententity.AllocationBudgetFilter) (engagemententity.AllocationBudgetPage, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	page := engagemententity.AllocationBudgetPage{Items: []engagemententity.AllocationBudget{}}
@@ -428,6 +344,9 @@ func (f *budgetFake) AllocationBudgets(_ context.Context, flt engagemententity.A
 }
 
 func (f *budgetFake) AllocationBudget(_ context.Context, id string) (engagemententity.AllocationBudget, error) {
+	if f.failAllocBudget != nil {
+		return engagemententity.AllocationBudget{}, f.failAllocBudget
+	}
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	a, ok := f.current(id)
@@ -438,7 +357,8 @@ func (f *budgetFake) AllocationBudget(_ context.Context, id string) (engagemente
 }
 
 // DecideAllocationBudget answers 409 unless the record is in the status the stage expects on the line, as the entity does.
-func (f *budgetFake) DecideAllocationBudget(_ context.Context, id string, in engagemententity.AllocationBudgetDecisionRequest) (engagemententity.AllocationBudgetDecision, error) {
+func (f *budgetFake) DecideAllocationBudget(_ context.Context, id string,
+	in engagemententity.AllocationBudgetDecisionRequest) (engagemententity.AllocationBudgetDecision, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	a := f.allocs[id]
@@ -446,7 +366,8 @@ func (f *budgetFake) DecideAllocationBudget(_ context.Context, id string, in eng
 		// The entity refuses and decides the row afresh in the same transaction.
 		a.Status = "Pending"
 		f.put(&a)
-		return engagemententity.AllocationBudgetDecision{Record: a, Created: true, Refused: "The allocation changed after the budget decision was asked for."}, nil
+		return engagemententity.AllocationBudgetDecision{Record: a, Created: true,
+			Refused: "The allocation changed after the budget decision was asked for."}, nil
 	}
 	expect := "Pending"
 	if in.Stage == "LEADERSHIP" {
@@ -479,12 +400,9 @@ func (f *budgetFake) DecideAllocationBudget(_ context.Context, id string, in eng
 	return res, nil
 }
 
-func (f *budgetFake) ChangeAllocationBudgetLine(_ context.Context, id string, lineID int, _ string) (engagemententity.AllocationBudgetDecision, error) {
+func (f *budgetFake) ChangeAllocationBudgetLine(_ context.Context, id string, lineID int,
+	_ string) (engagemententity.AllocationBudgetDecision, error) {
 	return f.restart(id, lineID, "Rejected")
-}
-
-func (f *budgetFake) ResolveAllocationBudget(_ context.Context, id string, lineID int, _ string) (engagemententity.AllocationBudgetDecision, error) {
-	return f.restart(id, lineID, "NoLine")
 }
 
 func (f *budgetFake) restart(id string, lineID int, from string) (engagemententity.AllocationBudgetDecision, error) {
@@ -519,6 +437,9 @@ func (f *budgetFake) restart(id string, lineID int, from string) (engagemententi
 
 func (f *budgetFake) LeadershipApprovers(context.Context) ([]string, error) {
 	f.count("LeadershipApprovers")
+	if f.readGate != nil {
+		<-f.readGate
+	}
 	return f.leaders, nil
 }
 
@@ -530,7 +451,8 @@ func (f *budgetFake) SaveLeadershipApprovers(_ context.Context, e []string, _ st
 // ensure mirrors the entity's ensureAllocationBudget (entity/engagement-entity/internal/repository/allocation_budget_ensure.go)
 // rule by rule. The cases of entity/engagement-entity/internal/repository/testdata/ensure_cases.json drive both, see
 // TestFakeEnsureFollowsTheEntityCases.
-func (f *budgetFake) ensure(id string, typeID int, start, traveller, engagement, country string, flag, live, fpChanged bool) *engagemententity.AllocationBudgetDecision {
+func (f *budgetFake) ensure(id string, typeID int, start, traveller, engagement, country string, flag, live,
+	fpChanged bool) *engagemententity.AllocationBudgetDecision {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	fp := fingerprintOf(traveller, start, engagement, country, typeID)
@@ -616,7 +538,8 @@ func (f *budgetFake) ensure(id string, typeID int, start, traveller, engagement,
 	return write("Approved", &line.ID, true)
 }
 
-func (f *budgetFake) ReconcileAllocationBudgets(_ context.Context, in engagemententity.BudgetReconcileRequest) (engagemententity.BudgetReconcile, error) {
+func (f *budgetFake) ReconcileAllocationBudgets(_ context.Context,
+	in engagemententity.BudgetReconcileRequest) (engagemententity.BudgetReconcile, error) {
 	typeID := in.AllocationTypeID
 	f.mu.Lock()
 	f.reconciles++
@@ -644,14 +567,16 @@ func (f *budgetFake) ReconcileAllocationBudgets(_ context.Context, in engagement
 	for _, id := range ids {
 		a := f.allocs[id]
 		out.Evaluated++
-		if r := f.ensure(id, *a.AllocationTypeID, a.StartDate, a.TravellerEmail, a.EngagementID, allocStr(a.Country), true, false, false); r != nil && r.Created {
+		if r := f.ensure(id, *a.AllocationTypeID, a.StartDate, a.TravellerEmail, a.EngagementID, allocStr(a.Country), true,
+			false, false); r != nil && r.Created {
 			out.Results = append(out.Results, *r)
 		}
 	}
 	if typeID == 0 {
 		for _, t := range targets {
 			out.Missing++
-			if r := f.ensure(t.ID, t.TypeID, t.Start, t.Traveller, t.Engagement, "Sri Lanka", true, false, false); r != nil && r.Created {
+			if r := f.ensure(t.ID, t.TypeID, t.Start, t.Traveller, t.Engagement, "Sri Lanka", true, false,
+				false); r != nil && r.Created {
 				out.Results = append(out.Results, *r)
 			}
 		}
@@ -660,6 +585,13 @@ func (f *budgetFake) ReconcileAllocationBudgets(_ context.Context, in engagement
 }
 
 func (f *budgetFake) BudgetsState(context.Context) (engagemententity.BudgetsState, error) {
+	f.mu.Lock()
+	if f.panicState > 0 {
+		f.panicState--
+		f.mu.Unlock()
+		panic("state read exploded")
+	}
+	f.mu.Unlock()
 	if f.stateErr != nil {
 		return engagemententity.BudgetsState{}, f.stateErr
 	}
@@ -670,7 +602,8 @@ func (f *budgetFake) BudgetsState(context.Context) (engagemententity.BudgetsStat
 	if f.noTables {
 		return engagemententity.BudgetsState{Enabled: true, EffectiveFrom: &from}, nil
 	}
-	return engagemententity.BudgetsState{Enabled: !f.notApplying, EffectiveFrom: &from, TablesPresent: true, Applying: !f.notApplying}, nil
+	return engagemententity.BudgetsState{Enabled: !f.notApplying, EffectiveFrom: &from, TablesPresent: true,
+		Applying: !f.notApplying}, nil
 }
 
 func (f *budgetFake) PendingAllocationNotifications(context.Context, int) ([]engagemententity.AllocationBudget, error) {

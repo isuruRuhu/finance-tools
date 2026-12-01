@@ -21,7 +21,6 @@ import (
 	"net/http"
 	"net/url"
 	"strconv"
-	"strings"
 )
 
 // BudgetAPI is what the Travel Budgets area needs from the Engagement Entity
@@ -35,26 +34,10 @@ type BudgetAPI interface {
 	// RetireBudgetLine soft-retires a line: trips keep it.
 	RetireBudgetLine(ctx context.Context, id int, updatedBy string) error
 	BudgetAllocationTypeRules(ctx context.Context) ([]BudgetAllocationTypeRule, error)
-	SaveBudgetAllocationTypeRule(ctx context.Context, allocationTypeID int, in BudgetRuleSave) (BudgetAllocationTypeRule, error)
-	BudgetRegionRules(ctx context.Context) ([]BudgetRegionRule, error)
-	BudgetTeamRules(ctx context.Context) ([]BudgetTeamRule, error)
-	// BudgetEngagementLine returns the line code set on the engagement, nil when unset.
-	BudgetEngagementLine(ctx context.Context, engagementID string) (*string, error)
-	// SetBudgetEngagementLine sets the engagement's line; a nil code clears it.
-	SetBudgetEngagementLine(ctx context.Context, engagementID string, code *string, updatedBy string) (*string, error)
+	SaveBudgetAllocationTypeRule(ctx context.Context, allocationTypeID int, in BudgetRuleSave) (BudgetAllocationTypeRule,
+		error)
 	BudgetTrip(ctx context.Context, jobNumber string) (BudgetTrip, error)
-	// SetBudgetTrip sets the trip's line (nil clears it) as a user choice.
-	SetBudgetTrip(ctx context.Context, jobNumber string, lineID *int, updatedBy string) (BudgetTrip, error)
 	BudgetLedger(ctx context.Context, from, to string, unassigned bool) (BudgetLedger, error)
-	BudgetNeedsLine(ctx context.Context, year, limit, offset int) (BudgetNeedsLinePage, error)
-	// BudgetNeedsLineFiltered is BudgetNeedsLine narrowed by allocation type, engagement, start month and a search.
-	BudgetNeedsLineFiltered(ctx context.Context, year, limit, offset int, f NeedsLineFilter) (BudgetNeedsLinePage, error)
-	// BudgetApprovals lists trips Pending (or decided in the last 90 days) on
-	// lineIDs; nil lineIDs is every line.
-	BudgetApprovals(ctx context.Context, decided bool, lineIDs []int, limit, offset int) (BudgetNeedsLinePage, error)
-	// DecideBudgetApproval records Approved or Rejected for a trip Pending on
-	// lineID. The entity answers 409 when it is not.
-	DecideBudgetApproval(ctx context.Context, jobNumber string, in BudgetApprovalDecision) (BudgetTrip, error)
 
 	// AllocationBudgets lists the budget decisions of allocations (the trip
 	// exists only once the budget is approved).
@@ -64,12 +47,12 @@ type BudgetAPI interface {
 	// DecideAllocationBudget applies one owner or leadership decision. The
 	// entity answers 409 when the allocation is not waiting for it, and
 	// creates the trip when the decision completes the budget.
-	DecideAllocationBudget(ctx context.Context, allocationID string, in AllocationBudgetDecisionRequest) (AllocationBudgetDecision, error)
+	DecideAllocationBudget(ctx context.Context, allocationID string,
+		in AllocationBudgetDecisionRequest) (AllocationBudgetDecision, error)
 	// ChangeAllocationBudgetLine sets another line on a Rejected allocation (a
 	// super admin's act) and restarts the flow on it.
-	ChangeAllocationBudgetLine(ctx context.Context, allocationID string, lineID int, updatedBy string) (AllocationBudgetDecision, error)
-	// ResolveAllocationBudget continues a NoLine allocation on a line (409 when it is not NoLine).
-	ResolveAllocationBudget(ctx context.Context, allocationID string, lineID int, updatedBy string) (AllocationBudgetDecision, error)
+	ChangeAllocationBudgetLine(ctx context.Context, allocationID string, lineID int,
+		updatedBy string) (AllocationBudgetDecision, error)
 	LeadershipApprovers(ctx context.Context) ([]string, error)
 	SaveLeadershipApprovers(ctx context.Context, emails []string, updatedBy string) ([]string, error)
 	// ReconcileAllocationBudgets asks the entity to repair what a crash or failure left behind (see
@@ -154,24 +137,6 @@ type BudgetRuleSave struct {
 	UpdatedBy string  `json:"updatedBy"`
 }
 
-// BudgetRegionRule maps a region (a trailing * is a prefix) and optional
-// sub-region to a line code; a nil code means no line.
-type BudgetRegionRule struct {
-	Region    string  `json:"region"`
-	SubRegion *string `json:"subRegion"`
-	LineCode  *string `json:"lineCode"`
-}
-
-// BudgetTeamRule maps the traveller's HR team to a line code; nil columns
-// match anything.
-type BudgetTeamRule struct {
-	ID           int     `json:"id"`
-	BusinessUnit *string `json:"businessUnit"`
-	Department   *string `json:"department"`
-	Team         *string `json:"team"`
-	LineCode     string  `json:"lineCode"`
-}
-
 // BudgetTrip is a trip with its budget row (TripBudget).
 type BudgetTrip struct {
 	JobNumber        string  `json:"jobNumber"`
@@ -199,23 +164,6 @@ type BudgetTrip struct {
 	ApprovalReason    *string `json:"approvalReason"`
 	ApprovalDecidedBy *string `json:"approvalDecidedBy"`
 	ApprovalDecidedAt *string `json:"approvalDecidedAt"`
-}
-
-// NeedsLineFilter narrows the Needs a Budget Line list. Empty fields are not sent.
-type NeedsLineFilter struct {
-	AllocationType string
-	EngagementID   string
-	// Month is YYYY-MM.
-	Month  string
-	Search string
-}
-
-// BudgetApprovalDecision is POST /budgets/trips/{jobNumber}/approval.
-type BudgetApprovalDecision struct {
-	Decision     string  `json:"decision"`
-	BudgetLineID int     `json:"budgetLineId"`
-	Reason       *string `json:"reason,omitempty"`
-	DecidedBy    string  `json:"decidedBy"`
 }
 
 // BudgetLedgerTrip is a trip of the ledger range with its line.
@@ -271,12 +219,6 @@ type BudgetLedgerAwaiting struct {
 	Country      *string `json:"country"`
 	StartDate    string  `json:"startDate"`
 	Status       string  `json:"status"`
-}
-
-// BudgetNeedsLinePage is one page of trips that have no line.
-type BudgetNeedsLinePage struct {
-	Items []BudgetTrip `json:"items"`
-	Total int          `json:"total"`
 }
 
 // BudgetYears calls GET /budgets/years.
@@ -337,76 +279,17 @@ func (c *HTTPClient) BudgetAllocationTypeRules(ctx context.Context) ([]BudgetAll
 }
 
 // SaveBudgetAllocationTypeRule calls PUT /budgets/allocation-type-rules/{allocationTypeId}.
-func (c *HTTPClient) SaveBudgetAllocationTypeRule(ctx context.Context, allocationTypeID int, in BudgetRuleSave) (BudgetAllocationTypeRule, error) {
+func (c *HTTPClient) SaveBudgetAllocationTypeRule(ctx context.Context, allocationTypeID int,
+	in BudgetRuleSave) (BudgetAllocationTypeRule, error) {
 	var out BudgetAllocationTypeRule
 	err := c.rest.Do(ctx, http.MethodPut, "/budgets/allocation-type-rules/"+strconv.Itoa(allocationTypeID), in, &out)
 	return out, err
-}
-
-// BudgetRegionRules calls GET /budgets/region-rules.
-func (c *HTTPClient) BudgetRegionRules(ctx context.Context) ([]BudgetRegionRule, error) {
-	var out struct {
-		Rules []BudgetRegionRule `json:"rules"`
-	}
-	if err := c.rest.Get(ctx, "/budgets/region-rules", &out); err != nil {
-		return nil, err
-	}
-	return out.Rules, nil
-}
-
-// BudgetTeamRules calls GET /budgets/team-rules.
-func (c *HTTPClient) BudgetTeamRules(ctx context.Context) ([]BudgetTeamRule, error) {
-	var out struct {
-		Rules []BudgetTeamRule `json:"rules"`
-	}
-	if err := c.rest.Get(ctx, "/budgets/team-rules", &out); err != nil {
-		return nil, err
-	}
-	return out.Rules, nil
-}
-
-type budgetEngagementLine struct {
-	EngagementID string  `json:"engagementId"`
-	LineCode     *string `json:"lineCode"`
-}
-
-// BudgetEngagementLine calls GET /budgets/engagements/{engagementId}/line.
-func (c *HTTPClient) BudgetEngagementLine(ctx context.Context, engagementID string) (*string, error) {
-	var out budgetEngagementLine
-	if err := c.rest.Get(ctx, "/budgets/engagements/"+pathSegment(engagementID)+"/line", &out); err != nil {
-		return nil, err
-	}
-	return out.LineCode, nil
-}
-
-// SetBudgetEngagementLine calls PUT /budgets/engagements/{engagementId}/line.
-func (c *HTTPClient) SetBudgetEngagementLine(ctx context.Context, engagementID string, code *string, updatedBy string) (*string, error) {
-	body := struct {
-		LineCode  *string `json:"lineCode"`
-		UpdatedBy string  `json:"updatedBy"`
-	}{code, updatedBy}
-	var out budgetEngagementLine
-	if err := c.rest.Do(ctx, http.MethodPut, "/budgets/engagements/"+pathSegment(engagementID)+"/line", body, &out); err != nil {
-		return nil, err
-	}
-	return out.LineCode, nil
 }
 
 // BudgetTrip calls GET /budgets/trips/{jobNumber}.
 func (c *HTTPClient) BudgetTrip(ctx context.Context, jobNumber string) (BudgetTrip, error) {
 	var out BudgetTrip
 	err := c.rest.Get(ctx, "/budgets/trips/"+pathSegment(jobNumber), &out)
-	return out, err
-}
-
-// SetBudgetTrip calls PUT /budgets/trips/{jobNumber}.
-func (c *HTTPClient) SetBudgetTrip(ctx context.Context, jobNumber string, lineID *int, updatedBy string) (BudgetTrip, error) {
-	body := struct {
-		BudgetLineID *int   `json:"budgetLineId"`
-		UpdatedBy    string `json:"updatedBy"`
-	}{lineID, updatedBy}
-	var out BudgetTrip
-	err := c.rest.Do(ctx, http.MethodPut, "/budgets/trips/"+pathSegment(jobNumber), body, &out)
 	return out, err
 }
 
@@ -418,51 +301,5 @@ func (c *HTTPClient) BudgetLedger(ctx context.Context, from, to string, unassign
 	}
 	var out BudgetLedger
 	err := c.rest.Get(ctx, withQuery("/budgets/ledger", q), &out)
-	return out, err
-}
-
-// BudgetNeedsLine calls GET /budgets/needs-line.
-func (c *HTTPClient) BudgetNeedsLine(ctx context.Context, year, limit, offset int) (BudgetNeedsLinePage, error) {
-	q := url.Values{"year": {strconv.Itoa(year)}, "limit": {strconv.Itoa(limit)}, "offset": {strconv.Itoa(offset)}}
-	var out BudgetNeedsLinePage
-	err := c.rest.Get(ctx, withQuery("/budgets/needs-line", q), &out)
-	return out, err
-}
-
-// BudgetNeedsLineFiltered calls GET /budgets/needs-line with the filters.
-func (c *HTTPClient) BudgetNeedsLineFiltered(ctx context.Context, year, limit, offset int, f NeedsLineFilter) (BudgetNeedsLinePage, error) {
-	q := url.Values{"year": {strconv.Itoa(year)}, "limit": {strconv.Itoa(limit)}, "offset": {strconv.Itoa(offset)}}
-	for k, v := range map[string]string{"allocationType": f.AllocationType, "engagementId": f.EngagementID, "month": f.Month, "search": f.Search} {
-		if v != "" {
-			q.Set(k, v)
-		}
-	}
-	var out BudgetNeedsLinePage
-	err := c.rest.Get(ctx, withQuery("/budgets/needs-line", q), &out)
-	return out, err
-}
-
-// BudgetApprovals calls GET /budgets/approvals.
-func (c *HTTPClient) BudgetApprovals(ctx context.Context, decided bool, lineIDs []int, limit, offset int) (BudgetNeedsLinePage, error) {
-	q := url.Values{"limit": {strconv.Itoa(limit)}, "offset": {strconv.Itoa(offset)}}
-	if decided {
-		q.Set("status", "decided")
-	}
-	if lineIDs != nil {
-		ids := make([]string, len(lineIDs))
-		for i, id := range lineIDs {
-			ids[i] = strconv.Itoa(id)
-		}
-		q.Set("lineIds", strings.Join(ids, ","))
-	}
-	var out BudgetNeedsLinePage
-	err := c.rest.Get(ctx, withQuery("/budgets/approvals", q), &out)
-	return out, err
-}
-
-// DecideBudgetApproval calls POST /budgets/trips/{jobNumber}/approval.
-func (c *HTTPClient) DecideBudgetApproval(ctx context.Context, jobNumber string, in BudgetApprovalDecision) (BudgetTrip, error) {
-	var out BudgetTrip
-	err := c.rest.Post(ctx, "/budgets/trips/"+pathSegment(jobNumber)+"/approval", in, &out)
 	return out, err
 }

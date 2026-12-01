@@ -109,11 +109,11 @@ func (a *area) handleIdem(pattern string, gate domain.Gate, h http.HandlerFunc) 
 	a.mux.Handle(pattern, middleware.Require(a.Access, gate)(a.Idem.Wrap(h)))
 }
 
-// NewRouter wires every route behind Auth (except /health) and the shared
-// middleware chain.
-// budgetSweepEvery is how often each pod retries allocations that wait for a line.
+// budgetSweepEvery is how often each pod runs the budget sweep (repairs, continuations, unsent emails).
 const budgetSweepEvery = 10 * time.Minute
 
+// NewRouter wires every route behind Auth (except /health) and the shared
+// middleware chain.
 func NewRouter(d Deps) http.Handler {
 	if d.Email == nil {
 		d.Email = email.LogSender{}
@@ -153,8 +153,8 @@ func NewRouter(d Deps) http.Handler {
 	a.Rates = service.NewRateCache(a.Converter, d.Now)
 	a.budgets = newBudgets(a)
 	if a.budgets != nil {
-		userInfoH.BudgetOwner = a.budgets.IsOwner
-		userInfoH.BudgetLeadership = a.budgets.IsLeader
+		userInfoH.BudgetOwner = a.budgets.IsOwnerFromMemory
+		userInfoH.BudgetLeadership = a.budgets.IsLeaderFromMemory
 		userInfoH.Budgets = a.budgets.UserInfoBudgets
 	}
 	registerEngagementRoutes(a)

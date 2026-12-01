@@ -71,7 +71,8 @@ func (t BudgetLineTrip) reference() string {
 // allocation type that has none. No travel request is created until it is set.
 // To: the recipients. CC: the allocator.
 func BudgetLineNeededMessage(s BudgetSettings, t BudgetLineTrip) Message {
-	link := strings.TrimRight(s.AppBaseURL, "/") + "/finance/engagement-app/settings/allocation-types?allocation=" + url.QueryEscape(t.AllocationID)
+	link := strings.TrimRight(s.AppBaseURL,
+		"/") + "/finance/engagement-app/settings/allocation-types?allocation=" + url.QueryEscape(t.AllocationID)
 	details := detailsSection("Trip",
 		personRow("Traveller", t.TravellerName, t.TravellerEmail),
 		row{"Destination", t.Country},
@@ -80,10 +81,11 @@ func BudgetLineNeededMessage(s BudgetSettings, t BudgetLineTrip) Message {
 		row{"Allocation Type", t.AllocationType})
 	to := append([]string{}, s.Recipients...)
 	return Message{
-		App:        AppTravel,
-		To:         to,
-		CC:         budgetCC(to, t.Allocator),
-		Subject:    subjectFor("Budget Line Needed", "", joinNonEmpty(" ", t.AllocationType, tripName(t.TravellerName, t.Country))),
+		App: AppTravel,
+		To:  to,
+		CC:  budgetCC(to, t.Allocator),
+		Subject: subjectFor("Budget Line Needed", "",
+			joinNonEmpty(" ", t.AllocationType, tripName(t.TravellerName, t.Country))),
 		TemplateID: FinanceTemplate,
 		Content: map[string]string{
 			"title":         "Budget Line Needed",
@@ -117,6 +119,7 @@ type BudgetApprovalSettings struct {
 	AllocationsGroup string
 }
 
+// team is the team address copied on a decision email: the Travel Team's, else the allocations team's.
 func (s BudgetApprovalSettings) team() string {
 	if t := strings.TrimSpace(s.TravelGroup); t != "" {
 		return t
@@ -161,6 +164,7 @@ type BudgetApprovalTrip struct {
 	Reason  string
 }
 
+// budgetUSD formats a nullable USD amount for a table cell, empty when nil.
 func budgetUSD(v *float64) string {
 	if v == nil {
 		return ""
@@ -215,11 +219,10 @@ func budgetCC(to []string, addrs ...string) []string {
 	return cc
 }
 
+// approvalLink is the link to the approvals screen on the allocation waiting for the decision.
 func approvalLink(s BudgetApprovalSettings, t BudgetApprovalTrip) string {
-	if t.AllocationID == "" { // a pre-existing trip of the first version
-		return strings.TrimRight(s.AppBaseURL, "/") + "/finance/engagement-app/approvals/travel-budgets?job=" + url.QueryEscape(t.JobNumber)
-	}
-	return strings.TrimRight(s.AppBaseURL, "/") + "/finance/engagement-app/approvals/travel-budgets?allocation=" + url.QueryEscape(t.AllocationID)
+	return strings.TrimRight(s.AppBaseURL,
+		"/") + "/finance/engagement-app/approvals/travel-budgets?allocation=" + url.QueryEscape(t.AllocationID)
 }
 
 // BudgetApprovalNeededMessage asks the owners of the allocation's line to
@@ -229,7 +232,8 @@ func BudgetApprovalNeededMessage(s BudgetApprovalSettings, t BudgetApprovalTrip)
 	subject := subjectFor("Budget Approval Needed", "", tripName(t.TravellerName, t.Country))
 	desc := "This allocation needs your approval against the " + t.Line + " budget line. Any one owner of the line can approve or reject it. The travel request is created after the budget is approved."
 	if t.AfterRejection {
-		subject = "[Engagement App] Budget Approval Needed: line changed after rejection " + tripName(t.TravellerName, t.Country)
+		subject = "[Engagement App] Budget Approval Needed: line changed after rejection " + tripName(t.TravellerName,
+			t.Country)
 		desc = "A super admin set the " + t.Line + " budget line after the budget of " + t.PreviousLine + " was rejected."
 		if t.RejectionReason != "" {
 			desc += " The reason was: " + t.RejectionReason + "."
@@ -286,7 +290,8 @@ func BudgetOverApprovalNeededMessage(s BudgetApprovalSettings, t BudgetApprovalT
 		},
 		NotificationType: BudgetOverApprovalNeeded,
 		ReferenceID:      t.reference(),
-		Audience:         Audience{To: []string{"the leadership approvers"}, CC: []string{"the budget owners", "the allocator", "the traveller"}},
+		Audience: Audience{To: []string{"the leadership approvers"},
+			CC: []string{"the budget owners", "the allocator", "the traveller"}},
 	}
 }
 
@@ -331,6 +336,7 @@ func BudgetDecisionMessage(s BudgetApprovalSettings, t BudgetApprovalTrip, appro
 		},
 		NotificationType: kind,
 		ReferenceID:      t.reference(),
-		Audience:         Audience{To: []string{"the budget owners"}, CC: []string{"the allocator", "the traveller", "the travel team"}},
+		Audience: Audience{To: []string{"the budget owners"},
+			CC: []string{"the allocator", "the traveller", "the travel team"}},
 	}
 }

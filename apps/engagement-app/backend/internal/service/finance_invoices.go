@@ -168,9 +168,6 @@ func (s *FinanceService) AddInvoices(ctx context.Context, p domain.Perms, jobNum
 	if err := writeScope(p, trip); err != nil {
 		return domain.InvoicePage{}, err
 	}
-	if err := s.agentHeld(ctx, p, jobNumber); err != nil {
-		return domain.InvoicePage{}, err
-	}
 	if !financeOpen(trip.Status) && !strings.EqualFold(financeDeref(trip.Status), "Cancelled") {
 		return domain.InvoicePage{}, financeBad("Invoices can be added only while the travel request is In Progress, Extended or Cancelled.")
 	}

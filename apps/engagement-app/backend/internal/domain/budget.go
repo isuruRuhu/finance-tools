@@ -190,24 +190,10 @@ type BudgetFigures struct {
 	HolderEmails []string `json:"holderEmails"`
 	BudgetUSD    float64  `json:"budgetUsd"`
 	SpentUSD     float64  `json:"spentUsd"`
-	CommittedUSD float64  `json:"committedUsd"`
-	// UpcomingUSD is CommittedUSD under its new name.
+	// UpcomingUSD is what approved trips still have to cost: their typical cost less what is processed.
 	UpcomingUSD float64 `json:"upcomingUsd"`
 	LeftUSD     float64 `json:"leftUsd"`
 	UsedPercent float64 `json:"usedPercent"`
-}
-
-// BudgetAlternative is a line the allocator may pick instead.
-type BudgetAlternative struct {
-	LineID  int     `json:"lineId"`
-	Code    string  `json:"code"`
-	Name    string  `json:"name"`
-	LeftUSD float64 `json:"leftUsd"`
-	// Full figures, so the card can show the meter for whichever line is picked.
-	BudgetUSD    float64 `json:"budgetUsd"`
-	SpentUSD     float64 `json:"spentUsd"`
-	CommittedUSD float64 `json:"committedUsd"`
-	UsedPercent  float64 `json:"usedPercent"`
 }
 
 // BudgetTypicalCost is the typical cost of a trip. Basis is country, global or
@@ -230,16 +216,15 @@ type BudgetGoLive struct {
 // fields are written.
 type BudgetPreview struct {
 	BudgetGoLive
-	InScope      bool                `json:"inScope"`
-	Year         int                 `json:"year"`
-	Country      string              `json:"country"`
-	Suggested    *BudgetSuggested    `json:"suggested"`
-	Source       string              `json:"source"`
-	Line         *BudgetFigures      `json:"line"`
-	Alternatives []BudgetAlternative `json:"alternatives"`
-	TypicalCost  BudgetTypicalCost   `json:"typicalCost"`
-	Warning      bool                `json:"warning"`
-	RatesPending bool                `json:"ratesPending"`
+	InScope      bool              `json:"inScope"`
+	Year         int               `json:"year"`
+	Country      string            `json:"country"`
+	Suggested    *BudgetSuggested  `json:"suggested"`
+	Source       string            `json:"source"`
+	Line         *BudgetFigures    `json:"line"`
+	TypicalCost  BudgetTypicalCost `json:"typicalCost"`
+	Warning      bool              `json:"warning"`
+	RatesPending bool              `json:"ratesPending"`
 	// ApprovalRequired: the allocation type's line needs its owners' approval,
 	// so the trip is created only after it. NoLine: the type has no line.
 	ApprovalRequired bool `json:"approvalRequired"`
@@ -273,8 +258,7 @@ type BudgetSummaryLine struct {
 	ApprovalRequired bool     `json:"approvalRequired"`
 	BudgetUSD        float64  `json:"budgetUsd"`
 	SpentUSD         float64  `json:"spentUsd"`
-	CommittedUSD     float64  `json:"committedUsd"`
-	// UpcomingUSD is CommittedUSD under its new name: approved trips not fully
+	// UpcomingUSD: approved trips not fully
 	// processed yet, at the typical cost less what is processed.
 	UpcomingUSD float64 `json:"upcomingUsd"`
 	// AwaitingApprovalUSD and AwaitingApprovalCount are the allocations still
@@ -293,12 +277,11 @@ type BudgetSummaryLine struct {
 
 // BudgetTotals are the totals row of the summary.
 type BudgetTotals struct {
-	BudgetUSD    float64 `json:"budgetUsd"`
-	SpentUSD     float64 `json:"spentUsd"`
-	CommittedUSD float64 `json:"committedUsd"`
-	UpcomingUSD  float64 `json:"upcomingUsd"`
-	LeftUSD      float64 `json:"leftUsd"`
-	UsedPercent  float64 `json:"usedPercent"`
+	BudgetUSD   float64 `json:"budgetUsd"`
+	SpentUSD    float64 `json:"spentUsd"`
+	UpcomingUSD float64 `json:"upcomingUsd"`
+	LeftUSD     float64 `json:"leftUsd"`
+	UsedPercent float64 `json:"usedPercent"`
 	// AwaitingApprovalUSD and AwaitingApprovalCount: see BudgetSummaryLine.
 	AwaitingApprovalUSD   float64 `json:"awaitingApprovalUsd"`
 	AwaitingApprovalCount int     `json:"awaitingApprovalCount"`
@@ -328,12 +311,11 @@ type BudgetSummary struct {
 	RatesPending     bool   `json:"ratesPending"`
 	ExpenseAvailable bool   `json:"expenseAvailable"`
 	// Truncated: the ledger read hit its limit, so the figures are incomplete.
-	Truncated      bool                `json:"truncated"`
-	Lines          []BudgetSummaryLine `json:"lines"`
-	Totals         BudgetTotals        `json:"totals"`
-	Unassigned     BudgetUnassigned    `json:"unassigned"`
-	NeedsLineCount int                 `json:"needsLineCount"`
-	Unconverted    BudgetUnconverted   `json:"unconverted"`
+	Truncated   bool                `json:"truncated"`
+	Lines       []BudgetSummaryLine `json:"lines"`
+	Totals      BudgetTotals        `json:"totals"`
+	Unassigned  BudgetUnassigned    `json:"unassigned"`
+	Unconverted BudgetUnconverted   `json:"unconverted"`
 }
 
 // TripBudgetView is the budget of one trip for the caller.
@@ -402,9 +384,6 @@ type BudgetApprovalItem struct {
 	// CanDecide: the caller may decide this stage now (an owner of the line or
 	// a super admin of both apps at OWNER, a leadership approver at LEADERSHIP).
 	CanDecide bool `json:"canDecide"`
-	// CannotDecideReason is kept in the contract but never set: no rule remains that stops a caller
-	// who holds the privilege from deciding (the separation of duties was removed).
-	CannotDecideReason string `json:"cannotDecideReason,omitempty"`
 }
 
 // BudgetApprovalPage is GET /budgets/approvals. Approver is false for a
@@ -418,9 +397,6 @@ type BudgetApprovalPage struct {
 	NotActive bool `json:"notActive,omitempty"`
 	// Leadership: the caller is a leadership approver.
 	Leadership bool `json:"leadership"`
-	// LegacyTrips are trips of the first version still Pending on their own
-	// row (first page of the pending list only).
-	LegacyTrips []BudgetApprovalItem `json:"legacyTrips"`
 }
 
 // BudgetLeadership is GET and PUT /budgets/leadership-approvers.
@@ -438,28 +414,6 @@ type BudgetApprovalDecide struct {
 // TripBudgetSet is the body of PUT /travel-requests/{jobNumber}/budget-line.
 type TripBudgetSet struct {
 	BudgetLineID *int `json:"budgetLineId"`
-}
-
-// NeedsLineItem is a trip that has no budget line.
-type NeedsLineItem struct {
-	JobNumber        string         `json:"jobNumber"`
-	TravellerEmail   *string        `json:"travellerEmail"`
-	TravellerName    *string        `json:"travellerName"`
-	Country          *string        `json:"country"`
-	StartDate        *string        `json:"startDate"`
-	EndDate          *string        `json:"endDate"`
-	Status           *string        `json:"status"`
-	EngagementID     *string        `json:"engagementId"`
-	EngagementType   *string        `json:"engagementType"`
-	CustomerName     *string        `json:"customerName"`
-	BudgetYear       *int           `json:"budgetYear"`
-	BudgetLineID     *int           `json:"budgetLineId"`
-	SuggestedLineID  *int           `json:"suggestedLineId"`
-	Suggested        *BudgetLineRef `json:"suggested"`
-	SuggestionSource *string        `json:"suggestionSource"`
-	ChosenBy         *string        `json:"chosenBy"`
-	RateDate         *string        `json:"rateDate"`
-	HasRow           bool           `json:"hasRow"`
 }
 
 // EngagementBudgetLine is the line set on an engagement.

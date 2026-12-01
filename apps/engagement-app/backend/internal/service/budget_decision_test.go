@@ -44,7 +44,7 @@ func spentOn(f *budgetFake, amount float64, cur string) {
 
 // Rates still being fetched, or a truncated ledger: the decision answers a retryable 503 and
 // nothing changes. A rejection does not depend on the figures at all.
-func TestReview_IncompleteFiguresAnswerARetryable503AndChangeNothing(t *testing.T) {
+func TestDecision_IncompleteFiguresAnswerARetryable503AndChangeNothing(t *testing.T) {
 	for name, set := range map[string]func(f *flow){
 		"rates pending": func(f *flow) {
 			spentOn(f.bf, 100, "LKR")
@@ -55,12 +55,14 @@ func TestReview_IncompleteFiguresAnswerARetryable503AndChangeNothing(t *testing.
 		f := newFlow(true, true)
 		set(f)
 		f.bf.addAlloc(rec("Pending", 2))
-		_, err := f.bs.DecideAllocation(context.Background(), ownerPerms("owner1@wso2.com"), "A0000000099", domain.BudgetApprovalDecide{Decision: "approved"})
+		_, err := f.bs.DecideAllocation(context.Background(), ownerPerms("owner1@wso2.com"), "A0000000099",
+			domain.BudgetApprovalDecide{Decision: "approved"})
 		if !isUnavailable(err) || len(f.bf.alDecided) != 0 || f.bf.allocs["A0000000099"].Status != "Pending" {
 			t.Errorf("%s: err = %v decided = %v", name, err, f.bf.alDecided)
 		}
 		// A rejection never depends on the figures.
-		v, err := f.bs.DecideAllocation(context.Background(), ownerPerms("owner1@wso2.com"), "A0000000099", domain.BudgetApprovalDecide{Decision: "rejected"})
+		v, err := f.bs.DecideAllocation(context.Background(), ownerPerms("owner1@wso2.com"), "A0000000099",
+			domain.BudgetApprovalDecide{Decision: "rejected"})
 		if err != nil || v.State != "Rejected" || f.bf.alDecided[0].Breakdown != nil {
 			t.Errorf("%s: rejection = %+v %v", name, v, err)
 		}
@@ -69,33 +71,36 @@ func TestReview_IncompleteFiguresAnswerARetryable503AndChangeNothing(t *testing.
 
 // Costs in a currency with no rate at all cannot improve: the line is treated as over
 // budget (leadership is required) and the breakdown says why.
-func TestReview_ACurrencyWithNoRateMeansOverBudgetAndSaysSo(t *testing.T) {
+func TestDecision_ACurrencyWithNoRateMeansOverBudgetAndSaysSo(t *testing.T) {
 	f := newFlow(true, true)
 	f.bf.leaders = []string{"lead1@wso2.com"}
 	spentOn(f.bf, 10, "XYZ") // plenty left in USD terms, but this cost cannot be converted
 	f.bs.rates = newDashboardRates(&budgetRates{rate: 0}, func() time.Time { return budgetNow })
 	f.bf.addAlloc(rec("Pending", 2))
-	v, err := f.bs.DecideAllocation(context.Background(), ownerPerms("owner1@wso2.com"), "A0000000099", domain.BudgetApprovalDecide{Decision: "approved"})
+	v, err := f.bs.DecideAllocation(context.Background(), ownerPerms("owner1@wso2.com"), "A0000000099",
+		domain.BudgetApprovalDecide{Decision: "approved"})
 	if err != nil || v.State != "PendingLeadership" {
 		t.Fatalf("view = %+v %v", v, err)
 	}
 	bd := f.bf.alDecided[0].Breakdown
-	if bd == nil || !bd.IncompleteFigures || !bd.OverBudget || bd.Note == nil || !strings.Contains(*bd.Note, "could not be converted") {
+	if bd == nil || !bd.IncompleteFigures || !bd.OverBudget || bd.Note == nil || !strings.Contains(*bd.Note,
+		"could not be converted") {
 		t.Errorf("breakdown = %+v", bd)
 	}
 }
 
 // --- 4: only the tables-missing marker means "not installed" ---
 
-func TestReview_OnlyTheTablesMissingMarkerMeansNotInstalled(t *testing.T) {
+func TestDecision_OnlyTheTablesMissingMarkerMeansNotInstalled(t *testing.T) {
 	for name, c := range map[string]struct {
 		err  error
 		want bool
 	}{
-		"transient outage":   {&apierror.UpstreamError{Service: "e", StatusCode: 503, Msg: "database unavailable"}, false},
-		"server error":       {&apierror.UpstreamError{Service: "e", StatusCode: 500, Msg: "boom"}, false},
-		"tables not created": {&apierror.UpstreamError{Service: "e", StatusCode: 503, Msg: budgetTablesMissingMarker + ": Travel budget tables do not exist yet"}, true},
-		"not an upstream":    {errors.New("x"), false},
+		"transient outage": {&apierror.UpstreamError{Service: "e", StatusCode: 503, Msg: "database unavailable"}, false},
+		"server error":     {&apierror.UpstreamError{Service: "e", StatusCode: 500, Msg: "boom"}, false},
+		"tables not created": {&apierror.UpstreamError{Service: "e", StatusCode: 503, Reason: budgetTablesMissingReason},
+			true},
+		"not an upstream": {errors.New("x"), false},
 	} {
 		if got := budgetUnavailable(c.err); got != c.want {
 			t.Errorf("%s: budgetUnavailable = %v, want %v", name, got, c.want)
@@ -103,7 +108,8 @@ func TestReview_OnlyTheTablesMissingMarkerMeansNotInstalled(t *testing.T) {
 	}
 	// The sweep says once, at warn level, that the tables are not installed, and never again.
 	f := newFlow(true, true)
-	f.bf.failReconcile, f.bf.reconcileErr = 3, &apierror.UpstreamError{Service: "e", StatusCode: 503, Msg: budgetTablesMissingMarker + ": missing"}
+	f.bf.failReconcile, f.bf.reconcileErr = 3, &apierror.UpstreamError{Service: "e", StatusCode: 503,
+		Reason: budgetTablesMissingReason}
 	for i := 0; i < 3; i++ {
 		f.bs.Sweep(context.Background())
 	}
@@ -114,11 +120,12 @@ func TestReview_OnlyTheTablesMissingMarkerMeansNotInstalled(t *testing.T) {
 
 // --- 5: a decision on an allocation that changed is refused AND the row is started again ---
 
-func TestReview_ChangedAllocationIsRefusedAndTheOwnersAreAskedAgain(t *testing.T) {
+func TestDecision_ChangedAllocationIsRefusedAndTheOwnersAreAskedAgain(t *testing.T) {
 	f := newFlow(true, true)
 	f.bf.addAlloc(rec("Pending", 2))
 	f.bf.staleOnDecide = true
-	_, err := f.bs.DecideAllocation(context.Background(), ownerPerms("owner1@wso2.com"), "A0000000099", domain.BudgetApprovalDecide{Decision: "approved"})
+	_, err := f.bs.DecideAllocation(context.Background(), ownerPerms("owner1@wso2.com"), "A0000000099",
+		domain.BudgetApprovalDecide{Decision: "approved"})
 	f.bs.wait()
 	if !isConflict(err) {
 		t.Fatalf("err = %v, want a conflict", err)
@@ -133,7 +140,7 @@ func TestReview_ChangedAllocationIsRefusedAndTheOwnersAreAskedAgain(t *testing.T
 
 // --- 6: a failed or missed continuation is retried by the sweep, once, safely ---
 
-func TestReview_AFailedContinuationIsRetriedBySweepAndIsIdempotent(t *testing.T) {
+func TestDecision_AFailedContinuationIsRetriedBySweepAndIsIdempotent(t *testing.T) {
 	f := newFlow(true, true)
 	f.bf.rules = nil
 	r := rec("NoLine", 0)
@@ -141,7 +148,8 @@ func TestReview_AFailedContinuationIsRetriedBySweepAndIsIdempotent(t *testing.T)
 	f.bf.addAlloc(r)
 	ctx := context.Background()
 	f.bf.failReconcile = 1
-	if _, err := f.bs.SaveAllocationTypeRule(ctx, budgetAdminPerms(), 12, domain.BudgetRuleInput{RuleKind: "LINE", LineCode: sp("SALES_APAC")}); err != nil {
+	if _, err := f.bs.SaveAllocationTypeRule(ctx, budgetAdminPerms(), 12,
+		domain.BudgetRuleInput{RuleKind: "LINE", LineCode: sp("SALES_APAC")}); err != nil {
 		t.Fatal(err)
 	}
 	f.bs.wait()
@@ -173,9 +181,10 @@ func TestReview_AFailedContinuationIsRetriedBySweepAndIsIdempotent(t *testing.T)
 
 // The process died after the allocation committed: no trip and no row. The sweep repairs it and the first
 // email goes out exactly once (it follows Created, and a second pass finds the row).
-func TestReview_ACrashAfterTheCommitIsRepairedBySweepWithOneEmail(t *testing.T) {
+func TestDecision_ACrashAfterTheCommitIsRepairedBySweepWithOneEmail(t *testing.T) {
 	f := newFlow(true, true)
-	f.bf.unensured = []ensureTarget{{ID: "A0000000099", Traveller: "jane@wso2.com", Engagement: "E07201", Start: "2027-02-01", TypeID: 12}}
+	f.bf.unensured = []ensureTarget{{ID: "A0000000099", Traveller: "jane@wso2.com", Engagement: "E07201",
+		Start: "2027-02-01", TypeID: 12}}
 	ctx := context.Background()
 	f.bs.Sweep(ctx)
 	f.bs.wait()
@@ -186,7 +195,8 @@ func TestReview_ACrashAfterTheCommitIsRepairedBySweepWithOneEmail(t *testing.T) 
 	}
 	// A line that needs no approval: the trip is created and the allocation email is sent, once.
 	f = newFlow(true, false)
-	f.bf.unensured = []ensureTarget{{ID: "A0000000099", Traveller: "jane@wso2.com", Engagement: "E07201", Start: "2027-02-01", TypeID: 12}}
+	f.bf.unensured = []ensureTarget{{ID: "A0000000099", Traveller: "jane@wso2.com", Engagement: "E07201",
+		Start: "2027-02-01", TypeID: 12}}
 	f.bs.Sweep(ctx)
 	f.bs.wait()
 	f.bs.Sweep(ctx)
@@ -198,20 +208,22 @@ func TestReview_ACrashAfterTheCommitIsRepairedBySweepWithOneEmail(t *testing.T) 
 
 // --- 8: no separation of duties: whoever holds the privilege may decide ---
 
-func TestReview_NoSeparationOfDuties(t *testing.T) {
+func TestDecision_NoSeparationOfDuties(t *testing.T) {
 	ctx := context.Background()
 	// The traveller who owns the line, and a traveller who is a super admin of both apps, decide their own trip.
 	f := newFlow(true, true)
 	f.bf.lines[1].HolderEmails = append(f.bf.lines[1].HolderEmails, "jane@wso2.com")
 	f.bf.addAlloc(rec("Pending", 2))
-	if _, err := f.bs.DecideAllocation(ctx, ownerPerms("jane@wso2.com"), "A0000000099", domain.BudgetApprovalDecide{Decision: "approved"}); err != nil {
+	if _, err := f.bs.DecideAllocation(ctx, ownerPerms("jane@wso2.com"), "A0000000099",
+		domain.BudgetApprovalDecide{Decision: "approved"}); err != nil {
 		t.Errorf("traveller who owns the line: %v", err)
 	}
 	f = newFlow(true, true)
 	f.bf.addAlloc(rec("Pending", 2))
 	admin := budgetAdminPerms()
 	admin.Email = "jane@wso2.com"
-	if _, err := f.bs.DecideAllocation(ctx, admin, "A0000000099", domain.BudgetApprovalDecide{Decision: "approved"}); err != nil {
+	if _, err := f.bs.DecideAllocation(ctx, admin, "A0000000099",
+		domain.BudgetApprovalDecide{Decision: "approved"}); err != nil {
 		t.Errorf("traveller who is a super admin: %v", err)
 	}
 	// The same person approves as owner and then as leadership when they are on both lists.
@@ -220,20 +232,22 @@ func TestReview_NoSeparationOfDuties(t *testing.T) {
 	r := rec("PendingLeadership", 2)
 	r.OwnerDecidedBy = sp("owner1@wso2.com")
 	f.bf.addAlloc(r)
-	if _, err := f.bs.DecideAllocation(ctx, ownerPerms("owner1@wso2.com"), "A0000000099", domain.BudgetApprovalDecide{Decision: "approved"}); err != nil {
+	if _, err := f.bs.DecideAllocation(ctx, ownerPerms("owner1@wso2.com"), "A0000000099",
+		domain.BudgetApprovalDecide{Decision: "approved"}); err != nil {
 		t.Errorf("the owner who approved decides leadership too: %v", err)
 	}
 	// Authorisation is otherwise unchanged: not an owner of THAT line and not leadership stays forbidden.
 	f = newFlow(true, true)
 	f.bf.addAlloc(rec("Pending", 2))
-	if _, err := f.bs.DecideAllocation(ctx, ownerPerms("stranger@wso2.com"), "A0000000099", domain.BudgetApprovalDecide{Decision: "approved"}); !isForbidden(err) {
+	if _, err := f.bs.DecideAllocation(ctx, ownerPerms("stranger@wso2.com"), "A0000000099",
+		domain.BudgetApprovalDecide{Decision: "approved"}); !isForbidden(err) {
 		t.Errorf("a stranger: %v", err)
 	}
 }
 
 // --- 9: who may decide is read fresh, not from this pod's cache ---
 
-func TestReview_OwnersAndLeadershipAreReadFreshForEveryDecision(t *testing.T) {
+func TestDecision_OwnersAndLeadershipAreReadFreshForEveryDecision(t *testing.T) {
 	f := newFlow(true, true)
 	f.bs = newBudgetSvc(f.bf, nil, f.budget, time.Hour) // a long cache
 	f.bf.leaders = []string{"lead1@wso2.com"}
@@ -245,22 +259,24 @@ func TestReview_OwnersAndLeadershipAreReadFreshForEveryDecision(t *testing.T) {
 	f.bf.lines[1].HolderEmails = []string{"owner2@wso2.com"}
 	f.bf.leaders = nil
 	f.bf.addAlloc(rec("Pending", 2))
-	if _, err := f.bs.DecideAllocation(ctx, ownerPerms("owner1@wso2.com"), "A0000000099", domain.BudgetApprovalDecide{Decision: "approved"}); !isForbidden(err) {
+	if _, err := f.bs.DecideAllocation(ctx, ownerPerms("owner1@wso2.com"), "A0000000099",
+		domain.BudgetApprovalDecide{Decision: "approved"}); !isForbidden(err) {
 		t.Errorf("a removed owner decided from a stale cache: %v", err)
 	}
 	f.bf.addAlloc(rec("PendingLeadership", 2))
-	if _, err := f.bs.DecideAllocation(ctx, ownerPerms("lead1@wso2.com"), "A0000000099", domain.BudgetApprovalDecide{Decision: "approved"}); !isForbidden(err) {
+	if _, err := f.bs.DecideAllocation(ctx, ownerPerms("lead1@wso2.com"), "A0000000099",
+		domain.BudgetApprovalDecide{Decision: "approved"}); !isForbidden(err) {
 		t.Errorf("a removed leadership approver decided from a stale cache: %v", err)
 	}
 }
 
 // --- 10: approval required with no owner is still approval ---
 
-func TestReview_ALineThatRequiresApprovalWithNoOwnerStillWaitsForApproval(t *testing.T) {
+func TestDecision_ALineThatRequiresApprovalWithNoOwnerStillWaitsForApproval(t *testing.T) {
 	f := newFlow(true, false)
 	f.bf.lines[1].ApprovalRequired = true // no owners
 	out := f.create(t)
-	b, _ := out.Budget.(*domain.AllocationBudgetView)
+	b := out.Budget.Value
 	if out.TravelRequest != nil || b == nil || b.State != "PendingApproval" {
 		t.Fatalf("out = %+v budget = %+v", out, b)
 	}
@@ -269,17 +285,19 @@ func TestReview_ALineThatRequiresApprovalWithNoOwnerStillWaitsForApproval(t *tes
 		t.Errorf("mails = %+v", f.budget.sent)
 	}
 	f.bf.addAlloc(rec("Pending", 2))
-	if _, err := f.bs.DecideAllocation(context.Background(), ownerPerms("stranger@wso2.com"), "A0000000099", domain.BudgetApprovalDecide{Decision: "approved"}); !isForbidden(err) {
+	if _, err := f.bs.DecideAllocation(context.Background(), ownerPerms("stranger@wso2.com"), "A0000000099",
+		domain.BudgetApprovalDecide{Decision: "approved"}); !isForbidden(err) {
 		t.Errorf("a stranger: %v", err)
 	}
-	if v, err := f.bs.DecideAllocation(context.Background(), budgetAdminPerms(), "A0000000099", domain.BudgetApprovalDecide{Decision: "approved"}); err != nil || v.State != "Approved" {
+	if v, err := f.bs.DecideAllocation(context.Background(), budgetAdminPerms(), "A0000000099",
+		domain.BudgetApprovalDecide{Decision: "approved"}); err != nil || v.State != "Approved" {
 		t.Errorf("super admin: %+v %v", v, err)
 	}
 }
 
 // --- 11: real paging with the entity's total ---
 
-func TestReview_ApprovalsPageWithTheRealTotal(t *testing.T) {
+func TestDecision_ApprovalsPageWithTheRealTotal(t *testing.T) {
 	f := newFlow(true, true)
 	for i := 0; i < 450; i++ {
 		r := rec("Pending", 2)
@@ -307,10 +325,12 @@ func TestReview_ApprovalsPageWithTheRealTotal(t *testing.T) {
 
 // --- 12 (nits) ---
 
-func TestReview_OwnedSummaryKeepsUpcomingAndAwaiting(t *testing.T) {
+func TestDecision_OwnedSummaryKeepsUpcomingAndAwaiting(t *testing.T) {
 	v := &domain.BudgetSummary{Lines: []domain.BudgetSummaryLine{
-		{LineID: 1, HolderEmails: []string{"O@wso2.com"}, BudgetUSD: 100, SpentUSD: 10, UpcomingUSD: 20, CommittedUSD: 20, AwaitingApprovalUSD: 30, AwaitingApprovalCount: 2},
-		{LineID: 2, HolderEmails: []string{"x@wso2.com"}, BudgetUSD: 500, UpcomingUSD: 99, AwaitingApprovalUSD: 9, AwaitingApprovalCount: 1}}}
+		{LineID: 1, HolderEmails: []string{"O@wso2.com"}, BudgetUSD: 100, SpentUSD: 10, UpcomingUSD: 20,
+			AwaitingApprovalUSD: 30, AwaitingApprovalCount: 2},
+		{LineID: 2, HolderEmails: []string{"x@wso2.com"}, BudgetUSD: 500, UpcomingUSD: 99, AwaitingApprovalUSD: 9,
+			AwaitingApprovalCount: 1}}}
 	got, ok := ownedSummary(v, "o@wso2.com")
 	if !ok || got.Totals.UpcomingUSD != 20 || got.Totals.AwaitingApprovalUSD != 30 || got.Totals.AwaitingApprovalCount != 2 || got.Totals.LeftUSD != 70 {
 		t.Errorf("totals = %+v", got.Totals)
@@ -318,7 +338,7 @@ func TestReview_OwnedSummaryKeepsUpcomingAndAwaiting(t *testing.T) {
 }
 
 // Emails: addresses differing only in case are one address.
-func TestReview_NoDuplicateAddressesInEmails(t *testing.T) {
+func TestDecision_NoDuplicateAddressesInEmails(t *testing.T) {
 	f := newFlow(true, true)
 	f.bf.lines[1].HolderEmails = []string{"Owner1@wso2.com"}
 	f.bf.addAlloc(func() engagemententity.AllocationBudget {
@@ -326,7 +346,8 @@ func TestReview_NoDuplicateAddressesInEmails(t *testing.T) {
 		r.AddedBy = "OWNER1@wso2.com"
 		return r
 	}())
-	if _, err := f.bs.DecideAllocation(context.Background(), ownerPerms("Owner1@wso2.com"), "A0000000099", domain.BudgetApprovalDecide{Decision: "rejected"}); err != nil {
+	if _, err := f.bs.DecideAllocation(context.Background(), ownerPerms("Owner1@wso2.com"), "A0000000099",
+		domain.BudgetApprovalDecide{Decision: "rejected"}); err != nil {
 		t.Fatal(err)
 	}
 	f.bs.wait()
@@ -339,7 +360,7 @@ func TestReview_NoDuplicateAddressesInEmails(t *testing.T) {
 
 // The rate date of a trip created after approval is the allocation's, in the entity (see the repository tests);
 // here the backend's part: the line change after a rejection names the super admin, never the allocator.
-func TestReview_LineChangedAfterRejectionTextNamesASuperAdmin(t *testing.T) {
+func TestDecision_LineChangedAfterRejectionTextNamesASuperAdmin(t *testing.T) {
 	f := newFlow(true, true)
 	f.bf.lines[0].HolderEmails, f.bf.lines[0].ApprovalRequired = []string{"eu-owner@wso2.com"}, true
 	r := rec("Rejected", 2)
@@ -349,7 +370,8 @@ func TestReview_LineChangedAfterRejectionTextNamesASuperAdmin(t *testing.T) {
 		t.Fatal(err)
 	}
 	f.bs.wait()
-	if d := f.budget.sent[0].Content["description"]; !strings.Contains(d, "A super admin set") || strings.Contains(d, "allocator chose") {
+	if d := f.budget.sent[0].Content["description"]; !strings.Contains(d, "A super admin set") || strings.Contains(d,
+		"allocator chose") {
 		t.Errorf("description = %q", d)
 	}
 }

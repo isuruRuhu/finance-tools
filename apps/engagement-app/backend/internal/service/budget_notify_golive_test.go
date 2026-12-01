@@ -29,14 +29,16 @@ import (
 	"github.com/wso2-open-operations/finance-tools/apps/engagement-app/backend/internal/domain"
 )
 
-func (f *settingsFake) AllocationTypes(context.Context, engagemententity.AllocationTypeFilter) ([]engagemententity.AllocationType, error) {
+func (f *settingsFake) AllocationTypes(context.Context,
+	engagemententity.AllocationTypeFilter) ([]engagemententity.AllocationType, error) {
 	return f.types, nil
 }
 
 // settle hands a record to the allocation flow's budget step as the entity's answer.
 func settle(f *flow, id string) *domain.AllocationBudgetView {
 	r, _ := f.bf.AllocationBudget(context.Background(), id)
-	return f.bs.Settle(context.Background(), allocPerms(16), TripResult{Budget: &engagemententity.AllocationBudgetDecision{Record: r, Created: true}})
+	return f.bs.Settle(context.Background(), allocPerms(16),
+		TripResult{Budget: &engagemententity.AllocationBudgetDecision{Record: r, Created: true}})
 }
 
 // --- durable emails: one per (allocation, state) ---
@@ -48,7 +50,8 @@ func TestNotify_OncePerStateAcrossPods(t *testing.T) {
 	pod2 := newBudgetSvc(f.bf, nil, f.budget, 0)
 	r, _ := f.bf.AllocationBudget(context.Background(), "A0000000099")
 	for _, bs := range []*BudgetService{f.bs, pod2, f.bs} {
-		bs.Settle(context.Background(), allocPerms(16), TripResult{Budget: &engagemententity.AllocationBudgetDecision{Record: r}})
+		bs.Settle(context.Background(), allocPerms(16),
+			TripResult{Budget: &engagemententity.AllocationBudgetDecision{Record: r}})
 	}
 	f.bs.wait()
 	pod2.wait()
@@ -96,7 +99,8 @@ func TestNotify_ARefusedDecisionAsksTheOwnersOnce(t *testing.T) {
 	f := newFlow(true, true)
 	f.bf.addAlloc(rec("Pending", 2))
 	f.bf.staleOnDecide = true
-	_, err := f.bs.DecideAllocation(context.Background(), ownerPerms("owner1@wso2.com"), "A0000000099", domain.BudgetApprovalDecide{Decision: "Approved"})
+	_, err := f.bs.DecideAllocation(context.Background(), ownerPerms("owner1@wso2.com"), "A0000000099",
+		domain.BudgetApprovalDecide{Decision: "Approved"})
 	if !isConflict(err) {
 		t.Fatalf("err = %v, want the conflict", err)
 	}
@@ -118,7 +122,8 @@ func TestPreparing_NoEmailsAndTheConfirmationIsHeld(t *testing.T) {
 	if v == nil || v.State != domain.BudgetStatePreparing || len(f.budget.sent) != 0 || len(f.mail.sent) != 0 {
 		t.Fatalf("view = %+v mails %d/%d", v, len(f.budget.sent), len(f.mail.sent))
 	}
-	if !budgetHeld(&engagemententity.AllocationBudgetDecision{Record: rec("Preparing", 1)}) {
+	if !f.alloc.(*allocationService).budgetHeld(context.Background(),
+		&engagemententity.AllocationBudgetDecision{Record: rec("Preparing", 1)}) {
 		t.Error("the allocation flow must hold the confirmation while the budget step is preparing")
 	}
 }
@@ -146,7 +151,8 @@ func TestFigures_AnApprovalIsRefusedAndNothingChangesWhileTheExpenseAppIsDown(t 
 	f := newFlow(true, true)
 	f.bf.addAlloc(rec("Pending", 2))
 	f.bf.expenseDown = true
-	_, err := f.bs.DecideAllocation(context.Background(), ownerPerms("owner1@wso2.com"), "A0000000099", domain.BudgetApprovalDecide{Decision: "Approved"})
+	_, err := f.bs.DecideAllocation(context.Background(), ownerPerms("owner1@wso2.com"), "A0000000099",
+		domain.BudgetApprovalDecide{Decision: "Approved"})
 	if !isUnavailable(err) || f.bf.allocs["A0000000099"].Status != "Pending" || len(f.bf.alDecided) != 0 {
 		t.Fatalf("err = %v record = %+v", err, f.bf.allocs["A0000000099"])
 	}
@@ -160,9 +166,12 @@ func TestEntityState_AMismatchIsSeenAndTheScreensSayNotActive(t *testing.T) {
 	f.bf.notApplying = true
 	f.bs.Sweep(ctx)
 	if f.bf.reconciles != 0 || !f.bs.EntityNotApplying() {
-		t.Fatalf("reconciles = %d, notApplying = %v: a sweep must not run against an entity that is not applying", f.bf.reconciles, f.bs.EntityNotApplying())
+		t.Fatalf("reconciles = %d, notApplying = %v: a sweep must not run against an entity that is not applying",
+			f.bf.reconciles, f.bs.EntityNotApplying())
 	}
-	pv, err := f.bs.Preview(ctx, BudgetPreviewQuery{EngagementID: "E07201", TravellerEmail: "jane@wso2.com", StartDate: "2027-02-01", EndDate: "2027-02-05"})
+	pv, err := f.bs.Preview(ctx,
+		BudgetPreviewQuery{EngagementID: "E07201", TravellerEmail: "jane@wso2.com", StartDate: "2027-02-01",
+			EndDate: "2027-02-05"})
 	if err != nil || !pv.NotActive {
 		t.Errorf("preview = %+v err = %v", pv, err)
 	}
@@ -172,7 +181,8 @@ func TestEntityState_AMismatchIsSeenAndTheScreensSayNotActive(t *testing.T) {
 	f.bf.notApplying = false
 	f.bs.Sweep(ctx)
 	if f.bs.EntityNotApplying() || f.bf.reconciles != 1 {
-		t.Errorf("after the entity applies budgets: notApplying = %v reconciles = %d", f.bs.EntityNotApplying(), f.bf.reconciles)
+		t.Errorf("after the entity applies budgets: notApplying = %v reconciles = %d", f.bs.EntityNotApplying(),
+			f.bf.reconciles)
 	}
 }
 
@@ -186,7 +196,8 @@ func TestSettings_ABudgetAdminWithout25OnlyChangesTheLine(t *testing.T) {
 	svc := &settingsService{entity: ent, refs: noRefs{}, typeLines: f.bs}
 	admin := budgetAdminPerms()
 	admin.Alloc = domain.NewPrivilegeSet([]int{23}) // no 25
-	in := domain.SettingsAllocationTypeInput{EngagementTypeID: 1, AllocationTypeName: "Consulting", BudgetLineCode: sp("SALES_EU")}
+	in := domain.SettingsAllocationTypeInput{EngagementTypeID: 1, AllocationTypeName: "Consulting",
+		BudgetLineCode: sp("SALES_EU")}
 	if _, err := svc.UpdateAllocationType(ctx, admin, 12, in); err != nil {
 		t.Errorf("a line change: %v", err)
 	}
@@ -197,7 +208,8 @@ func TestSettings_ABudgetAdminWithout25OnlyChangesTheLine(t *testing.T) {
 	if _, err := svc.CreateAllocationType(ctx, admin, in); !isForbidden(err) {
 		t.Errorf("create without 25: err = %v", err)
 	}
-	notAdmin := domain.Perms{Email: "x@wso2.com", Alloc: domain.NewPrivilegeSet([]int{23}), Travel: domain.NewPrivilegeSet(nil)}
+	notAdmin := domain.Perms{Email: "x@wso2.com", Alloc: domain.NewPrivilegeSet([]int{23}),
+		Travel: domain.NewPrivilegeSet(nil)}
 	in.AllocationTypeName = "Consulting"
 	if _, err := svc.UpdateAllocationType(ctx, notAdmin, 12, in); !isForbidden(err) {
 		t.Errorf("not a budget admin: err = %v", err)
@@ -209,20 +221,25 @@ func TestSettings_ABudgetAdminWithout25OnlyChangesTheLine(t *testing.T) {
 func TestSettings_ReadingTheTypesNeedsTheRightCaller(t *testing.T) {
 	ctx := context.Background()
 	f := newFlow(true, false)
-	ent := &settingsFake{types: []engagemententity.AllocationType{{ID: 12, AllocationTypeName: "Consulting", EngagementTypeID: 1, Status: "Active"}}}
+	ent := &settingsFake{types: []engagemententity.AllocationType{{ID: 12, AllocationTypeName: "Consulting",
+		EngagementTypeID: 1, Status: "Active"}}}
 	on := &settingsService{entity: ent, refs: noRefs{}, typeLines: f.bs}
 	off := &settingsService{entity: ent, refs: noRefs{}}
-	with25 := domain.Perms{Email: "a@wso2.com", Alloc: domain.NewPrivilegeSet([]int{25}), Travel: domain.NewPrivilegeSet(nil)}
+	with25 := domain.Perms{Email: "a@wso2.com", Alloc: domain.NewPrivilegeSet([]int{25}),
+		Travel: domain.NewPrivilegeSet(nil)}
 	admin := budgetAdminPerms()
 	admin.Alloc = domain.NewPrivilegeSet([]int{23})
-	only23 := domain.Perms{Email: "b@wso2.com", Alloc: domain.NewPrivilegeSet([]int{23}), AllocRoles: []string{domain.AllocationsSuperAdminGroup}, Travel: domain.NewPrivilegeSet(nil)}
-	only29 := domain.Perms{Email: "c@wso2.com", Alloc: domain.NewPrivilegeSet(nil), Travel: domain.NewPrivilegeSet([]int{29}), TravelRoles: []string{domain.TravelSuperAdminGroup}}
+	only23 := domain.Perms{Email: "b@wso2.com", Alloc: domain.NewPrivilegeSet([]int{23}),
+		AllocRoles: []string{domain.AllocationsSuperAdminGroup}, Travel: domain.NewPrivilegeSet(nil)}
+	only29 := domain.Perms{Email: "c@wso2.com", Alloc: domain.NewPrivilegeSet(nil),
+		Travel: domain.NewPrivilegeSet([]int{29}), TravelRoles: []string{domain.TravelSuperAdminGroup}}
 	for _, c := range []struct {
 		name      string
 		p         domain.Perms
 		onAllowed bool
 		offAllow  bool
-	}{{"25", with25, true, true}, {"budget admin without 25", admin, true, false}, {"23 only", only23, false, false}, {"29 only", only29, false, false}} {
+	}{{"25", with25, true, true}, {"budget admin without 25", admin, true, false}, {"23 only", only23, false,
+		false}, {"29 only", only29, false, false}} {
 		for name, svc := range map[string]*settingsService{"budgets on": on, "budgets off": off} {
 			want := c.offAllow
 			if name == "budgets on" {
@@ -261,7 +278,8 @@ func TestNotify_TheTwoMailsOfApprovedAreTrackedApart(t *testing.T) {
 		f.bs.wait()
 	}
 	if len(f.budget.sent) != 1 || calls != 3 {
-		t.Fatalf("decision mails = %d (want 1), confirmation attempts = %d (want 3: two failures, then done)", len(f.budget.sent), calls)
+		t.Fatalf("decision mails = %d (want 1), confirmation attempts = %d (want 3: two failures, then done)",
+			len(f.budget.sent), calls)
 	}
 }
 
@@ -278,7 +296,8 @@ func TestNotify_ARepeatedlyFailingEmailIsGivenUp(t *testing.T) {
 		f.bs.wait()
 	}
 	if calls != budgetNotifyMaxFailures || gaveUp != 1 || len(f.budget.sent) != 1 {
-		t.Fatalf("attempts = %d (want %d), gave up = %d (want 1), decision mails = %d", calls, budgetNotifyMaxFailures, gaveUp, len(f.budget.sent))
+		t.Fatalf("attempts = %d (want %d), gave up = %d (want 1), decision mails = %d", calls, budgetNotifyMaxFailures,
+			gaveUp, len(f.budget.sent))
 	}
 }
 
@@ -304,7 +323,8 @@ func TestNotify_AFailedConfirmationIsRetried(t *testing.T) {
 func svcAt(f *budgetFake, now time.Time) *BudgetService {
 	snd := &allocFakeSender{}
 	return NewBudgetService(f, nil, snd, NewRateCache(nil, func() time.Time { return now }),
-		BudgetOptions{LineRecipients: []string{"owner@example.com"}, AppBaseURL: "https://one.example", Now: func() time.Time { return now }})
+		BudgetOptions{LineRecipients: []string{"owner@example.com"}, AppBaseURL: "https://one.example",
+			Now: func() time.Time { return now }})
 }
 
 var (
@@ -349,9 +369,12 @@ func TestGoLive_PreviewSummaryAndApprovalsCarryTheInstant(t *testing.T) {
 		if err != nil || pg.NotActive || pg.Enforcing != c.want || pg.EffectiveFrom == nil || len(pg.Items) != 0 {
 			t.Errorf("%s approvals: %+v %v", c.now, pg, err)
 		}
-		pv, err := bs.Preview(ctx, BudgetPreviewQuery{EngagementID: "E07201", TravellerEmail: "jane@wso2.com", StartDate: "2027-02-01", EndDate: "2027-02-05"})
+		pv, err := bs.Preview(ctx,
+			BudgetPreviewQuery{EngagementID: "E07201", TravellerEmail: "jane@wso2.com", StartDate: "2027-02-01",
+				EndDate: "2027-02-05"})
 		if err != nil || pv.NotActive || pv.Enforcing != c.want || pv.EffectiveFrom == nil {
-			t.Errorf("%s preview: notActive=%v enforcing=%v from=%v err=%v", c.now, pv.NotActive, pv.Enforcing, pv.EffectiveFrom, err)
+			t.Errorf("%s preview: notActive=%v enforcing=%v from=%v err=%v", c.now, pv.NotActive, pv.Enforcing,
+				pv.EffectiveFrom, err)
 		}
 	}
 }
@@ -375,7 +398,8 @@ func TestReadiness_ListsTheGapsAndIsForBudgetAdminsOnly(t *testing.T) {
 	ctx := context.Background()
 	f := newBudgetFake()
 	f.goLive = "2027-01-01T00:00:00Z"
-	f.types = []engagemententity.AllocationType{{ID: 12, AllocationTypeName: "Consulting", Status: "Active"}, {ID: 13, AllocationTypeName: "Training", Status: "Active"}}
+	f.types = []engagemententity.AllocationType{{ID: 12, AllocationTypeName: "Consulting", Status: "Active"},
+		{ID: 13, AllocationTypeName: "Training", Status: "Active"}}
 	f.rules = nil // no type maps to a line
 	f.lines[0].ApprovalRequired, f.lines[0].HolderEmails = true, nil
 	f.leaders = nil
@@ -409,12 +433,13 @@ func TestReadiness_ListsTheGapsAndIsForBudgetAdminsOnly(t *testing.T) {
 	// No budget year holds the go-live date.
 	f3 := newBudgetFake()
 	f3.goLive = "2031-01-01T00:00:00Z"
-	if r, _ = svcAt(f3, beforeGoLive).Readiness(ctx, budgetAdminPerms()); r.Ready || r.Checks[0].Code != "budget_year" || r.Checks[0].OK {
+	if r, _ = svcAt(f3, beforeGoLive).Readiness(ctx,
+		budgetAdminPerms()); r.Ready || r.Checks[0].Code != "budget_year" || r.Checks[0].OK {
 		t.Fatalf("no year: %+v", r)
 	}
 	// Not installed: no checks, Installed false.
 	f4 := newBudgetFake()
-	f4.failYears = &apierror.UpstreamError{Service: "e", StatusCode: 503, Msg: "budget_tables_missing: x"}
+	f4.failYears = &apierror.UpstreamError{Service: "e", StatusCode: 503, Reason: budgetTablesMissingReason}
 	if r, err = svcAt(f4, beforeGoLive).Readiness(ctx, budgetAdminPerms()); err != nil || r.Installed || r.Ready {
 		t.Fatalf("not installed: %+v %v", r, err)
 	}
@@ -430,17 +455,26 @@ func TestEngagementDetail_AllocationsCarryTheBudgetView(t *testing.T) {
 	year, line := 2027, 2
 	why := "over the limit"
 	entity.roster["E1"] = []engagemententity.EngagementRosterAllocation{
-		{ID: "A1", Email: "jane@wso2.com", StartDate: engagementP("2027-02-01"), EndDate: engagementP("2027-02-05"), ClearanceStatus: engagementP("Confirmed"),
-			IsTravelRequired: engagementP("Yes"), Budget: &engagemententity.AllocationBudgetRef{Status: "Pending", BudgetLineID: &line, BudgetYear: &year, AddedBy: "mgr@wso2.com"}},
-		{ID: "A2", Email: "joe@wso2.com", StartDate: engagementP("2027-02-01"), EndDate: engagementP("2027-02-05"), ClearanceStatus: engagementP("Confirmed"),
-			IsTravelRequired: engagementP("Yes"), Budget: &engagemententity.AllocationBudgetRef{Status: "Rejected", BudgetLineID: &line, BudgetYear: &year, Reason: &why, AddedBy: "mgr@wso2.com"}},
-		{ID: "A3", Email: "kim@wso2.com", StartDate: engagementP("2027-02-01"), EndDate: engagementP("2027-02-05"), ClearanceStatus: engagementP("Confirmed"),
-			IsTravelRequired: engagementP("Yes"), TravelRequests: []engagemententity.EngagementTravelRef{{JobNumber: "TRV-9", Status: engagementP("New"), ApprovalStatus: engagementP("Pending")}}},
-		{ID: "A4", Email: "lee@wso2.com", StartDate: engagementP("2027-02-01"), EndDate: engagementP("2027-02-05"), ClearanceStatus: engagementP("Confirmed"),
-			IsTravelRequired: engagementP("Yes"), Budget: &engagemententity.AllocationBudgetRef{Status: "Preparing", AddedBy: "mgr@wso2.com"}},
+		{ID: "A1", Email: "jane@wso2.com", StartDate: engagementP("2027-02-01"), EndDate: engagementP("2027-02-05"),
+			ClearanceStatus:  engagementP("Confirmed"),
+			IsTravelRequired: engagementP("Yes"), Budget: &engagemententity.AllocationBudgetRef{Status: "Pending",
+				BudgetLineID: &line, BudgetYear: &year, AddedBy: "mgr@wso2.com"}},
+		{ID: "A2", Email: "joe@wso2.com", StartDate: engagementP("2027-02-01"), EndDate: engagementP("2027-02-05"),
+			ClearanceStatus:  engagementP("Confirmed"),
+			IsTravelRequired: engagementP("Yes"), Budget: &engagemententity.AllocationBudgetRef{Status: "Rejected",
+				BudgetLineID: &line, BudgetYear: &year, Reason: &why, AddedBy: "mgr@wso2.com"}},
+		{ID: "A3", Email: "kim@wso2.com", StartDate: engagementP("2027-02-01"), EndDate: engagementP("2027-02-05"),
+			ClearanceStatus:  engagementP("Confirmed"),
+			IsTravelRequired: engagementP("Yes"), TravelRequests: []engagemententity.EngagementTravelRef{{JobNumber: "TRV-9",
+				Status: engagementP("New"), ApprovalStatus: engagementP("Pending")}}},
+		{ID: "A4", Email: "lee@wso2.com", StartDate: engagementP("2027-02-01"), EndDate: engagementP("2027-02-05"),
+			ClearanceStatus:  engagementP("Confirmed"),
+			IsTravelRequired: engagementP("Yes"), Budget: &engagemententity.AllocationBudgetRef{Status: "Preparing",
+				AddedBy: "mgr@wso2.com"}},
 	}
 	refs := NewReferenceService(entity, engagementFakeSales{}, engagementFakeHR{})
-	svc := NewEngagementService(entity, refs, engagementFakeSales{}, engagementFakeHR{}, &engagementFakeMail{}, config.EmailConfig{AppBaseURL: "https://one.wso2.com"},
+	svc := NewEngagementService(entity, refs, engagementFakeSales{}, engagementFakeHR{}, &engagementFakeMail{},
+		config.EmailConfig{AppBaseURL: "https://one.wso2.com"},
 		func() time.Time { return budgetNow }, WithEngagementBudgets(bs))
 	d, err := svc.Get(ctx, engagementPerms("a@wso2.com", engagementAdmin, []int{2}), "E1")
 	if err != nil || len(d.Allocations) != 4 {
@@ -460,7 +494,8 @@ func TestEngagementDetail_AllocationsCarryTheBudgetView(t *testing.T) {
 		t.Errorf("preparing row: %+v", a[3].Budget)
 	}
 	// The same record gives the same view on the allocation list and on the engagement page.
-	rb := bs.RowBudget(ctx, engagementPerms("a@wso2.com", engagementAdmin, []int{2}), engagemententity.AllocationRecord{Email: "jane@wso2.com", Budget: entity.roster["E1"][0].Budget})
+	rb := bs.RowBudget(ctx, engagementPerms("a@wso2.com", engagementAdmin, []int{2}),
+		engagemententity.AllocationRecord{Email: "jane@wso2.com", Budget: entity.roster["E1"][0].Budget})
 	if rb == nil || rb.State != a[0].Budget.State || rb.Message != a[0].Budget.Message {
 		t.Errorf("RowBudget differs from the engagement view: %+v vs %+v", rb, a[0].Budget)
 	}
@@ -493,7 +528,8 @@ func TestLatency_ADecisionDoesNotWaitForItsNotificationOrRereadWhatItHas(t *test
 		t.Fatal(err)
 	}
 	f.bf.calls = nil
-	v, err := f.bs.DecideAllocation(ctx, ownerPerms("owner1@wso2.com"), "A0000000099", domain.BudgetApprovalDecide{Decision: "approved"})
+	v, err := f.bs.DecideAllocation(ctx, ownerPerms("owner1@wso2.com"), "A0000000099",
+		domain.BudgetApprovalDecide{Decision: "approved"})
 	if err != nil || v.State != "Approved" {
 		t.Fatalf("v = %+v err = %v", v, err)
 	}
@@ -532,7 +568,7 @@ func TestLatency_CreatingAnAllocationDoesNotWaitForItsNotification(t *testing.T)
 	}()
 	select {
 	case out := <-done:
-		if b, ok := out.Budget.(*domain.AllocationBudgetView); !ok || b == nil || b.State != domain.BudgetStatePendingApproval {
+		if b, ok := out.Budget.Value, out.Budget.Set; !ok || b == nil || b.State != domain.BudgetStatePendingApproval {
 			t.Errorf("budget = %+v", out.Budget)
 		}
 	case <-time.After(5 * time.Second):
@@ -559,7 +595,8 @@ func TestConfirmation_RecipientsAreTheSameWithAndWithoutBudgets(t *testing.T) {
 		t.Fatalf("confirmations: off %d, on %d", len(off.mail.sent), len(on.mail.sent))
 	}
 	a, b := off.mail.sent[0], on.mail.sent[0]
-	if strings.Join(a.To, ",") != strings.Join(b.To, ",") || strings.Join(a.CC, ",") != strings.Join(b.CC, ",") || len(a.To) == 0 {
+	if strings.Join(a.To, ",") != strings.Join(b.To, ",") || strings.Join(a.CC, ",") != strings.Join(b.CC,
+		",") || len(a.To) == 0 {
 		t.Errorf("recipients differ: off To=%v CC=%v, on To=%v CC=%v", a.To, a.CC, b.To, b.CC)
 	}
 }
@@ -649,5 +686,20 @@ func TestRates_UnsettledMeansNotReadyAndSettledMeansConverted(t *testing.T) {
 	}
 	if NewRateCache(nil, nil).fetchable([]ratePair{pair}) {
 		t.Error("without a converter nothing is fetchable")
+	}
+}
+
+// A backend with budgets off against an entity that enforces them behaves as upstream: the held confirmation is not
+// suppressed (nothing would ever send it), and the mismatch is logged as an error once.
+func TestAllocationFlow_ABackendWithBudgetsOffStillSendsTheConfirmation(t *testing.T) {
+	flowBackendBudgetsOff = true
+	t.Cleanup(func() { flowBackendBudgetsOff = false })
+	f := newFlow(true, true) // the entity holds the allocation for approval
+	out := f.create(t)
+	if !out.EmailsSent || len(f.mail.sent) == 0 {
+		t.Errorf("the confirmation must go out as upstream: emailsSent = %v, mails = %d", out.EmailsSent, len(f.mail.sent))
+	}
+	if out.Budget.Set {
+		t.Error("budgets are off in this backend: no budget field in the response")
 	}
 }

@@ -129,7 +129,7 @@ func (s *engagementService) fillBudgetLine(ctx context.Context, d *domain.Engage
 	if s.budgets == nil {
 		return
 	}
-	d.BudgetLine = s.budgets.TypeLine(ctx, allocationTypeID)
+	d.BudgetLine = domain.Present(s.budgets.TypeLine(ctx, allocationTypeID))
 }
 
 // fillCampaigns resolves the campaign names of a page of engagements.

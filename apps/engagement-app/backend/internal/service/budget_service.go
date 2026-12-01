@@ -18,6 +18,7 @@ package service
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"log/slog"
 	"net/mail"
@@ -41,7 +42,8 @@ type BudgetEntityAPI interface {
 	engagemententity.BudgetAPI
 	engagemententity.AuditAPI
 	AllocationEngagement(ctx context.Context, id string) (engagemententity.AllocationEngagement, error)
-	AllocationTypes(ctx context.Context, f engagemententity.AllocationTypeFilter) ([]engagemententity.AllocationType, error)
+	AllocationTypes(ctx context.Context, f engagemententity.AllocationTypeFilter) ([]engagemententity.AllocationType,
+		error)
 }
 
 // BudgetOptions configure the Travel Budgets service.
@@ -58,7 +60,9 @@ type BudgetOptions struct {
 	// ExpenseOptional (BUDGET_EXPENSE_OPTIONAL, default false) lets a decision go ahead when the
 	// expense app's processed costs could not be read, on a spent figure that is then too low.
 	ExpenseOptional bool
-	Now             func() time.Time
+	// RateWarmWithin is how long the background warm-up of missing rates keeps retrying (default one minute).
+	RateWarmWithin time.Duration
+	Now            func() time.Time
 }
 
 // BudgetScreen is the Travel Budgets screens and settings (the handler).
@@ -70,16 +74,13 @@ type BudgetScreen interface {
 	UpdateLine(ctx context.Context, p domain.Perms, id int, in domain.BudgetLineInput) (domain.BudgetLine, error)
 	RetireLine(ctx context.Context, p domain.Perms, id int) error
 	AllocationTypeRules(ctx context.Context) ([]domain.BudgetAllocationTypeRule, error)
-	// RegionRules is deprecated: the region rules no longer decide a line.
-	RegionRules(ctx context.Context) ([]domain.BudgetRegionRule, error)
-	SaveAllocationTypeRule(ctx context.Context, p domain.Perms, allocationTypeID int, in domain.BudgetRuleInput) (domain.BudgetAllocationTypeRule, error)
+	SaveAllocationTypeRule(ctx context.Context, p domain.Perms, allocationTypeID int,
+		in domain.BudgetRuleInput) (domain.BudgetAllocationTypeRule, error)
 	Approvals(ctx context.Context, p domain.Perms, decided bool, limit, offset int) (domain.BudgetApprovalPage, error)
-	// DecideApproval decides a pre-existing trip of the first version (deprecated).
-	DecideApproval(ctx context.Context, p domain.Perms, jobNumber string, in domain.BudgetApprovalDecide) (domain.TripBudgetView, error)
-	DecideAllocation(ctx context.Context, p domain.Perms, allocationID string, in domain.BudgetApprovalDecide) (domain.AllocationBudgetView, error)
-	ChangeAllocationLine(ctx context.Context, p domain.Perms, allocationID string, lineID int) (domain.AllocationBudgetView, error)
-	// SetLegacyTripLine sets another line on a pre-existing trip whose budget was rejected (super admin of both apps).
-	SetLegacyTripLine(ctx context.Context, p domain.Perms, jobNumber string, lineID int) (domain.TripBudgetView, error)
+	DecideAllocation(ctx context.Context, p domain.Perms, allocationID string,
+		in domain.BudgetApprovalDecide) (domain.AllocationBudgetView, error)
+	ChangeAllocationLine(ctx context.Context, p domain.Perms, allocationID string,
+		lineID int) (domain.AllocationBudgetView, error)
 	// Readiness lists what is missing before approval is enforced (budget admins only).
 	Readiness(ctx context.Context, p domain.Perms) (domain.BudgetReadiness, error)
 	LeadershipApprovers(ctx context.Context, p domain.Perms) ([]string, error)
@@ -106,13 +107,10 @@ type BudgetHooks interface {
 	// RowBudget is the budget state of an allocation row that has a decision.
 	RowBudget(ctx context.Context, p domain.Perms, a engagemententity.AllocationRecord) *domain.AllocationRowBudget
 	// RowBudgetFunc is RowBudget for a page of rows: shared reads, one per page.
-	RowBudgetFunc(ctx context.Context, p domain.Perms) func(a engagemententity.AllocationRecord) *domain.AllocationRowBudget
+	RowBudgetFunc(ctx context.Context,
+		p domain.Perms) func(a engagemententity.AllocationRecord) *domain.AllocationRowBudget
 	// TripView is the budget of an existing trip for the caller, nil when none.
 	TripView(ctx context.Context, p domain.Perms, jobNumber string) *domain.TripBudgetView
-	// ApprovalHold is Pending or Rejected while the trip's budget approval stops
-	// a travel agent from acting on it, else "". Only trips that exist without
-	// an approval of the new flow (pre-existing rows) can be held.
-	ApprovalHold(ctx context.Context, jobNumber string) string
 	// TypeLine is the line of an allocation type, nil when it has none.
 	TypeLine(ctx context.Context, allocationTypeID int) *domain.EngagementBudgetLine
 	// SetTripCreatedHook sets what sends the allocation's own email once its trip exists
@@ -159,6 +157,8 @@ type BudgetService struct {
 	goLiveOnce sync.Once
 	// mismatchOnce makes the flag mismatch error appear once.
 	mismatchOnce sync.Once
+	// userInfo is the owners and leadership snapshot behind /user-info.
+	userInfo userInfoState
 	// noTablesOnce makes the sweep say once that the budget tables are not installed.
 	noTablesOnce sync.Once
 }
@@ -171,7 +171,8 @@ func (s *BudgetService) SetTripCreatedHook(f func(ctx context.Context, allocatio
 // NewBudgetService constructs the service. hr may be nil (no traveller names,
 // no team suggestions). rates may be nil (nothing in another currency than
 // USD converts).
-func NewBudgetService(entity BudgetEntityAPI, hr hrentity.Client, mail email.Sender, rates *RateCache, o BudgetOptions) *BudgetService {
+func NewBudgetService(entity BudgetEntityAPI, hr hrentity.Client, mail email.Sender, rates *RateCache,
+	o BudgetOptions) *BudgetService {
 	now := o.Now
 	if now == nil {
 		now = time.Now
@@ -223,10 +224,12 @@ func budgetAdmin(p domain.Perms) bool {
 // Travel Agents (Travel 4 and 6 only) neither see budgets nor set lines.
 func budgetView(p domain.Perms) bool { return budgetAdmin(p) || p.Travel.Any(1, 5, 29, 35) }
 
+// budgetBad is a 400 with msg.
 func budgetBad(msg string) error { return &apierror.ValidationError{Msg: msg} }
 
 // ── Reference data (cached) ─────────────────────────────────────────────────
 
+// budgetRef loads reference data through the pod's cache.
 func budgetRef[T any](ctx context.Context, s *BudgetService, key string, load func() (T, error)) (T, error) {
 	v, err := s.ref.get(ctx, key, func() (any, error) { return load() })
 	if err != nil {
@@ -251,10 +254,12 @@ func (s *BudgetService) dropFigures() {
 	s.held.summary.clear()
 }
 
-// DropCache is dropCache for callers outside the package: the finance area
-// calls it after an invoice or payment changes what a trip costs.
-func (s *BudgetService) DropCache() { s.dropCache() }
+// DropFigures drops the cached year summaries, for callers outside the package: the finance area calls it after an
+// invoice or payment changes what a trip costs. The reference data (years, lines, owners, leadership, rules) did not
+// change, so it stays warm.
+func (s *BudgetService) DropFigures() { s.dropFigures() }
 
+// years lists the budget years through the reference cache.
 func (s *BudgetService) years(ctx context.Context) ([]engagemententity.BudgetYear, error) {
 	return budgetRef(ctx, s, "years", func() ([]engagemententity.BudgetYear, error) { return s.entity.BudgetYears(ctx) })
 }
@@ -266,6 +271,7 @@ func (s *BudgetService) lines(ctx context.Context, year int) ([]engagemententity
 	})
 }
 
+// typeRules maps each allocation type to its line rule through the reference cache.
 func (s *BudgetService) typeRules(ctx context.Context) (map[int]budgetRule, error) {
 	return budgetRef(ctx, s, "type-rules", func() (map[int]budgetRule, error) {
 		rs, err := s.entity.BudgetAllocationTypeRules(ctx)
@@ -278,10 +284,6 @@ func (s *BudgetService) typeRules(ctx context.Context) (map[int]budgetRule, erro
 		}
 		return m, nil
 	})
-}
-
-func (s *BudgetService) regionRules(ctx context.Context) ([]engagemententity.BudgetRegionRule, error) {
-	return budgetRef(ctx, s, "region-rules", func() ([]engagemententity.BudgetRegionRule, error) { return s.entity.BudgetRegionRules(ctx) })
 }
 
 // budgetYearFor is the active year whose bounds hold date.
@@ -329,10 +331,13 @@ func (s *BudgetService) pickYear(ctx context.Context, year int) (engagemententit
 	return engagemententity.BudgetYear{}, &apierror.NotFoundError{Msg: "That budget year was not found."}
 }
 
+// domainLine converts an entity line to the screen's type with its approval requirement.
 func (s *BudgetService) domainLine(ctx context.Context, l engagemententity.BudgetLine) domain.BudgetLine {
-	return domain.BudgetLine{ID: l.ID, Year: l.Year, Code: l.Code, FunctionName: l.FunctionName, SubFunction: l.SubFunction,
-		Name: budgetLineName(l), HolderEmails: budgetEmails(l.HolderEmails), AmountUSD: l.AmountUSD,
-		ApprovalRequired: requiresApproval(ctx, l), Status: l.Status, SortOrder: l.SortOrder, UpdatedBy: l.UpdatedBy, UpdatedAt: l.UpdatedAt}
+	return domain.BudgetLine{ID: l.ID, Year: l.Year, Code: l.Code, FunctionName: l.FunctionName,
+		SubFunction: l.SubFunction,
+		Name:        budgetLineName(l), HolderEmails: budgetEmails(l.HolderEmails), AmountUSD: l.AmountUSD,
+		ApprovalRequired: requiresApproval(ctx,
+			l), Status: l.Status, SortOrder: l.SortOrder, UpdatedBy: l.UpdatedBy, UpdatedAt: l.UpdatedAt}
 }
 
 // budgetEmails is never nil, so JSON carries [] and not null.
@@ -348,11 +353,13 @@ func budgetEmails(e []string) []string {
 // Lines lists a year's lines for the pickers and the Settings tab. Retired
 // lines are for the budget admin only; amounts and holders only for people who
 // may view or set budget lines.
-func (s *BudgetService) Lines(ctx context.Context, p domain.Perms, year int, includeRetired bool) ([]domain.BudgetLine, error) {
+func (s *BudgetService) Lines(ctx context.Context, p domain.Perms, year int,
+	includeRetired bool) ([]domain.BudgetLine, error) {
 	y, err := s.pickYear(ctx, year)
 	if err != nil {
 		if year == 0 {
-			if _, none := err.(*apierror.NotFoundError); none {
+			var nf *apierror.NotFoundError
+			if errors.As(err, &nf) {
 				return []domain.BudgetLine{}, nil
 			}
 		}
@@ -448,7 +455,9 @@ func budgetHolders(in *[]string) (*[]string, error) {
 	return &out, nil
 }
 
-func (s *BudgetService) CreateLine(ctx context.Context, p domain.Perms, in domain.BudgetLineInput) (domain.BudgetLine, error) {
+// CreateLine validates and creates a budget line (super admins of both apps only).
+func (s *BudgetService) CreateLine(ctx context.Context, p domain.Perms, in domain.BudgetLineInput) (domain.BudgetLine,
+	error) {
 	if !budgetAdmin(p) {
 		return domain.BudgetLine{}, engagementForbidden()
 	}
@@ -478,7 +487,9 @@ func (s *BudgetService) CreateLine(ctx context.Context, p domain.Perms, in domai
 	return s.domainLine(ctx, l), nil
 }
 
-func (s *BudgetService) UpdateLine(ctx context.Context, p domain.Perms, id int, in domain.BudgetLineInput) (domain.BudgetLine, error) {
+// UpdateLine validates and saves a line's amount, status, owners and approval switch (super admins of both apps only).
+func (s *BudgetService) UpdateLine(ctx context.Context, p domain.Perms, id int,
+	in domain.BudgetLineInput) (domain.BudgetLine, error) {
 	if !budgetAdmin(p) {
 		return domain.BudgetLine{}, engagementForbidden()
 	}
@@ -569,12 +580,15 @@ func (s *BudgetService) AllocationTypeRules(ctx context.Context) ([]domain.Budge
 	names := s.codeNames(ctx)
 	out := make([]domain.BudgetAllocationTypeRule, 0, len(types))
 	for _, t := range types {
-		out = append(out, budgetRuleView(t.ID, t.AllocationTypeName, t.EngagementTypeID, t.EngagementTypeName, rules[t.ID], names))
+		out = append(out,
+			budgetRuleView(t.ID, t.AllocationTypeName, t.EngagementTypeID, t.EngagementTypeName, rules[t.ID], names))
 	}
 	return out, nil
 }
 
-func budgetRuleView(id int, name string, engTypeID int, engType string, r budgetRule, names map[string]string) domain.BudgetAllocationTypeRule {
+// budgetRuleView converts the entity's rule of an allocation type to the screen's type.
+func budgetRuleView(id int, name string, engTypeID int, engType string, r budgetRule,
+	names map[string]string) domain.BudgetAllocationTypeRule {
 	v := domain.BudgetAllocationTypeRule{AllocationTypeID: id, AllocationTypeName: name, EngagementTypeID: engTypeID,
 		EngagementTypeName: engType, RuleKind: domain.BudgetRuleNone}
 	// Only a LINE rule decides a line. The old kinds read as no line.
@@ -610,7 +624,9 @@ func (s *BudgetService) codeNames(ctx context.Context) map[string]string {
 	return out
 }
 
-func (s *BudgetService) SaveAllocationTypeRule(ctx context.Context, p domain.Perms, allocationTypeID int, in domain.BudgetRuleInput) (domain.BudgetAllocationTypeRule, error) {
+// SaveAllocationTypeRule saves the line rule of an allocation type, a LINE rule or none (super admins of both apps only).
+func (s *BudgetService) SaveAllocationTypeRule(ctx context.Context, p domain.Perms, allocationTypeID int,
+	in domain.BudgetRuleInput) (domain.BudgetAllocationTypeRule, error) {
 	var none domain.BudgetAllocationTypeRule
 	if !budgetAdmin(p) {
 		return none, engagementForbidden()
@@ -653,7 +669,8 @@ func (s *BudgetService) SaveAllocationTypeRule(ctx context.Context, p domain.Per
 	if typ == nil {
 		return none, &apierror.NotFoundError{Msg: "That allocation type was not found."}
 	}
-	r, err := s.entity.SaveBudgetAllocationTypeRule(ctx, allocationTypeID, engagemententity.BudgetRuleSave{RuleKind: in.RuleKind, LineCode: save, UpdatedBy: p.Email})
+	r, err := s.entity.SaveBudgetAllocationTypeRule(ctx, allocationTypeID,
+		engagemententity.BudgetRuleSave{RuleKind: in.RuleKind, LineCode: save, UpdatedBy: p.Email})
 	if err != nil {
 		return none, err
 	}
@@ -683,7 +700,8 @@ func (s *BudgetService) travellerTeam(ctx context.Context, emailAddr string) *bu
 	if e == nil {
 		return nil
 	}
-	return &budgetHR{BusinessUnit: engagementVal(e.BusinessUnit), Department: engagementVal(e.Department), Team: engagementVal(e.Team)}
+	return &budgetHR{BusinessUnit: engagementVal(e.BusinessUnit), Department: engagementVal(e.Department),
+		Team: engagementVal(e.Team)}
 }
 
 // ── Figures ─────────────────────────────────────────────────────────────────
@@ -700,6 +718,7 @@ func budgetRateDate(rateDate string, today time.Time) string {
 	return rateDate
 }
 
+// budgetPercent is how much of a budget spent plus upcoming amounts use, in percent to one decimal.
 func budgetPercent(spent, committed, budget float64) float64 {
 	if budget <= 0 {
 		return 0
@@ -754,13 +773,16 @@ func (s *BudgetService) yearSummary(ctx context.Context, year int) (*domain.Budg
 	return s.summary.get(ctx, fmt.Sprint(y.Year), func() (*domain.BudgetSummary, error) { return s.buildSummary(ctx, y) })
 }
 
-func (s *BudgetService) buildSummary(ctx context.Context, y engagemententity.BudgetYear) (*domain.BudgetSummary, error) {
+// buildSummary builds a year's summary, reading the lines itself.
+func (s *BudgetService) buildSummary(ctx context.Context, y engagemententity.BudgetYear) (*domain.BudgetSummary,
+	error) {
 	return s.buildSummaryWith(ctx, y, nil)
 }
 
 // buildSummaryWith builds the year's summary. fresh (not nil) are the lines to use instead of this pod's
 // cached ones: a decision reads the line's budget from the entity, never from a cache.
-func (s *BudgetService) buildSummaryWith(ctx context.Context, y engagemententity.BudgetYear, fresh []engagemententity.BudgetLine) (*domain.BudgetSummary, error) {
+func (s *BudgetService) buildSummaryWith(ctx context.Context, y engagemententity.BudgetYear,
+	fresh []engagemententity.BudgetLine) (*domain.BudgetSummary, error) {
 	var (
 		wg                       sync.WaitGroup
 		lines                    []engagemententity.BudgetLine
@@ -812,7 +834,8 @@ func (s *BudgetService) buildSummaryWith(ctx context.Context, y engagemententity
 	}
 	rs, _ := s.rates.resolve(ctx, pairs)
 
-	out := &domain.BudgetSummary{Year: y.Year, StartDate: y.StartDate, EndDate: y.EndDate, AsOf: today.Format(time.RFC3339),
+	out := &domain.BudgetSummary{Year: y.Year, StartDate: y.StartDate, EndDate: y.EndDate,
+		AsOf:             today.Format(time.RFC3339),
 		ExpenseAvailable: ledger.ExpenseAvailable, Truncated: ledger.Truncated || ledger.AwaitingTruncated, Lines: []domain.BudgetSummaryLine{},
 		Unconverted: domain.BudgetUnconverted{Currencies: []string{}}, Years: []int{}}
 	for _, yr := range years {
@@ -909,8 +932,9 @@ func (s *BudgetService) buildSummaryWith(ctx context.Context, y engagemententity
 		}
 		spent, committed := dashboardRound(a.spent), dashboardRound(a.committed)
 		out.Lines = append(out.Lines, domain.BudgetSummaryLine{LineID: l.ID, Code: l.Code, FunctionName: l.FunctionName,
-			Name: l.SubFunction, HolderEmails: budgetEmails(l.HolderEmails), ApprovalRequired: requiresApproval(ctx, l), Status: l.Status, BudgetUSD: l.AmountUSD, SpentUSD: spent,
-			CommittedUSD: committed, UpcomingUSD: committed, AwaitingApprovalUSD: dashboardRound(a.awaitingUSD), AwaitingApprovalCount: a.awaiting,
+			Name: l.SubFunction, HolderEmails: budgetEmails(l.HolderEmails), ApprovalRequired: requiresApproval(ctx,
+				l), Status: l.Status, BudgetUSD: l.AmountUSD, SpentUSD: spent,
+			UpcomingUSD: committed, AwaitingApprovalUSD: dashboardRound(a.awaitingUSD), AwaitingApprovalCount: a.awaiting,
 			LeftUSD: dashboardRound(l.AmountUSD - spent - committed), UsedPercent: budgetPercent(spent, committed, l.AmountUSD),
 			Trips: a.trips, OpenTripsWithoutCost: a.open, UnconvertedCount: a.unconverted,
 			RatesPending: a.unconverted > 0 && s.rates.fetchable(missingPairs(a.pairs, rs))})
@@ -921,9 +945,10 @@ func (s *BudgetService) buildSummaryWith(ctx context.Context, y engagemententity
 		tot.awaitingUSD += a.awaitingUSD
 	}
 	noTrip = dashboardRound(noTrip)
-	out.Unassigned = domain.BudgetUnassigned{SpentUSD: dashboardRound(unassigned + noTrip), TripsWithoutLine: withoutLine, NoTripSpendUSD: noTrip}
+	out.Unassigned = domain.BudgetUnassigned{SpentUSD: dashboardRound(unassigned + noTrip),
+		TripsWithoutLine: withoutLine, NoTripSpendUSD: noTrip}
 	spent, committed := dashboardRound(tot.spent+out.Unassigned.SpentUSD), dashboardRound(tot.committed)
-	out.Totals = domain.BudgetTotals{BudgetUSD: dashboardRound(totalBudget), SpentUSD: spent, CommittedUSD: committed, UpcomingUSD: committed,
+	out.Totals = domain.BudgetTotals{BudgetUSD: dashboardRound(totalBudget), SpentUSD: spent, UpcomingUSD: committed,
 		AwaitingApprovalUSD: dashboardRound(tot.awaitingUSD), AwaitingApprovalCount: tot.awaiting,
 		LeftUSD: dashboardRound(totalBudget - spent - committed), UsedPercent: budgetPercent(spent, committed, totalBudget)}
 	for c := range unconverted {
@@ -956,10 +981,14 @@ func (s *BudgetService) warmRates(ctx context.Context, missing []ratePair, done 
 	}
 	goSafe(ctx, &s.bg, nil, func() {
 		defer done()
-		wctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), time.Minute)
+		within := s.opts.RateWarmWithin
+		if within <= 0 {
+			within = time.Minute
+		}
+		wctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), within)
 		defer cancel()
-		// settle (not a single resolve): a lookup that failed is retried once the resolver allows it, within the minute.
-		s.rates.settle(wctx, missing, time.Minute)
+		// settle (not a single resolve): a lookup that failed is retried once the resolver allows it, within the time.
+		s.rates.settle(wctx, missing, within)
 	})
 }
 
@@ -969,7 +998,8 @@ func (s *BudgetService) warmRates(ctx context.Context, missing []ratePair, done 
 
 // viewOf builds the budget of a trip from its entity row. It is nil when no
 // budget year holds the trip.
-func (s *BudgetService) viewOf(ctx context.Context, p domain.Perms, tb engagemententity.BudgetTrip) *domain.TripBudgetView {
+func (s *BudgetService) viewOf(ctx context.Context, p domain.Perms,
+	tb engagemententity.BudgetTrip) *domain.TripBudgetView {
 	year := tb.BudgetYear
 	if year == nil && tb.StartDate != nil {
 		years, err := s.years(ctx)
@@ -1002,8 +1032,9 @@ func (s *BudgetService) viewOf(ctx context.Context, p domain.Perms, tb engagemen
 	if source == "" {
 		source = domain.BudgetSourceNone
 	}
-	return &domain.TripBudgetView{JobNumber: tb.JobNumber, Year: year, Line: ref(tb.BudgetLineID), Suggested: ref(tb.SuggestedLineID),
-		Source: source, ChosenBy: tb.ChosenBy, NeedsLine: tb.BudgetLineID == nil && allocStr(tb.Status) != domain.TravelStatusCancelled,
+	return &domain.TripBudgetView{JobNumber: tb.JobNumber, Year: year, Line: ref(tb.BudgetLineID),
+		Suggested: ref(tb.SuggestedLineID),
+		Source:    source, ChosenBy: tb.ChosenBy, NeedsLine: tb.BudgetLineID == nil && allocStr(tb.Status) != domain.TravelStatusCancelled,
 		Approval: approvalView(tb)}
 }
 

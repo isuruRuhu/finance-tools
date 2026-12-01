@@ -23,14 +23,16 @@ import (
 )
 
 func lineTrip() BudgetLineTrip {
-	return BudgetLineTrip{AllocationID: "A1", TravellerName: "Jane <Doe>", TravellerEmail: "jane@example.com", Country: "Sri Lanka",
+	return BudgetLineTrip{AllocationID: "A1", TravellerName: "Jane <Doe>", TravellerEmail: "jane@example.com",
+		Country:   "Sri Lanka",
 		StartDate: "2027-01-18", EndDate: "2027-01-22", Engagement: "E06405 Acme & Sons", AllocationType: "Pre-Sale Engagement",
 		Allocator: "alloc@example.com"}
 }
 
 // Budget Line Needed: To the configured recipients, the allocator in CC, once.
 func TestBudgetLineNeededMessage(t *testing.T) {
-	s := BudgetSettings{Recipients: []string{"owner@example.com", "alloc@example.com"}, AppBaseURL: "https://one.wso2.com/"}
+	s := BudgetSettings{Recipients: []string{"owner@example.com", "alloc@example.com"},
+		AppBaseURL: "https://one.wso2.com/"}
 	m := BudgetLineNeededMessage(s, lineTrip())
 	if m.App != AppTravel || m.TemplateID != FinanceTemplate || m.NotificationType != "travelBudgetLineNeeded" || m.ReferenceID != "A1" ||
 		strings.Join(m.To, ",") != "owner@example.com,alloc@example.com" || len(m.CC) != 0 ||
@@ -54,8 +56,10 @@ func TestBudgetLineNeededMessage(t *testing.T) {
 
 func approvalTrip() BudgetApprovalTrip {
 	left, typical, awaiting := 100.0, 450.1, 900.0
-	t := BudgetApprovalTrip{BudgetLineTrip: lineTrip(), Line: "R&D: Choreo Cloud", LeftUSD: &left, TypicalUSD: &typical, AwaitingUSD: &awaiting,
-		Owners: []string{"o1@example.com", "o2@example.com"}, Leadership: []string{"l1@example.com"}, Allocator: "alloc@example.com",
+	t := BudgetApprovalTrip{BudgetLineTrip: lineTrip(), Line: "R&D: Choreo Cloud", LeftUSD: &left, TypicalUSD: &typical,
+		AwaitingUSD: &awaiting,
+		Owners: []string{"o1@example.com",
+			"o2@example.com"}, Leadership: []string{"l1@example.com"}, Allocator: "alloc@example.com",
 		Decider: "o1@example.com", Reason: "Over budget", OverBudget: true, OverByUSD: 350.1}
 	t.JobNumber = "TRV-2027-01-0042"
 	return t
@@ -91,7 +95,8 @@ func TestBudgetApprovalNeededMessage(t *testing.T) {
 	tr := approvalTrip()
 	tr.AfterRejection, tr.PreviousLine, tr.RejectionReason = true, "Sales: EU", "Too late"
 	m = BudgetApprovalNeededMessage(s, tr)
-	if !strings.Contains(m.Content["description"], "Sales: EU") || !strings.Contains(m.Content["description"], "Too late") ||
+	if !strings.Contains(m.Content["description"], "Sales: EU") || !strings.Contains(m.Content["description"],
+		"Too late") ||
 		strings.Join(m.CC, ",") != "alloc@example.com,jane@example.com" {
 		t.Errorf("after rejection = %+v", m)
 	}
@@ -107,7 +112,8 @@ func TestBudgetOverApprovalNeededMessage(t *testing.T) {
 	}
 	noAgency(t, m)
 	page := renderMessage(t, m)
-	for _, want := range []string{"Over Budget Approval Needed", "USD 350.10", "Typical Cost of This Trip", "USD 450.10", "Awaiting Approval"} {
+	for _, want := range []string{"Over Budget Approval Needed", "USD 350.10", "Typical Cost of This Trip", "USD 450.10",
+		"Awaiting Approval"} {
 		if !strings.Contains(page, want) {
 			t.Errorf("page lacks %q", want)
 		}

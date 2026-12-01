@@ -25,8 +25,10 @@ type staleHold[V any] struct {
 	m  map[string]V
 }
 
+// newStaleHold returns an empty holder of the last result of a computation whose rates are still being fetched.
 func newStaleHold[V any]() *staleHold[V] { return &staleHold[V]{m: map[string]V{}} }
 
+// get returns the held value for key.
 func (h *staleHold[V]) get(k string) (V, bool) {
 	h.mu.Lock()
 	defer h.mu.Unlock()
@@ -34,18 +36,21 @@ func (h *staleHold[V]) get(k string) (V, bool) {
 	return v, ok
 }
 
+// set holds v for key.
 func (h *staleHold[V]) set(k string, v V) {
 	h.mu.Lock()
 	h.m[k] = v
 	h.mu.Unlock()
 }
 
+// del drops the held value for key.
 func (h *staleHold[V]) del(k string) {
 	h.mu.Lock()
 	delete(h.m, k)
 	h.mu.Unlock()
 }
 
+// clear drops every held value.
 func (h *staleHold[V]) clear() {
 	h.mu.Lock()
 	h.m = map[string]V{}

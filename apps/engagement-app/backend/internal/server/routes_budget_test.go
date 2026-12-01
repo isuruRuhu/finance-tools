@@ -38,7 +38,8 @@ func (budgetRouteEntity) RolePrivileges(_ context.Context, app domain.App) (map[
 	if app == domain.AppAllocations {
 		return map[string][]int{"wso2-employees": {1}, "allocator": {16}, "app-allocations-admin-super": {23}}, nil
 	}
-	return map[string][]int{"travel-finance": {35}, "travel-team": {1, 5}, "travel-agent": {4, 6}, "app-travel-admin-super": {29}}, nil
+	return map[string][]int{"travel-finance": {35}, "travel-team": {1, 5}, "travel-agent": {4, 6},
+		"app-travel-admin-super": {29}}, nil
 }
 
 func (budgetRouteEntity) LeadershipApprovers(context.Context) ([]string, error) { return nil, nil }
@@ -47,7 +48,8 @@ func (budgetRouteEntity) SaveLeadershipApprovers(_ context.Context, e []string, 
 	return e, nil
 }
 
-func (budgetRouteEntity) AllocationBudgets(context.Context, engagemententity.AllocationBudgetFilter) (engagemententity.AllocationBudgetPage, error) {
+func (budgetRouteEntity) AllocationBudgets(context.Context,
+	engagemententity.AllocationBudgetFilter) (engagemententity.AllocationBudgetPage, error) {
 	return engagemententity.AllocationBudgetPage{}, nil
 }
 
@@ -75,27 +77,13 @@ func (budgetRouteEntity) BudgetLedger(context.Context, string, string, bool) (en
 	return engagemententity.BudgetLedger{}, nil
 }
 
-func (budgetRouteEntity) BudgetNeedsLineFiltered(context.Context, int, int, int, engagemententity.NeedsLineFilter) (engagemententity.BudgetNeedsLinePage, error) {
-	return engagemententity.BudgetNeedsLinePage{}, nil
-}
-
-func (budgetRouteEntity) BudgetNeedsLine(context.Context, int, int, int) (engagemententity.BudgetNeedsLinePage, error) {
-	return engagemententity.BudgetNeedsLinePage{}, nil
-}
-
-func (budgetRouteEntity) BudgetAllocationTypeRules(context.Context) ([]engagemententity.BudgetAllocationTypeRule, error) {
+func (budgetRouteEntity) BudgetAllocationTypeRules(context.Context) ([]engagemententity.BudgetAllocationTypeRule,
+	error) {
 	return nil, nil
 }
 
-func (budgetRouteEntity) BudgetRegionRules(context.Context) ([]engagemententity.BudgetRegionRule, error) {
-	return []engagemententity.BudgetRegionRule{{Region: "EU"}}, nil
-}
-
-func (budgetRouteEntity) BudgetEngagementLine(context.Context, string) (*string, error) {
-	return nil, nil
-}
-
-func (budgetRouteEntity) AllocationTypes(context.Context, engagemententity.AllocationTypeFilter) ([]engagemententity.AllocationType, error) {
+func (budgetRouteEntity) AllocationTypes(context.Context,
+	engagemententity.AllocationTypeFilter) ([]engagemententity.AllocationType, error) {
 	return nil, nil
 }
 
@@ -104,14 +92,6 @@ func (budgetRouteEntity) AllocationEngagement(context.Context, string) (engageme
 }
 
 func (budgetRouteEntity) BudgetTrip(_ context.Context, job string) (engagemententity.BudgetTrip, error) {
-	return engagemententity.BudgetTrip{JobNumber: job}, nil
-}
-
-func (budgetRouteEntity) BudgetApprovals(context.Context, bool, []int, int, int) (engagemententity.BudgetNeedsLinePage, error) {
-	return engagemententity.BudgetNeedsLinePage{}, nil
-}
-
-func (budgetRouteEntity) SetBudgetTrip(_ context.Context, job string, _ *int, _ string) (engagemententity.BudgetTrip, error) {
 	return engagemententity.BudgetTrip{JobNumber: job}, nil
 }
 
@@ -125,7 +105,8 @@ func newBudgetRouter(enabled bool, groups ...string) http.Handler {
 }
 
 var budgetRoutes = []struct{ method, path, body string }{
-	{http.MethodGet, "/budgets/preview?engagementId=E1&travellerEmail=a@wso2.com&startDate=2027-02-01&endDate=2027-02-02", ""},
+	{http.MethodGet,
+		"/budgets/preview?engagementId=E1&travellerEmail=a@wso2.com&startDate=2027-02-01&endDate=2027-02-02", ""},
 	{http.MethodGet, "/budgets/summary?year=2027", ""},
 	{http.MethodGet, "/budgets/lines?year=2027", ""},
 	{http.MethodPost, "/budgets/lines", `{}`},
@@ -133,11 +114,7 @@ var budgetRoutes = []struct{ method, path, body string }{
 	{http.MethodDelete, "/budgets/lines/1", ""},
 	{http.MethodGet, "/budgets/allocation-type-rules", ""},
 	{http.MethodPut, "/budgets/allocation-type-rules/12", `{"ruleKind":"NONE"}`},
-	{http.MethodGet, "/budgets/needs-line?year=2027", ""},
-	{http.MethodPut, "/travel-requests/TRV-2027-01-0001/budget-line", `{"budgetLineId":1}`},
 	{http.MethodGet, "/budgets/approvals", ""},
-	{http.MethodPost, "/budgets/trips/TRV-2027-01-0001/approval", `{"decision":"Approved"}`},
-	{http.MethodGet, "/budgets/region-rules", ""},
 	{http.MethodPost, "/budgets/allocations/A1/approval", `{"decision":"Approved"}`},
 	{http.MethodPut, "/budgets/allocations/A1/line", `{"budgetLineId":1}`},
 	{http.MethodGet, "/budgets/readiness", ""},
@@ -148,7 +125,8 @@ var budgetRoutes = []struct{ method, path, body string }{
 func TestBudgetRoutes_OffRegistersNothing(t *testing.T) {
 	h := newBudgetRouter(false, "wso2-employees", "app-allocations-admin-super", "app-travel-admin-super", "travel-team")
 	for _, c := range budgetRoutes {
-		if rec := allocDo(h, c.method, c.path, c.body); rec.Code != http.StatusNotFound && rec.Code != http.StatusMethodNotAllowed {
+		if rec := allocDo(h, c.method, c.path,
+			c.body); rec.Code != http.StatusNotFound && rec.Code != http.StatusMethodNotAllowed {
 			t.Errorf("%s %s: status = %d, want 404", c.method, c.path, rec.Code)
 		}
 	}
@@ -163,42 +141,29 @@ func TestBudgetRoutes_Gates(t *testing.T) {
 		case c.path == "/budgets/approvals":
 			want = http.StatusOK
 		case strings.HasSuffix(c.path, "/approval"):
-			want = http.StatusConflict // the trip or allocation is not waiting (the line is unknown to this fake)
-		case c.path == "/travel-requests/TRV-2027-01-0001/budget-line":
-			want = http.StatusForbidden // the route gate, 410 once past it
+			want = http.StatusConflict // the allocation is not waiting (the line is unknown to this fake)
 		}
 		if rec := allocDo(employee, c.method, c.path, c.body); rec.Code != want {
 			t.Errorf("employee %s %s: status = %d, want %d", c.method, c.path, rec.Code, want)
 		}
 	}
 	status := func(h http.Handler, method, path, body string) int { return allocDo(h, method, path, body).Code }
+	// An unknown status of the approvals list is a 400, never "pending" by silence.
+	if got := status(employee, http.MethodGet, "/budgets/approvals?status=bogus", ""); got != http.StatusBadRequest {
+		t.Errorf("approvals status=bogus = %d", got)
+	}
 
 	// Travel 35 sees the summary, the list and the pickers, and cannot write.
 	viewer := newBudgetRouter(true, "travel-finance")
-	for _, p := range []string{"/budgets/summary?year=2027", "/budgets/needs-line?year=2027", "/budgets/lines?year=2027"} {
+	for _, p := range []string{"/budgets/summary?year=2027", "/budgets/lines?year=2027"} {
 		if got := status(viewer, http.MethodGet, p, ""); got != http.StatusOK {
 			t.Errorf("viewer %s = %d", p, got)
 		}
 	}
-	for _, c := range budgetRoutes[3:5] {
+	for _, c := range budgetRoutes[3:5] { // POST and PUT of the lines
 		if got := status(viewer, c.method, c.path, c.body); got != http.StatusForbidden {
 			t.Errorf("viewer %s %s = %d", c.method, c.path, got)
 		}
-	}
-	// Only a super admin of both apps changes a line, and on a travel request only a pre-existing rejected one:
-	// the gate is the budget admin's, the service refuses any trip that is not rejected (409).
-	for _, who := range []string{"travel-team", "allocator"} {
-		h := newBudgetRouter(true, who)
-		if rec := allocDo(h, http.MethodPut, "/travel-requests/TRV-1/budget-line", `{"budgetLineId":1}`); rec.Code != http.StatusForbidden {
-			t.Errorf("%s set line = %d", who, rec.Code)
-		}
-	}
-	admin := newBudgetRouter(true, "app-travel-admin-super", "app-allocations-admin-super")
-	if rec := allocDo(admin, http.MethodPut, "/travel-requests/TRV-1/budget-line", `{"budgetLineId":1}`); rec.Code != http.StatusConflict {
-		t.Errorf("super admin, a trip that is not rejected = %d", rec.Code)
-	}
-	if got := status(viewer, http.MethodPut, "/travel-requests/TRV-1/budget-line", `{"budgetLineId":1}`); got != http.StatusForbidden {
-		t.Errorf("viewer set line = %d", got)
 	}
 	// An allocator gets the preview and the picker only.
 	allocator := newBudgetRouter(true, "allocator")
@@ -239,10 +204,12 @@ func TestBudgetRoutes_Gates(t *testing.T) {
 	if got := status(both, http.MethodPut, "/budgets/leadership-approvers", `{"emails":["l@wso2.com"]}`); got != http.StatusOK {
 		t.Errorf("admin leadership = %d", got)
 	}
-	if got := status(newBudgetRouter(true, "wso2-employees"), http.MethodGet, "/budgets/leadership-approvers", ""); got != http.StatusForbidden {
+	if got := status(newBudgetRouter(true, "wso2-employees"), http.MethodGet, "/budgets/leadership-approvers",
+		""); got != http.StatusForbidden {
 		t.Errorf("employee leadership = %d", got)
 	}
-	if got := status(newBudgetRouter(true, "wso2-employees"), http.MethodGet, "/budgets/readiness", ""); got != http.StatusForbidden {
+	if got := status(newBudgetRouter(true, "wso2-employees"), http.MethodGet, "/budgets/readiness",
+		""); got != http.StatusForbidden {
 		t.Errorf("employee readiness = %d", got)
 	}
 	if rec := allocDo(both, http.MethodPost, "/budgets/lines", `{"bogus":1}`); rec.Code != http.StatusBadRequest || !strings.Contains(rec.Body.String(), "Unknown field") {

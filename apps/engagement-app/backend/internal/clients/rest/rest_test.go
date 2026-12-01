@@ -210,3 +210,17 @@ func TestNewOAuthHTTPClient_Scopes(t *testing.T) {
 		})
 	}
 }
+
+// The stable reason field of an upstream error is carried as a typed field, so callers switch on it and never on the message.
+func TestDo_CarriesTheUpstreamReason(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.WriteHeader(http.StatusServiceUnavailable)
+		_, _ = w.Write([]byte(`{"code":503,"message":"Travel budget tables do not exist yet","reason":"budget_tables_missing"}`))
+	}))
+	defer srv.Close()
+	err := New("test", srv.URL+"/", nil).Get(context.Background(), "/x", nil)
+	var up *apierror.UpstreamError
+	if !errors.As(err, &up) || up.Reason != "budget_tables_missing" || up.StatusCode != 503 {
+		t.Fatalf("err = %#v", err)
+	}
+}

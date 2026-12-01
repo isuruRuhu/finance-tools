@@ -32,7 +32,8 @@ type SettingsService interface {
 	RoleSettings(ctx context.Context, p domain.Perms, app domain.App) (domain.RoleSettings, error)
 	UpdateRolePrivileges(ctx context.Context, p domain.Perms, app domain.App, roleID int, privilegeIDs []int) (domain.RoleSettingsRole, error)
 
-	AllocationTypes(ctx context.Context, p domain.Perms, engagementTypeID int, search string) ([]domain.ReferenceAllocationType, error)
+	AllocationTypes(ctx context.Context, p domain.Perms, engagementTypeID int,
+		search string) ([]domain.ReferenceAllocationType, error)
 	CreateAllocationType(ctx context.Context, p domain.Perms, in domain.SettingsAllocationTypeInput) (domain.ReferenceAllocationType, error)
 	UpdateAllocationType(ctx context.Context, p domain.Perms, id int, in domain.SettingsAllocationTypeInput) (domain.ReferenceAllocationType, error)
 	DeleteAllocationType(ctx context.Context, p domain.Perms, id int) error
@@ -55,12 +56,16 @@ type TypeLineRules interface {
 	TypeLineCode(ctx context.Context, allocationTypeID int) string
 	// SaveTypeLine maps the type to the line (a super admin of both apps only).
 	SaveTypeLine(ctx context.Context, p domain.Perms, allocationTypeID int, code string) error
+	// LinesRequired says whether a type must have a line now: only while the entity is applying budgets (the
+	// condition that puts the budgets object in /user-info), so a screen that shows no line field never gets a 400.
+	LinesRequired(ctx context.Context) bool
 }
 
 // NewSettingsServiceWithBudgets is NewSettingsServiceWithRoleHook plus the
 // travel budget line of an allocation type, required while budgets are on
 // (rules nil: budgets are off and nothing changes).
-func NewSettingsServiceWithBudgets(entity EngagementEntityAPI, refs ReferenceService, onRolesChanged func(domain.App), rules TypeLineRules) SettingsService {
+func NewSettingsServiceWithBudgets(entity EngagementEntityAPI, refs ReferenceService, onRolesChanged func(domain.App),
+	rules TypeLineRules) SettingsService {
 	return &settingsService{entity: entity, refs: refs, onRolesChanged: onRolesChanged, typeLines: rules}
 }
 
@@ -81,7 +86,8 @@ func NewSettingsServiceWithRoleHook(entity EngagementEntityAPI, refs ReferenceSe
 // the Travel super admin groups: Role Settings and Travel Budgets settings
 // are for such a person only.
 func bothSuperAdmins(p domain.Perms) bool {
-	return domain.HasRole(p.AllocRoles, domain.AllocationsSuperAdminGroup) && domain.HasRole(p.TravelRoles, domain.TravelSuperAdminGroup)
+	return domain.HasRole(p.AllocRoles, domain.AllocationsSuperAdminGroup) && domain.HasRole(p.TravelRoles,
+		domain.TravelSuperAdminGroup)
 }
 
 // settingsRolePrivilege is each app's Role Settings privilege: Allocations
@@ -154,13 +160,12 @@ func (s *settingsService) UpdateRolePrivileges(ctx context.Context, p domain.Per
 
 // ── Allocation types ─────────────────────────────────────────────────────────
 
-// AllocationTypes is the settings list: Active types (the legacy status
-// filter), optionally of one engagement type, matching search on name,
-// department or code.
-// AllocationTypes lists the types for the settings screen: Allocations 25, or, while the budgets are on,
+// AllocationTypes lists the Active types for the settings screen (optionally of one engagement type, matching
+// search on name, department or code): Allocations 25, or, while the budgets are on,
 // a budget admin (super admin of both apps) who sets the lines. A super admin of one app alone is refused
 // here, whatever the route gate lets through; with the budgets off only Allocations 25 passes.
-func (s *settingsService) AllocationTypes(ctx context.Context, p domain.Perms, engagementTypeID int, search string) ([]domain.ReferenceAllocationType, error) {
+func (s *settingsService) AllocationTypes(ctx context.Context, p domain.Perms, engagementTypeID int,
+	search string) ([]domain.ReferenceAllocationType, error) {
 	if !typeEditor(p) && !(s.typeLines != nil && budgetAdmin(p)) {
 		return nil, engagementForbidden()
 	}
@@ -216,7 +221,8 @@ func (s *settingsService) CreateAllocationType(ctx context.Context, p domain.Per
 		return domain.ReferenceAllocationType{}, engagementForbidden() // a budget admin without 25 only sets lines
 	}
 	code := lineCode(in)
-	if s.typeLines != nil {
+	useLine := s.typeLines != nil && s.typeLines.LinesRequired(ctx) // else the line is ignored: the screen shows no line field
+	if useLine {
 		// A new allocation type must have its budget line. Everything is checked before the
 		// type is saved, so a type without a line is not left behind by a refusal.
 		if code == "" {
@@ -234,7 +240,7 @@ func (s *settingsService) CreateAllocationType(ctx context.Context, p domain.Per
 		return domain.ReferenceAllocationType{}, err
 	}
 	s.refs.Invalidate()
-	if s.typeLines != nil {
+	if useLine {
 		if err := s.typeLines.SaveTypeLine(ctx, p, t.ID, code); err != nil {
 			// The line could not be saved after all: do not leave a type with no line behind.
 			if derr := s.entity.SettingsDeleteAllocationType(ctx, t.ID, p.Email); derr != nil {
@@ -268,7 +274,7 @@ func (s *settingsService) UpdateAllocationType(ctx context.Context, p domain.Per
 		}
 	}
 	code, change := lineCode(in), false
-	if s.typeLines != nil {
+	if s.typeLines != nil && s.typeLines.LinesRequired(ctx) {
 		current := s.typeLines.TypeLineCode(ctx, id)
 		switch {
 		case code == "":

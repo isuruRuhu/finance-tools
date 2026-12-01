@@ -43,7 +43,8 @@ func (s *BudgetService) Readiness(ctx context.Context, p domain.Perms) (domain.B
 func (s *BudgetService) readiness(ctx context.Context) (domain.BudgetReadiness, error) {
 	out := domain.BudgetReadiness{BudgetGoLive: s.goLive(ctx), Checks: []domain.BudgetReadinessCheck{}}
 	add := func(code string, count int, ok bool, msg string, items []string) {
-		out.Checks = append(out.Checks, domain.BudgetReadinessCheck{Code: code, OK: ok, Count: count, Message: msg, Items: items})
+		out.Checks = append(out.Checks,
+			domain.BudgetReadinessCheck{Code: code, OK: ok, Count: count, Message: msg, Items: items})
 	}
 	years, err := s.years(ctx)
 	if err != nil {
@@ -94,13 +95,15 @@ func (s *BudgetService) readiness(ctx context.Context) (domain.BudgetReadiness, 
 		}
 		sort.Strings(noOwner)
 		add("lines_without_owner", len(noOwner), len(noOwner) == 0,
-			fmt.Sprintf("%d line(s) require approval but have no owner: only super admins of both apps can decide them.", len(noOwner)), firstN(noOwner))
+			fmt.Sprintf("%d line(s) require approval but have no owner: only super admins of both apps can decide them.",
+				len(noOwner)), firstN(noOwner))
 	}
 	leaders, err := s.entity.LeadershipApprovers(ctx)
 	if err != nil {
 		return out, err
 	}
-	add("leadership_empty", boolCount(len(leaders) == 0), len(leaders) > 0, "Leadership approvers: "+fmt.Sprint(len(leaders))+". With none, a trip that takes its line over budget cannot be approved.", nil)
+	add("leadership_empty", boolCount(len(leaders) == 0), len(leaders) > 0,
+		"Leadership approvers: "+fmt.Sprint(len(leaders))+". With none, a trip that takes its line over budget cannot be approved.", nil)
 	add("line_recipients_empty", boolCount(len(s.opts.LineRecipients) == 0), len(s.opts.LineRecipients) > 0,
 		"BUDGET_LINE_RECIPIENTS has "+fmt.Sprint(len(s.opts.LineRecipients))+" address(es). With none, nobody is told that an allocation needs a line.", nil)
 	out.Ready = true
@@ -110,6 +113,7 @@ func (s *BudgetService) readiness(ctx context.Context) (domain.BudgetReadiness, 
 	return out, nil
 }
 
+// boolCount is 1 for true and 0 for false, the count of a yes or no check.
 func boolCount(b bool) int {
 	if b {
 		return 1
@@ -117,6 +121,7 @@ func boolCount(b bool) int {
 	return 0
 }
 
+// firstN is the first few names of a readiness check.
 func firstN(v []string) []string {
 	if len(v) > budgetReadinessItems {
 		return v[:budgetReadinessItems]
@@ -141,12 +146,15 @@ func (s *BudgetService) logReadiness(ctx context.Context, when string) {
 		from = *r.EffectiveFrom
 	}
 	if r.Ready {
-		slog.InfoContext(ctx, "travel budgets readiness: ready", "when", when, "effectiveFrom", from, "enforcing", r.Enforcing)
+		slog.InfoContext(ctx, "travel budgets readiness: ready", "when", when, "effectiveFrom", from, "enforcing",
+			r.Enforcing)
 		return
 	}
 	for _, c := range r.Checks {
 		if !c.OK {
-			slog.WarnContext(ctx, "travel budgets readiness gap: "+strings.TrimSpace(c.Message), "when", when, "check", c.Code, "count", c.Count, "effectiveFrom", from)
+			slog.WarnContext(ctx, "travel budgets readiness gap", "message", strings.TrimSpace(c.Message), "when", when,
+				"check", c.Code,
+				"count", c.Count, "effectiveFrom", from)
 		}
 	}
 }

@@ -69,7 +69,10 @@ func (h *UserInfoHandler) Get(w http.ResponseWriter, r *http.Request) {
 	if h.Budgets != nil {
 		resp.Budgets = h.Budgets(r.Context())
 	}
-	// Per user and short lived: the budgets object flips at go-live, so no shared cache may keep it.
-	w.Header().Set("Cache-Control", "private, no-cache")
+	if h.Budgets != nil {
+		// Per user and short lived: the budgets object flips at go-live, so no shared cache may keep it. With
+		// budgets off no header is added: the response is what it always was.
+		w.Header().Set("Cache-Control", "private, no-cache")
+	}
 	writeJSON(w, resp)
 }

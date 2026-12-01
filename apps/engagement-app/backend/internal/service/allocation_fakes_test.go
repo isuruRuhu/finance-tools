@@ -101,7 +101,8 @@ func (f *allocFakeEntity) BulkAllocations(_ context.Context, req engagemententit
 	res := engagemententity.AllocationBulkResult{RecordsAdded: len(req.NewAllocations), FirstAllocationID: &id}
 	m := req.NewAllocations[0]
 	if f.budget != nil && m.IsTravelRequired == "Yes" && m.ClearanceStatus != nil && *m.ClearanceStatus == "Confirmed" && !allocIsPartner(m.Email) {
-		if out := f.budget.ensure(id, m.AllocationTypeID, m.StartDate, m.Email, m.EngagementID, "Sri Lanka", f.budgetOn, false, f.fpChanged); out != nil {
+		if out := f.budget.ensure(id, m.AllocationTypeID, m.StartDate, m.Email, m.EngagementID, "Sri Lanka", f.budgetOn,
+			false, f.fpChanged); out != nil {
 			res.Budget = out
 			if out.TripCreated {
 				res.TravelJobNumber = out.JobNumber
@@ -126,9 +127,11 @@ func (f *allocFakeEntity) UpdateAllocation(_ context.Context, id string, req eng
 	if req.StartDate != nil {
 		a.StartDate = *req.StartDate
 	}
-	res := engagemententity.AllocationUpdateResult{Allocation: a, PreviousClearanceStatus: prev, TravelJobNumber: f.travelJob}
+	res := engagemententity.AllocationUpdateResult{Allocation: a, PreviousClearanceStatus: prev,
+		TravelJobNumber: f.travelJob}
 	if f.budget != nil && req.ClearanceStatus != nil && *req.ClearanceStatus == "Confirmed" {
-		if out := f.budget.ensure(id, allocIntOr(a.AllocationTypeID), a.StartDate, a.Email, allocStr(a.EngagementID), "Sri Lanka", f.budgetOn, false, f.fpChanged); out != nil {
+		if out := f.budget.ensure(id, allocIntOr(a.AllocationTypeID), a.StartDate, a.Email, allocStr(a.EngagementID),
+			"Sri Lanka", f.budgetOn, false, f.fpChanged); out != nil {
 			res.Budget, res.TravelJobNumber = out, nil
 			if out.TripCreated {
 				res.TravelJobNumber = out.JobNumber

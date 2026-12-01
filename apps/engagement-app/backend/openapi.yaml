@@ -1237,7 +1237,6 @@ paths:
               properties:
                 clearanceStatus: { $ref: '#/components/schemas/ClearanceStatus' }
                 comment: { type: string, maxLength: 255 }
-                budgetLineId: { type: integer, nullable: true, deprecated: true, description: "Accepted and ignored (never a 400). The allocation type decides the budget line, which is read-only." }
       responses:
         '200':
           description: Updated
@@ -2629,13 +2628,13 @@ paths:
       summary: Budget, spent, committed and left per line for a year
       description: >-
         Needs Travel 1, 5, 29, 35 or both super admin groups with Allocations
-        23 and Travel 29. An owner of a line without those privileges gets the
-        summary of their own lines only (no unassigned spend, no Needs a Budget
-        Line count), anyone else 403. Costs convert to USD at NetSuite's rate on the day
+        23 and Travel 29 for every line. Any other holder of Allocations 1 or
+        Travel 49 who owns a line gets the summary of their own lines only
+        (no unassigned spend), anyone else 403. Costs convert to USD at NetSuite's rate on the day
         each trip was allocated. Not cached while some rate is missing
         (`ratesPending`).
       operationId: getBudgetSummary
-      x-privileges: { allocations: [23], travel: [1, 4, 5, 6, 29, 35] }
+      x-privileges: { allocations: [1, 23], travel: [1, 5, 29, 35, 49] }
       parameters:
         - { name: year, in: query, schema: { type: integer }, description: 'Default: the active year containing today, else the latest.' }
       responses:
@@ -2732,7 +2731,7 @@ paths:
       tags: [Budgets]
       summary: Every Active allocation type with its budget line
       operationId: listBudgetAllocationTypeRules
-      x-privileges: { allocations: [23, 25], travel: [29] }
+      x-privileges: { allocations: [2, 4, 5, 7, 11, 12, 14, 17, 23, 25], travel: [29] }
       responses:
         '200':
           description: 'Rules. ruleKind is LINE, or NONE when the type has no line (an allocation of it waits for a line, with one email). The old kinds read as NONE.'
@@ -2743,32 +2742,6 @@ paths:
                 required: [rules]
                 properties:
                   rules: { type: array, items: { $ref: '#/components/schemas/BudgetAllocationTypeRule' } }
-        '403': { $ref: '#/components/responses/Forbidden' }
-        '503': { $ref: '#/components/responses/ServiceUnavailable' }
-
-  /budgets/region-rules:
-    get:
-      tags: [Budgets]
-      summary: Funding region to Sales line rules (the customer engagement form suggests the region's line)
-      operationId: listBudgetRegionRules
-      x-privileges: { allocations: [6, 11, 12, 15, 16, 20, 21, 23, 25, 27, 30, 32, 33], travel: [1, 4, 5, 6, 29, 35] }
-      responses:
-        '200':
-          description: Rules. A region ending in * is a prefix, a null subRegion matches any, a null lineCode means no line.
-          content:
-            application/json:
-              schema:
-                type: object
-                required: [rules]
-                properties:
-                  rules:
-                    type: array
-                    items:
-                      type: object
-                      properties:
-                        region: { type: string }
-                        subRegion: { type: string, nullable: true }
-                        lineCode: { type: string, nullable: true }
         '403': { $ref: '#/components/responses/Forbidden' }
         '503': { $ref: '#/components/responses/ServiceUnavailable' }
 
@@ -2802,41 +2775,11 @@ paths:
         '404': { $ref: '#/components/responses/NotFound' }
         '503': { $ref: '#/components/responses/ServiceUnavailable' }
 
-  /budgets/needs-line:
-    get:
-      tags: [Budgets]
-      summary: Deprecated, always empty
-      description: 'The Needs a Budget Line list is gone: an allocation type without a line is handled in Preferences and by one email. Kept so an older webapp does not break. Answers {"items":[],"total":0} with a Deprecation header.'
-      deprecated: true
-      operationId: listBudgetNeedsLine
-      x-privileges: { allocations: [23], travel: [1, 4, 5, 6, 29, 35] }
-      parameters:
-        - { name: year, in: query, schema: { type: integer } }
-        - { name: allocationType, in: query, description: Allocation type name of the trip., schema: { type: string } }
-        - { name: engagementId, in: query, schema: { type: string } }
-        - { name: month, in: query, description: Start month., schema: { type: string, example: '2027-03' } }
-        - { name: search, in: query, description: 'Job number, traveller email or customer.', schema: { type: string } }
-        - $ref: '#/components/parameters/Limit'
-        - $ref: '#/components/parameters/Offset'
-      responses:
-        '200':
-          description: One page
-          content:
-            application/json:
-              schema:
-                type: object
-                required: [items, total]
-                properties:
-                  items: { type: array, items: { $ref: '#/components/schemas/BudgetNeedsLineItem' } }
-                  total: { type: integer }
-        '403': { $ref: '#/components/responses/Forbidden' }
-        '503': { $ref: '#/components/responses/ServiceUnavailable' }
-
   /budgets/approvals:
     get:
       tags: [Budgets]
       summary: Allocations waiting for the caller's budget approval, or decided recently
-      description: 'An owner of a line sees the owner stage of the allocations on their lines, a super admin of both apps all of them, a leadership approver the leadership stage. Anyone else gets approver false and no items. Pending ones oldest start first, decided ones (Approved, Rejected, last 90 days) most recent first. Each pending item carries the breakdown the approver sees. legacyTrips (first page of the pending list) are pre-existing trips of the first version still Pending on their own row.'
+      description: 'An owner of a line sees the owner stage of the allocations on their lines, a super admin of both apps all of them, a leadership approver the leadership stage. Anyone else gets approver false and no items. Pending ones oldest start first, decided ones (Approved, Rejected, last 90 days) most recent first. Each pending item carries the breakdown the approver sees.'
       operationId: budgetApprovals
       x-privileges: { allocations: [1], travel: [49] }
       parameters:
@@ -2858,14 +2801,13 @@ paths:
                   effectiveFrom: { type: string, format: date-time, nullable: true }
                   enforcing: { type: boolean }
                   leadership: { type: boolean, description: The caller is a leadership approver. }
-                  legacyTrips: { type: array, items: { $ref: '#/components/schemas/BudgetApprovalItem' } }
         '503': { $ref: '#/components/responses/ServiceUnavailable' }
 
   /budgets/allocations/{allocationId}/approval:
     post:
       tags: [Budgets]
       summary: Approve or reject the budget of an allocation
-      description: 'The stage comes from the record. OWNER: any one owner of the line (or a super admin of both apps). LEADERSHIP: any one leadership approver, only after the owner approved an allocation whose line has nothing left (budget - spent - upcoming <= 0). The server computes the breakdown at that moment and records it with the decision, a client sends no figures. An approval that completes the budget creates the travel request (and its job number) and sends the allocation email and "Budget Approved". A rejection is final: no trip, "Budget Rejected" with the reason. A second decision is 409 and sends nothing, so does a decision on an allocation that changed after the approver was asked. 400 when the owner approved but the line has nothing left and no leadership approver is set. 403 when the caller is the traveller (nobody decides their own trip) or, at the leadership stage, the owner who approved (super admins of both apps included; the rule is one function, budgetDutiesRule). Owners and leadership are read from the entity for every decision, never from a cache.'
+      description: 'The stage comes from the record. OWNER: any one owner of the line (or a super admin of both apps). LEADERSHIP: any one leadership approver, only after the owner approved an allocation whose line has nothing left (budget - spent - upcoming <= 0). The server computes the breakdown at that moment and records it with the decision, a client sends no figures. An approval that completes the budget creates the travel request (and its job number) and sends the allocation email and "Budget Approved". A rejection is final: no trip, "Budget Rejected" with the reason. A second decision is 409 and sends nothing, so does a decision on an allocation that changed after the approver was asked. 400 when the owner approved but the line has nothing left and no leadership approver is set. 403 when the caller is not an owner of the line (or leadership at that stage). There is no separation of duties: the traveller may decide their own trip when they own the line, and the same person may approve as owner and then as leadership. Owners and leadership are read from the entity for every decision, never from a cache.'
       operationId: budgetDecideAllocation
       x-privileges: { allocations: [1], travel: [49] }
       parameters:
@@ -2889,8 +2831,14 @@ paths:
         '400': { $ref: '#/components/responses/BadRequest' }
         '403': { $ref: '#/components/responses/Forbidden' }
         '404': { $ref: '#/components/responses/NotFound' }
-        '409': { description: 'The allocation is not waiting for a budget decision (decided already, rejected, withdrawn) or it changed after the approver was asked. In the second case the row was started again and the owners are asked once more.' }
-        '503': { description: 'Retryable, nothing changed: exchange rates are still being fetched or the cost ledger is too large to read in full, so the figures are not complete. A rejection never depends on the figures and is not refused for this.' }
+        '409': { description: 'The allocation is not waiting for a budget decision (decided already, rejected, withdrawn), it changed after the approver was asked (the row was started again and the owners are asked once more), or budgets are not active (switched off, or the tables missing).' }
+        '503':
+          description: 'Retryable, nothing changed: exchange rates are still being fetched or the cost ledger is too large to read in full, so the figures are not complete. The body is the usual error with reason "preparing" and the response carries Retry-After. A rejection never depends on the figures and is not refused for this.'
+          headers:
+            Retry-After: { schema: { type: integer }, description: Seconds to wait before trying again. }
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Error' }
 
   /budgets/allocations/{allocationId}/line:
     put:
@@ -2952,6 +2900,7 @@ paths:
                         message: { type: string }
                         items: { type: array, items: { type: string } }
         '403': { $ref: '#/components/responses/Forbidden' }
+        '503': { $ref: '#/components/responses/ServiceUnavailable' }
   /budgets/leadership-approvers:
     get:
       tags: [Budgets]
@@ -2986,68 +2935,6 @@ paths:
         '400': { $ref: '#/components/responses/BadRequest' }
         '403': { $ref: '#/components/responses/Forbidden' }
         '503': { $ref: '#/components/responses/ServiceUnavailable' }
-
-  /budgets/trips/{jobNumber}/approval:
-    post:
-      tags: [Budgets]
-      summary: Deprecated. Approve or reject a pre-existing trip that is Pending on its own row
-      description: 'Only for trips of the first version. New trips do not exist until their budget is approved: use POST /budgets/allocations/{allocationId}/approval.'
-      deprecated: true
-      operationId: budgetDecideApproval
-      x-privileges: { allocations: [1], travel: [49] }
-      parameters:
-        - { name: jobNumber, in: path, required: true, schema: { type: string } }
-      requestBody:
-        required: true
-        content:
-          application/json:
-            schema:
-              type: object
-              required: [decision]
-              properties:
-                decision: { type: string, enum: [Approved, Rejected] }
-                reason: { type: string, maxLength: 500, description: Optional. }
-      responses:
-        '200':
-          description: The trip's budget with its decision
-          content:
-            application/json:
-              schema: { $ref: '#/components/schemas/TripBudgetView' }
-        '400': { $ref: '#/components/responses/BadRequest' }
-        '403': { $ref: '#/components/responses/Forbidden' }
-        '404': { $ref: '#/components/responses/NotFound' }
-        '409': { description: The trip is not waiting for budget approval (already decided, or its line changed) }
-        '503': { $ref: '#/components/responses/ServiceUnavailable' }
-
-  /travel-requests/{jobNumber}/budget-line:
-    put:
-      tags: [Budgets]
-      summary: Set another line on a rejected pre-existing trip (super admin of both apps)
-      description: 'The one exception to "nobody changes a line": a trip of the first version (it exists without an allocation budget record) whose budget was rejected has no other way out. Only a super admin of both apps, only for such a trip (409 otherwise), any Active line of its year. Its approval starts again and its owners are asked. Everything else is final: the Travel Team and the allocator cannot change a line, an allocation whose budget was rejected is changed with PUT /budgets/allocations/{allocationId}/line.'
-      deprecated: true
-      operationId: setTripBudgetLine
-      x-privileges: { allocations: [23], travel: [29] }
-      parameters:
-        - { name: jobNumber, in: path, required: true, schema: { type: string } }
-      requestBody:
-        required: true
-        content:
-          application/json:
-            schema:
-              type: object
-              required: [budgetLineId]
-              properties:
-                budgetLineId: { type: integer }
-      responses:
-        '200':
-          description: The trip's budget
-          content:
-            application/json:
-              schema: { $ref: '#/components/schemas/TripBudgetView' }
-        '400': { $ref: '#/components/responses/BadRequest' }
-        '403': { $ref: '#/components/responses/Forbidden' }
-        '404': { $ref: '#/components/responses/NotFound' }
-        '409': { description: Only a pre-existing trip whose budget was rejected can change its line here. }
 
 components:
   securitySchemes:
@@ -3209,6 +3096,7 @@ components:
       properties:
         code: { type: integer }
         message: { type: string }
+        reason: { type: string, description: 'Only on a retryable 503 of the budgets: "preparing" (figures still being prepared).' }
 
     App:
       type: string
@@ -3289,7 +3177,9 @@ components:
             this backend has BUDGETS_ENABLED on AND the Engagement Entity is applying budgets (its flag on and
             its tables present, from the last read of GET /budgets/state, never read inside this request);
             absent otherwise, while that state is unknown, and from an older backend. Absent means the webapp
-            shows nothing budget related. The response is Cache-Control private, no-cache.
+            shows nothing budget related. The response carries Cache-Control private, no-cache only while
+            BUDGETS_ENABLED is on (off, the response is byte-identical to before).
+          required: [enabled, enforcing, effectiveFrom]
           properties:
             enabled: { type: boolean, description: Always true when the object is present. }
             enforcing: { type: boolean, description: 'The clock is at or after effectiveFrom: allocations are now held for budget approval. Computed at each request, so it flips exactly at the instant.' }
@@ -4192,7 +4082,6 @@ components:
         engagementScope: { type: string }
         comments: { type: string }
         tentativeDates: { type: boolean, description: 'Tentative Dates (customer engagements, legacy checkbox). Paid types (2, 6, 7) take it from the line item''s isTentativeDates; the request value is ignored.' }
-        budgetLineCode: { type: string, deprecated: true, description: 'Accepted and ignored (never a 400), so an older webapp keeps working. The allocation type decides the budget line.' }
     EngagementUpdate:
       type: object
       description: Only the fields sent are changed.
@@ -4205,7 +4094,6 @@ components:
         engagementScope: { type: string }
         comments: { type: string }
         tentativeDates: { type: boolean, description: Customer engagements. }
-        budgetLineCode: { type: string, deprecated: true, description: 'Accepted and ignored. The allocation type decides the budget line.' }
         startDate: { type: string, format: date }
         endDate: { type: string, format: date }
         description: { type: string }
@@ -4320,7 +4208,6 @@ components:
         preparationStart: { type: string, format: date, description: 'Paid types; adds an Engagement Overhead team allocation.' }
         postEngagementEnd: { type: string, format: date, description: 'Paid types; adds an Engagement Overhead team allocation.' }
         trimDefaultAllocations: { type: boolean, description: 'Confirms trimming or splitting the overlapped default allocations.' }
-        budgetLineId: { type: integer, nullable: true, deprecated: true, description: "Accepted and ignored (never a 400). The allocation type decides the budget line, which is read-only." }
     AllocationCreated:
       type: object
       required: [allocation]
@@ -4457,11 +4344,10 @@ components:
           required: [scope, tabs]
           properties:
             scope: { type: string, enum: [full, agency, own] }
-            budgetHold: { type: string, enum: [Pending, Rejected, NoLine], description: 'Only with BUDGETS_ENABLED, for an agent while the trip waits for budget approval, has no budget line yet (NoLine) or was rejected. Its refusals carry the neutral message This travel request cannot be updated yet.; show no budget wording on the client. The agent gets no actions and the server refuses their updates, invoices and per diems.' }
             budget:
               allOf: [{ $ref: '#/components/schemas/TripBudgetView' }]
               nullable: true
-              description: 'Only when BUDGETS_ENABLED, for Travel 1, 4, 5, 6, 29 or 35. null otherwise or when no budget year holds the trip.'
+              description: 'Only when BUDGETS_ENABLED, for Travel 1, 5, 29 or 35 or a super admin of both apps. null otherwise or when no budget year holds the trip.'
             allocationId: { type: string, nullable: true }
             visaId: { type: integer, nullable: true }
             engagementCode: { type: string, nullable: true }
@@ -4879,7 +4765,7 @@ components:
         year: { type: integer, nullable: true }
         line: { allOf: [{ $ref: '#/components/schemas/BudgetLineRef' }], nullable: true }
         suggested: { allOf: [{ $ref: '#/components/schemas/BudgetLineRef' }], nullable: true }
-        source: { type: string, enum: [ENGAGEMENT, ALLOCATION_TYPE, REGION, TEAM, NONE] }
+        source: { type: string, enum: [ALLOCATION_TYPE, NONE] }
         chosenBy: { type: string, enum: [USER, SYSTEM], nullable: true }
         needsLine: { type: boolean }
         canEdit: { type: boolean }
@@ -4925,7 +4811,7 @@ components:
     BudgetApprovalItem:
       type: object
       properties:
-        allocationId: { type: string, description: Empty for a pre-existing trip. }
+        allocationId: { type: string }
         stage: { type: string, enum: [OWNER, LEADERSHIP] }
         jobNumber: { type: string, nullable: true, description: Null until the trip is created. }
         breakdown: { allOf: [{ $ref: '#/components/schemas/BudgetBreakdown' }], nullable: true }
@@ -4943,7 +4829,6 @@ components:
         allocatorName: { type: string, nullable: true }
         approval: { $ref: '#/components/schemas/BudgetApprovalView' }
         canDecide: { type: boolean, description: 'True when the caller may decide this stage now: they own the line (or are leadership for the leadership stage, or super admin of both apps). There is no separation of duties.' }
-        cannotDecideReason: { type: string, description: 'Kept in the contract and never set: no rule remains that stops a caller who holds the privilege from deciding.' }
     BudgetPreview:
       type: object
       required: [inScope]
@@ -4975,24 +4860,9 @@ components:
             holderEmails: { type: array, items: { type: string } }
             budgetUsd: { type: number }
             spentUsd: { type: number }
-            committedUsd: { type: number }
             upcomingUsd: { type: number }
             leftUsd: { type: number }
             usedPercent: { type: number }
-        alternatives:
-          type: array
-          description: Always empty. The line is read-only.
-          items:
-            type: object
-            properties:
-              lineId: { type: integer }
-              code: { type: string }
-              name: { type: string }
-              leftUsd: { type: number }
-              budgetUsd: { type: number }
-              spentUsd: { type: number }
-              committedUsd: { type: number }
-              usedPercent: { type: number }
         typicalCost:
           type: object
           properties:
@@ -5028,7 +4898,6 @@ components:
               approvalRequired: { type: boolean }
               budgetUsd: { type: number }
               spentUsd: { type: number }
-              committedUsd: { type: number, description: Same as upcomingUsd (old name). }
               upcomingUsd: { type: number, description: 'Approved trips that are not fully processed, at the typical cost of a trip to the country less what is processed, never below zero.' }
               awaitingApprovalUsd: { type: number, description: 'Allocations waiting for an owner or leadership, at their typical cost. Not in upcoming, not subtracted from left.' }
               awaitingApprovalCount: { type: integer }
@@ -5043,7 +4912,6 @@ components:
           properties:
             budgetUsd: { type: number }
             spentUsd: { type: number }
-            committedUsd: { type: number }
             upcomingUsd: { type: number }
             awaitingApprovalUsd: { type: number }
             awaitingApprovalCount: { type: integer }
@@ -5055,30 +4923,8 @@ components:
             spentUsd: { type: number }
             tripsWithoutLine: { type: integer }
             noTripSpendUsd: { type: number }
-        needsLineCount: { type: integer, description: Always 0 (deprecated). }
         unconverted:
           type: object
           properties:
             count: { type: integer }
             currencies: { type: array, items: { type: string } }
-    BudgetNeedsLineItem:
-      type: object
-      properties:
-        jobNumber: { type: string }
-        travellerEmail: { type: string, nullable: true }
-        travellerName: { type: string, nullable: true }
-        country: { type: string, nullable: true }
-        startDate: { type: string, nullable: true }
-        endDate: { type: string, nullable: true }
-        status: { type: string, nullable: true }
-        engagementId: { type: string, nullable: true }
-        engagementType: { type: string, nullable: true }
-        customerName: { type: string, nullable: true }
-        budgetYear: { type: integer, nullable: true }
-        budgetLineId: { type: integer, nullable: true }
-        suggestedLineId: { type: integer, nullable: true }
-        suggested: { allOf: [{ $ref: '#/components/schemas/BudgetLineRef' }], nullable: true }
-        suggestionSource: { type: string, nullable: true }
-        chosenBy: { type: string, nullable: true }
-        rateDate: { type: string, nullable: true }
-        hasRow: { type: boolean }

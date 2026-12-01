@@ -269,6 +269,12 @@ func Load() (*Config, error) {
 			return nil, errors.New("BUDGETS_ENABLED must be true or false")
 		}
 	}
+	expenseOptional := false
+	if v := strings.TrimSpace(os.Getenv("BUDGET_EXPENSE_OPTIONAL")); v != "" {
+		if expenseOptional, err = strconv.ParseBool(v); err != nil {
+			return nil, errors.New("BUDGET_EXPENSE_OPTIONAL must be true or false")
+		}
+	}
 	emailDisabled := false
 	if v := strings.TrimSpace(os.Getenv("EMAIL_DISABLED")); v != "" {
 		if emailDisabled, err = strconv.ParseBool(v); err != nil {
@@ -354,8 +360,9 @@ func Load() (*Config, error) {
 		ReportMaxConcurrent: reportMax,
 		AccessRequestEmail:  strings.TrimSpace(getEnvOrDefault("ACCESS_REQUEST_EMAIL", DefaultAccessRequestEmail)),
 		DashboardCacheTTL:   cacheTTL,
-		Budgets: BudgetConfig{Enabled: budgetsEnabled, LineRecipients: getList("BUDGET_LINE_RECIPIENTS"), CacheTTL: budgetsTTL,
-			ExpenseOptional: strings.EqualFold(strings.TrimSpace(os.Getenv("BUDGET_EXPENSE_OPTIONAL")), "true")},
+		Budgets: BudgetConfig{Enabled: budgetsEnabled, LineRecipients: getList("BUDGET_LINE_RECIPIENTS"),
+			CacheTTL:        budgetsTTL,
+			ExpenseOptional: expenseOptional},
 	}, nil
 }
 

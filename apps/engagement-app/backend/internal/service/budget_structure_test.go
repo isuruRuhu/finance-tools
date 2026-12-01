@@ -68,7 +68,8 @@ func TestFakeEnsureFollowsTheEntityCases(t *testing.T) {
 			f.beforeGoLive = c.Old
 			f.rules = nil
 			if c.Rule {
-				f.rules = []engagemententity.BudgetAllocationTypeRule{{AllocationTypeID: 12, RuleKind: "LINE", LineCode: sp("SALES_APAC")}}
+				f.rules = []engagemententity.BudgetAllocationTypeRule{{AllocationTypeID: 12, RuleKind: "LINE",
+					LineCode: sp("SALES_APAC")}}
 				f.lines[1].ApprovalRequired = c.Approval
 			}
 			start := "2027-02-01"
@@ -105,27 +106,6 @@ func TestFakeEnsureFollowsTheEntityCases(t *testing.T) {
 
 // --- S1: the deprecated trip-keyed approval follows the same duties and reads owners fresh ---
 
-func TestStructure_LegacyTripApprovalAppliesFreshOwners(t *testing.T) {
-	f := newBudgetFake()
-	one, year, pending := 1, 2027, "Pending"
-	f.lines[0].HolderEmails, f.lines[0].ApprovalRequired = []string{"owner1@wso2.com", "jane@wso2.com"}, true
-	f.trips = map[string]engagemententity.BudgetTrip{"TRV-1": {JobNumber: "TRV-1", TravellerEmail: sp("jane@wso2.com"), Country: sp("Germany"),
-		StartDate: sp("2027-04-01"), EndDate: sp("2027-04-05"), BudgetYear: &year, BudgetLineID: &one, ApprovalStatus: &pending, AddedBy: sp("alloc@wso2.com")}}
-	bs := newBudgetSvc(f, nil, &allocFakeSender{}, time.Hour) // a long cache
-	ctx := context.Background()
-	if _, err := bs.allLines(ctx); err != nil { // fills this pod's cache with the owners
-		t.Fatal(err)
-	}
-	// Another pod removed owner1: the cache must not let them decide.
-	f.lines[0].HolderEmails = []string{"owner2@wso2.com"}
-	if _, err := bs.DecideApproval(ctx, ownerPerms("owner1@wso2.com"), "TRV-1", domain.BudgetApprovalDecide{Decision: "approved"}); !isForbidden(err) {
-		t.Errorf("a removed owner decided from a stale cache: %v", err)
-	}
-	if _, err := bs.DecideApproval(ctx, ownerPerms("owner2@wso2.com"), "TRV-1", domain.BudgetApprovalDecide{Decision: "approved"}); err != nil {
-		t.Errorf("the current owner: %v", err)
-	}
-}
-
 // --- S2: the list says whether the caller can decide; there is no separation of duties ---
 
 func TestStructure_ApprovalsListHasNoSeparationOfDuties(t *testing.T) {
@@ -135,7 +115,7 @@ func TestStructure_ApprovalsListHasNoSeparationOfDuties(t *testing.T) {
 	ctx := context.Background()
 	// The traveller owns the line: they may decide their own trip, and no reason is ever given.
 	pg, err := f.bs.Approvals(ctx, ownerPerms("jane@wso2.com"), false, 50, 0)
-	if err != nil || len(pg.Items) != 1 || !pg.Items[0].CanDecide || pg.Items[0].CannotDecideReason != "" {
+	if err != nil || len(pg.Items) != 1 || !pg.Items[0].CanDecide {
 		t.Fatalf("traveller view: %+v %v", pg.Items, err)
 	}
 	// Leadership who approved as owner may decide the leadership stage too.
@@ -145,23 +125,9 @@ func TestStructure_ApprovalsListHasNoSeparationOfDuties(t *testing.T) {
 	f.bf.addAlloc(r)
 	pg, _ = f.bs.Approvals(ctx, ownerPerms("owner1@wso2.com"), false, 50, 0)
 	for _, it := range pg.Items {
-		if !it.CanDecide || it.CannotDecideReason != "" {
+		if !it.CanDecide {
 			t.Errorf("item %+v: whoever holds the privilege may decide", it)
 		}
-	}
-}
-
-// The traveller who owns the line (or is a super admin of both apps) decides their own trip, on the legacy
-// endpoint as well.
-func TestStructure_TheTravellerMayDecideTheirOwnLegacyTrip(t *testing.T) {
-	f := newBudgetFake()
-	one, year, pending := 1, 2027, "Pending"
-	f.lines[0].HolderEmails, f.lines[0].ApprovalRequired = []string{"jane@wso2.com"}, true
-	f.trips = map[string]engagemententity.BudgetTrip{"TRV-1": {JobNumber: "TRV-1", TravellerEmail: sp("jane@wso2.com"), Country: sp("Germany"),
-		StartDate: sp("2027-04-01"), EndDate: sp("2027-04-05"), BudgetYear: &year, BudgetLineID: &one, ApprovalStatus: &pending, AddedBy: sp("alloc@wso2.com")}}
-	bs := newBudgetSvc(f, nil, &allocFakeSender{}, 0)
-	if _, err := bs.DecideApproval(context.Background(), ownerPerms("jane@wso2.com"), "TRV-1", domain.BudgetApprovalDecide{Decision: "approved"}); err != nil {
-		t.Errorf("traveller who owns the line: %v", err)
 	}
 }
 
@@ -176,13 +142,15 @@ func TestStructure_AuthorisingTouchesNoCacheAndADecisionDropsThemAfterwards(t *t
 	}
 	calls := f.bf.ledgerCalls
 	f.bf.addAlloc(rec("Pending", 2))
-	if _, err := f.bs.DecideAllocation(ctx, ownerPerms("stranger@wso2.com"), "A0000000099", domain.BudgetApprovalDecide{Decision: "approved"}); !isForbidden(err) {
+	if _, err := f.bs.DecideAllocation(ctx, ownerPerms("stranger@wso2.com"), "A0000000099",
+		domain.BudgetApprovalDecide{Decision: "approved"}); !isForbidden(err) {
 		t.Fatalf("stranger: %v", err)
 	}
 	if _, err := f.bs.yearSummary(ctx, 2027); err != nil || f.bf.ledgerCalls != calls {
 		t.Errorf("a refused decision cleared the shared cache (ledger calls %d -> %d)", calls, f.bf.ledgerCalls)
 	}
-	if _, err := f.bs.DecideAllocation(ctx, ownerPerms("owner1@wso2.com"), "A0000000099", domain.BudgetApprovalDecide{Decision: "approved"}); err != nil {
+	if _, err := f.bs.DecideAllocation(ctx, ownerPerms("owner1@wso2.com"), "A0000000099",
+		domain.BudgetApprovalDecide{Decision: "approved"}); err != nil {
 		t.Fatal(err)
 	}
 	after := f.bf.ledgerCalls
@@ -211,7 +179,8 @@ func TestStructure_PendingRatesAreScopedToTheLineAndTypicalRatesCountToo(t *test
 	f.bf.ledger.Trips[0].BudgetLineID = nil
 	f.bs.rates = newDashboardRates(&budgetRates{fail: true}, func() time.Time { return budgetNow })
 	f.bf.addAlloc(rec("Pending", 2))
-	if _, err := f.bs.DecideAllocation(ctx, ownerPerms("owner1@wso2.com"), "A0000000099", domain.BudgetApprovalDecide{Decision: "approved"}); !isUnavailable(err) {
+	if _, err := f.bs.DecideAllocation(ctx, ownerPerms("owner1@wso2.com"), "A0000000099",
+		domain.BudgetApprovalDecide{Decision: "approved"}); !isUnavailable(err) {
 		t.Errorf("typical rates pending: %v", err)
 	}
 }
@@ -223,7 +192,8 @@ func TestStructure_TruncatedAwaitingBlocksDecisions(t *testing.T) {
 	spentOn(f.bf, 10, "USD")
 	f.bf.ledger.AwaitingTruncated = true
 	f.bf.addAlloc(rec("Pending", 2))
-	if _, err := f.bs.DecideAllocation(context.Background(), ownerPerms("owner1@wso2.com"), "A0000000099", domain.BudgetApprovalDecide{Decision: "approved"}); !isUnavailable(err) {
+	if _, err := f.bs.DecideAllocation(context.Background(), ownerPerms("owner1@wso2.com"), "A0000000099",
+		domain.BudgetApprovalDecide{Decision: "approved"}); !isUnavailable(err) {
 		t.Errorf("err = %v", err)
 	}
 }
@@ -244,7 +214,8 @@ func TestStructure_MailFailureLogsNoAddress(t *testing.T) {
 	f := newFlow(true, true)
 	f.bs.mail = failingSender{}
 	f.bf.addAlloc(rec("Pending", 2))
-	if _, err := f.bs.DecideAllocation(context.Background(), ownerPerms("owner1@wso2.com"), "A0000000099", domain.BudgetApprovalDecide{Decision: "rejected"}); err != nil {
+	if _, err := f.bs.DecideAllocation(context.Background(), ownerPerms("owner1@wso2.com"), "A0000000099",
+		domain.BudgetApprovalDecide{Decision: "rejected"}); err != nil {
 		t.Fatal(err)
 	}
 	f.bs.wait()
@@ -260,8 +231,9 @@ func TestStructure_RowBudgetCarriesYearAndReasonForTheRightPeople(t *testing.T) 
 	f.bf.lines[1].HolderEmails = []string{"owner1@wso2.com"}
 	f.bf.leaders = []string{"lead1@wso2.com"}
 	y := 2027
-	a := engagemententity.AllocationRecord{ID: "A1", Email: "jane@wso2.com", Budget: &engagemententity.AllocationBudgetRef{Status: "Rejected",
-		BudgetLineID: ip(2), BudgetYear: &y, Reason: sp("Not this quarter"), AddedBy: "mgr@wso2.com"}}
+	a := engagemententity.AllocationRecord{ID: "A1", Email: "jane@wso2.com",
+		Budget: &engagemententity.AllocationBudgetRef{Status: "Rejected",
+			BudgetLineID: ip(2), BudgetYear: &y, Reason: sp("Not this quarter"), AddedBy: "mgr@wso2.com"}}
 	ctx := context.Background()
 	for name, c := range map[string]struct {
 		p    domain.Perms
@@ -283,32 +255,6 @@ func TestStructure_RowBudgetCarriesYearAndReasonForTheRightPeople(t *testing.T) 
 
 // --- (c): a super admin sets another line on a rejected pre-existing trip, nobody else, nothing else ---
 
-func TestStructure_LegacyRejectedTripCanChangeLineBySuperAdminOnly(t *testing.T) {
-	f := newBudgetFake()
-	one, year, rejected, pending := 1, 2027, "Rejected", "Pending"
-	f.lines[0].HolderEmails, f.lines[0].ApprovalRequired = []string{"o@wso2.com"}, true
-	f.trips = map[string]engagemententity.BudgetTrip{
-		"R": {JobNumber: "R", TravellerEmail: sp("jane@wso2.com"), BudgetYear: &year, BudgetLineID: &two, ApprovalStatus: &rejected, AddedBy: sp("alloc@wso2.com")},
-		"P": {JobNumber: "P", BudgetYear: &year, BudgetLineID: &one, ApprovalStatus: &pending}}
-	snd := &allocFakeSender{}
-	bs := newBudgetSvc(f, nil, snd, 0)
-	ctx := context.Background()
-	if _, err := bs.SetLegacyTripLine(ctx, budgetPerms(1, 5, 29), "R", 1); !isForbidden(err) {
-		t.Errorf("travel team: %v", err)
-	}
-	if _, err := bs.SetLegacyTripLine(ctx, budgetAdminPerms(), "P", 1); !isConflict(err) {
-		t.Errorf("not rejected: %v", err)
-	}
-	if _, err := bs.SetLegacyTripLine(ctx, budgetAdminPerms(), "R", 99); !isAllocValidation(err, "") {
-		t.Errorf("unknown line: %v", err)
-	}
-	v, err := bs.SetLegacyTripLine(ctx, budgetAdminPerms(), "R", 1)
-	bs.wait()
-	if err != nil || v.Approval == nil || v.Approval.Status != "Pending" || len(snd.sent) != 1 || snd.sent[0].NotificationType != "travelBudgetApprovalNeeded" {
-		t.Errorf("v = %+v err = %v mails = %d", v, err, len(snd.sent))
-	}
-}
-
 var two = 2
 
 // --- S7: allocation type saves ---
@@ -319,7 +265,8 @@ func TestStructure_AllocationTypeSaves(t *testing.T) {
 	ent := &settingsFake{}
 	on := &settingsService{entity: ent, refs: noRefs{}, typeLines: f.bs}
 	in := domain.SettingsAllocationTypeInput{EngagementTypeID: 1, AllocationTypeName: "Consulting"}
-	nonAdmin := domain.Perms{Email: "x@wso2.com", Alloc: domain.NewPrivilegeSet([]int{25}), Travel: domain.NewPrivilegeSet(nil)}
+	nonAdmin := domain.Perms{Email: "x@wso2.com", Alloc: domain.NewPrivilegeSet([]int{25}),
+		Travel: domain.NewPrivilegeSet(nil)}
 	// Editing other fields without a code is never refused to a caller who cannot set a line.
 	if _, err := on.UpdateAllocationType(ctx, nonAdmin, 13, in); err != nil {
 		t.Errorf("non-admin edit without a code: %v", err)

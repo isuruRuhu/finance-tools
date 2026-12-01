@@ -172,6 +172,7 @@ type BudgetsState struct {
 	Applying      bool    `json:"applying"`
 }
 
+// notificationClaim is the body of the notification claim, done and release calls.
 type notificationClaim struct {
 	ClaimID  string `json:"claimId"`
 	StateKey string `json:"stateKey"`
@@ -210,31 +211,29 @@ func (c *HTTPClient) AllocationBudget(ctx context.Context, allocationID string) 
 }
 
 // DecideAllocationBudget calls POST /budgets/allocations/{allocationId}/decision.
-func (c *HTTPClient) DecideAllocationBudget(ctx context.Context, allocationID string, in AllocationBudgetDecisionRequest) (AllocationBudgetDecision, error) {
+func (c *HTTPClient) DecideAllocationBudget(ctx context.Context, allocationID string,
+	in AllocationBudgetDecisionRequest) (AllocationBudgetDecision, error) {
 	var out AllocationBudgetDecision
 	err := c.rest.Post(ctx, "/budgets/allocations/"+pathSegment(allocationID)+"/decision", in, &out)
 	return out, err
 }
 
+// allocationBudgetLine is the body of a line change of an allocation.
 type allocationBudgetLine struct {
 	BudgetLineID int    `json:"budgetLineId"`
 	UpdatedBy    string `json:"updatedBy"`
 }
 
 // ChangeAllocationBudgetLine calls PUT /budgets/allocations/{allocationId}/line.
-func (c *HTTPClient) ChangeAllocationBudgetLine(ctx context.Context, allocationID string, lineID int, updatedBy string) (AllocationBudgetDecision, error) {
+func (c *HTTPClient) ChangeAllocationBudgetLine(ctx context.Context, allocationID string, lineID int,
+	updatedBy string) (AllocationBudgetDecision, error) {
 	var out AllocationBudgetDecision
-	err := c.rest.Do(ctx, http.MethodPut, "/budgets/allocations/"+pathSegment(allocationID)+"/line", allocationBudgetLine{lineID, updatedBy}, &out)
+	err := c.rest.Do(ctx, http.MethodPut, "/budgets/allocations/"+pathSegment(allocationID)+"/line",
+		allocationBudgetLine{lineID, updatedBy}, &out)
 	return out, err
 }
 
-// ResolveAllocationBudget calls POST /budgets/allocations/{allocationId}/resolve.
-func (c *HTTPClient) ResolveAllocationBudget(ctx context.Context, allocationID string, lineID int, updatedBy string) (AllocationBudgetDecision, error) {
-	var out AllocationBudgetDecision
-	err := c.rest.Post(ctx, "/budgets/allocations/"+pathSegment(allocationID)+"/resolve", allocationBudgetLine{lineID, updatedBy}, &out)
-	return out, err
-}
-
+// leadershipApprovers is the body of the leadership approvers calls.
 type leadershipApprovers struct {
 	Emails    []string `json:"emails"`
 	UpdatedBy string   `json:"updatedBy,omitempty"`
@@ -255,7 +254,8 @@ func (c *HTTPClient) SaveLeadershipApprovers(ctx context.Context, emails []strin
 }
 
 // ReconcileAllocationBudgets calls POST /budgets/reconcile.
-func (c *HTTPClient) ReconcileAllocationBudgets(ctx context.Context, in BudgetReconcileRequest) (BudgetReconcile, error) {
+func (c *HTTPClient) ReconcileAllocationBudgets(ctx context.Context, in BudgetReconcileRequest) (BudgetReconcile,
+	error) {
 	var out BudgetReconcile
 	err := c.rest.Post(ctx, "/budgets/reconcile", in, &out)
 	return out, err
@@ -280,22 +280,24 @@ func (c *HTTPClient) PendingAllocationNotifications(ctx context.Context, limit i
 
 // ClaimAllocationNotification calls POST /budgets/allocations/{id}/notification/claim: true for
 // exactly one caller per state.
-func (c *HTTPClient) ClaimAllocationNotification(ctx context.Context, allocationID, claimID, stateKey string) (bool, error) {
+func (c *HTTPClient) ClaimAllocationNotification(ctx context.Context, allocationID, claimID, stateKey string) (bool,
+	error) {
 	var out struct {
 		Claimed bool `json:"claimed"`
 	}
-	err := c.rest.Post(ctx, "/budgets/allocations/"+pathSegment(allocationID)+"/notification/claim", notificationClaim{claimID, stateKey}, &out)
+	err := c.rest.Post(ctx, "/budgets/allocations/"+pathSegment(allocationID)+"/notification/claim",
+		notificationClaim{claimID, stateKey}, &out)
 	return out.Claimed, err
 }
 
 // AllocationNotificationDone calls POST /budgets/allocations/{id}/notification/done.
 func (c *HTTPClient) AllocationNotificationDone(ctx context.Context, allocationID, claimID, stateKey string) error {
-	var out map[string]any
-	return c.rest.Post(ctx, "/budgets/allocations/"+pathSegment(allocationID)+"/notification/done", notificationClaim{claimID, stateKey}, &out)
+	return c.rest.Post(ctx, "/budgets/allocations/"+pathSegment(allocationID)+"/notification/done",
+		notificationClaim{claimID, stateKey}, nil)
 }
 
 // ReleaseAllocationNotification calls POST /budgets/allocations/{id}/notification/release.
 func (c *HTTPClient) ReleaseAllocationNotification(ctx context.Context, allocationID, claimID, stateKey string) error {
-	var out map[string]any
-	return c.rest.Post(ctx, "/budgets/allocations/"+pathSegment(allocationID)+"/notification/release", notificationClaim{claimID, stateKey}, &out)
+	return c.rest.Post(ctx, "/budgets/allocations/"+pathSegment(allocationID)+"/notification/release",
+		notificationClaim{claimID, stateKey}, nil)
 }

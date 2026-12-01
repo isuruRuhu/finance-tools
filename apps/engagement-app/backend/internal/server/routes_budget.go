@@ -72,7 +72,6 @@ func registerBudgetRoutes(a *area) {
 	}
 	h := handler.NewBudgetHandler(a.budgets)
 	alloc := func(ids ...int) domain.Gate { return domain.Gate{domain.AppAllocations: ids} }
-	viewGate := domain.Gate{domain.AppAllocations: {23}, domain.AppTravel: {1, 5, 29, 35}}
 	// Owners need no role of their own: every employee passes this gate and the
 	// service checks that they own a line (or are super admins of both apps).
 	ownerGate := domain.Gate{domain.AppAllocations: {1}, domain.AppTravel: {49}}
@@ -80,7 +79,8 @@ func registerBudgetRoutes(a *area) {
 
 	// The preview is for whoever allocates; the service applies no other rule.
 	a.handle("GET /budgets/preview", alloc(6, 16, 20, 21, 32, 33), h.Preview)
-	a.handle("GET /budgets/summary", domain.Gate{domain.AppAllocations: {1, 23}, domain.AppTravel: {1, 5, 29, 35, 49}}, h.Summary)
+	a.handle("GET /budgets/summary", domain.Gate{domain.AppAllocations: {1, 23}, domain.AppTravel: {1, 5, 29, 35, 49}},
+		h.Summary)
 	// Lines feed the pickers (every allocator, engagement editor and Travel
 	// Team member) and Settings (retired lines for the budget admin only).
 	a.handle("GET /budgets/lines", domain.Gate{
@@ -91,17 +91,11 @@ func registerBudgetRoutes(a *area) {
 	a.handle("PUT /budgets/lines/{id}", adminGate, h.UpdateLine)
 	a.handle("DELETE /budgets/lines/{id}", adminGate, h.RetireLine)
 	// The mapping holds no amounts: engagement creators and editors read it for the form suggestion.
-	a.handle("GET /budgets/allocation-type-rules", domain.Gate{domain.AppAllocations: {2, 4, 5, 7, 11, 12, 14, 17, 23, 25}, domain.AppTravel: {29}}, h.AllocationTypeRules)
-	// Customer engagement forms suggest the region's Sales line: same readers as the lines.
-	a.handle("GET /budgets/region-rules", domain.Gate{
-		domain.AppAllocations: {6, 11, 12, 15, 16, 20, 21, 23, 25, 27, 30, 32, 33},
-		domain.AppTravel:      {1, 4, 5, 6, 29, 35},
-	}, h.RegionRules)
+	a.handle("GET /budgets/allocation-type-rules",
+		domain.Gate{domain.AppAllocations: {2, 4, 5, 7, 11, 12, 14, 17, 23, 25},
+			domain.AppTravel: {29}}, h.AllocationTypeRules)
 	a.handle("PUT /budgets/allocation-type-rules/{allocationTypeId}", adminGate, h.SaveAllocationTypeRule)
-	a.handle("GET /budgets/needs-line", viewGate, h.NeedsLine)
 	a.handle("GET /budgets/approvals", ownerGate, h.Approvals)
-	// Deprecated: only pre-existing trips Pending on a row of the first version.
-	a.handle("POST /budgets/trips/{jobNumber}/approval", ownerGate, h.DecideApproval)
 	// Owners (then leadership) decide an allocation. The service checks who.
 	a.handle("POST /budgets/allocations/{allocationId}/approval", ownerGate, h.DecideAllocation)
 	// A super admin of both apps sets another line on a rejected allocation.
@@ -109,6 +103,4 @@ func registerBudgetRoutes(a *area) {
 	a.handle("GET /budgets/readiness", adminGate, h.Readiness)
 	a.handle("GET /budgets/leadership-approvers", adminGate, h.LeadershipApprovers)
 	a.handle("PUT /budgets/leadership-approvers", adminGate, h.SaveLeadershipApprovers)
-	// Only a super admin of both apps, and only for a pre-existing trip whose budget was rejected.
-	a.handle("PUT /travel-requests/{jobNumber}/budget-line", adminGate, h.SetTripLine)
 }

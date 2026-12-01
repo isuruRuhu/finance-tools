@@ -163,16 +163,6 @@ func (h *BudgetHandler) AllocationTypeRules(w http.ResponseWriter, r *http.Reque
 	writeJSON(w, domain.BudgetAllocationTypeRules{Rules: items})
 }
 
-// RegionRules handles GET /budgets/region-rules.
-func (h *BudgetHandler) RegionRules(w http.ResponseWriter, r *http.Request) {
-	items, err := h.svc.RegionRules(r.Context())
-	if err != nil {
-		writeServiceError(w, r, err)
-		return
-	}
-	writeJSON(w, domain.BudgetRegionRules{Rules: items})
-}
-
 // SaveAllocationTypeRule handles PUT /budgets/allocation-type-rules/{allocationTypeId}.
 func (h *BudgetHandler) SaveAllocationTypeRule(w http.ResponseWriter, r *http.Request) {
 	p, ok := permsFrom(w, r)
@@ -188,42 +178,6 @@ func (h *BudgetHandler) SaveAllocationTypeRule(w http.ResponseWriter, r *http.Re
 		return
 	}
 	resp, err := h.svc.SaveAllocationTypeRule(r.Context(), p, id, in)
-	if err != nil {
-		writeServiceError(w, r, err)
-		return
-	}
-	writeJSON(w, resp)
-}
-
-// NeedsLine handles GET /budgets/needs-line. Deprecated: the Needs a Budget Line
-// list is gone (an allocation type without a line is handled by Preferences and
-// one email), so the page is always empty. Kept so an older webapp does not break.
-func (h *BudgetHandler) NeedsLine(w http.ResponseWriter, r *http.Request) {
-	if _, ok := permsFrom(w, r); !ok {
-		return
-	}
-	w.Header().Set("Deprecation", "true")
-	writeJSON(w, domain.Page[domain.NeedsLineItem]{Items: []domain.NeedsLineItem{}})
-}
-
-// SetTripLine handles PUT /travel-requests/{jobNumber}/budget-line. A trip's line
-// can no longer be changed, with one exception: a super admin of both apps may
-// set another line on a pre-existing (first version) trip whose budget was
-// rejected, its only way out. Everything else is refused.
-func (h *BudgetHandler) SetTripLine(w http.ResponseWriter, r *http.Request) {
-	p, ok := permsFrom(w, r)
-	if !ok {
-		return
-	}
-	var in domain.TripBudgetSet
-	if !decodeJSON(w, r, &in) {
-		return
-	}
-	if in.BudgetLineID == nil {
-		writeServiceError(w, r, &apierror.ValidationError{Msg: "budgetLineId is required."})
-		return
-	}
-	resp, err := h.svc.SetLegacyTripLine(r.Context(), p, r.PathValue("jobNumber"), *in.BudgetLineID)
 	if err != nil {
 		writeServiceError(w, r, err)
 		return
@@ -314,25 +268,16 @@ func (h *BudgetHandler) Approvals(w http.ResponseWriter, r *http.Request) {
 		writeServiceError(w, r, err)
 		return
 	}
-	resp, err := h.svc.Approvals(r.Context(), p, r.URL.Query().Get("status") == "decided", limit, offset)
-	if err != nil {
-		writeServiceError(w, r, err)
+	var decided bool
+	switch status := r.URL.Query().Get("status"); status {
+	case "", "pending":
+	case "decided":
+		decided = true
+	default:
+		writeServiceError(w, r, &apierror.ValidationError{Msg: "status must be pending or decided."})
 		return
 	}
-	writeJSON(w, resp)
-}
-
-// DecideApproval handles POST /budgets/trips/{jobNumber}/approval.
-func (h *BudgetHandler) DecideApproval(w http.ResponseWriter, r *http.Request) {
-	p, ok := permsFrom(w, r)
-	if !ok {
-		return
-	}
-	var in domain.BudgetApprovalDecide
-	if !decodeJSON(w, r, &in) {
-		return
-	}
-	resp, err := h.svc.DecideApproval(r.Context(), p, r.PathValue("jobNumber"), in)
+	resp, err := h.svc.Approvals(r.Context(), p, decided, limit, offset)
 	if err != nil {
 		writeServiceError(w, r, err)
 		return

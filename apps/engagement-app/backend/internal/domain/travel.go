@@ -161,9 +161,9 @@ type TravelRequestDetail struct {
 	FundingSources []TravelFundingSource `json:"fundingSources"`
 	Tabs           TravelRequestTabs     `json:"tabs"`
 	Counts         *TravelRequestCounts  `json:"counts,omitempty"`
-	// Budget is the trip's *TripBudgetView (null when none). It is left out
-	// entirely while travel budgets are off, so the response is unchanged.
-	Budget any `json:"budget,omitempty"`
+	// Budget is the trip's budget (null when none). It is left out entirely while travel budgets are off, so the
+	// response is unchanged.
+	Budget Optional[TripBudgetView] `json:"budget,omitzero"`
 	// BudgetHold is Pending or Rejected while the trip's budget approval stops
 	// a travel agent from acting on it. Left out otherwise.
 	BudgetHold string `json:"budgetHold,omitempty"`
