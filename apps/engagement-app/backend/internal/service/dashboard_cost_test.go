@@ -216,6 +216,7 @@ func TestTravelCosts_Validation(t *testing.T) {
 		{From: "2024-01-01", To: "2026-11-05"},
 		{From: "2026-01-01", To: "2026-02-01", Filter: CostFilter{Sources: []string{"cash"}}},
 		{From: "2026-01-01", To: "2026-02-01", Filter: CostFilter{Paid: []string{"maybe"}}},
+		{From: "2026-01-01", To: "2026-02-01", Filter: CostFilter{EngagementKinds: []string{"event"}}},
 		{From: "2026-01-01", To: "2026-02-01", Filter: CostFilter{Employees: make([]string, 51)}},
 	}
 	for i, q := range bad {
@@ -439,6 +440,45 @@ func TestCostApply_Filters(t *testing.T) {
 		"cost type":   {CostFilter{CostTypes: []string{"claim"}}, "3"},
 		"unlinked":    {CostFilter{Unlinked: true}, "2"},
 		"two filters": {CostFilter{Customers: []string{"Acme"}, Paid: []string{"paid"}}, "1"},
+	} {
+		if got := ids(c.f); got != c.want {
+			t.Errorf("%s: %s, want %s", name, got, c.want)
+		}
+	}
+}
+
+// The engagement type filter groups type names the way domain.EngagementKindOf groups type ids.
+func TestCostApply_EngagementKind(t *testing.T) {
+	mk := func(id string, typeName *string) costLine {
+		e := entry(id, "invoice", "T"+id, "2026-10-01", "USD", 10)
+		e.EngagementType = typeName
+		return costLine{e: e, converted: true, usd: dashboardUSD{USD: 10}, job: "T" + id, month: "2026-10"}
+	}
+	lines := []costLine{
+		mk("1", sptr("Paid Post Sale")),
+		mk("2", sptr("Marketing Event")),
+		mk("3", sptr(" internal engagement ")),
+		mk("4", nil),
+		mk("5", sptr("Non Paid Pre Sale")),
+		mk("6", sptr("  ")),
+	}
+	ids := func(f CostFilter) string {
+		var out []string
+		for _, l := range costApply(lines, f) {
+			out = append(out, l.e.ID)
+		}
+		return strings.Join(out, ",")
+	}
+	for name, c := range map[string]struct {
+		f    CostFilter
+		want string
+	}{
+		"marketing":            {CostFilter{EngagementKinds: []string{"marketing"}}, "2"},
+		"internal":             {CostFilter{EngagementKinds: []string{"internal"}}, "3"},
+		"customer":             {CostFilter{EngagementKinds: []string{"customer"}}, "1,5"},
+		"unknown":              {CostFilter{EngagementKinds: []string{"unknown"}}, "4,6"},
+		"marketing + internal": {CostFilter{EngagementKinds: []string{"marketing", "internal"}}, "2,3"},
+		"with another filter":  {CostFilter{EngagementKinds: []string{"customer"}, JobNumbers: []string{"T5"}}, "5"},
 	} {
 		if got := ids(c.f); got != c.want {
 			t.Errorf("%s: %s, want %s", name, got, c.want)
@@ -1008,5 +1048,12 @@ func TestCostPrepared_ComparisonUnavailableReason(t *testing.T) {
 		if got := c.p.comparisonUnavailable(); got != c.want {
 			t.Errorf("%s: got %q want %q", name, got, c.want)
 		}
+	}
+}
+
+func TestCostFilterText_EngagementType(t *testing.T) {
+	got := costFilterText(CostFilter{EngagementKinds: []string{"marketing", "internal"}})
+	if got != "Engagement Type=Marketing Event|Internal" {
+		t.Errorf("filter text = %q", got)
 	}
 }

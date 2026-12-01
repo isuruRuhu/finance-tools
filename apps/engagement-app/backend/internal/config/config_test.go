@@ -411,7 +411,7 @@ func TestAccessRequestEmail(t *testing.T) {
 func TestLoadDashboardCacheTTL(t *testing.T) {
 	setMinimalEnv(t)
 	c, err := Load()
-	if err != nil || c.DashboardCacheTTL != time.Hour || DefaultDashboardCacheTTL != time.Hour {
+	if err != nil || c.DashboardCacheTTL != 12*time.Hour || DefaultDashboardCacheTTL != 12*time.Hour {
 		t.Fatalf("default = %v, %v; want 1h", c.DashboardCacheTTL, err)
 	}
 	for in, want := range map[string]time.Duration{"30m": 30 * time.Minute, "6h": 6 * time.Hour, "90s": 90 * time.Second, "0": 0, "0s": 0} {

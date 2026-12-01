@@ -50,8 +50,8 @@ func twoCostLines() []engagemententity.DashboardCostEntry {
 
 func TestDashboardCache_TTLFromConfig(t *testing.T) {
 	f := &fakeDashboardEntity{}
-	if s := NewDashboardService(f, nil, nil, dashboardNow).(*dashboardService); s.cacheTTL != config.DefaultDashboardCacheTTL || config.DefaultDashboardCacheTTL != time.Hour {
-		t.Errorf("default TTL = %v, want 1h", s.cacheTTL)
+	if s := NewDashboardService(f, nil, nil, dashboardNow).(*dashboardService); s.cacheTTL != config.DefaultDashboardCacheTTL || config.DefaultDashboardCacheTTL != 12*time.Hour {
+		t.Errorf("default TTL = %v, want 12h", s.cacheTTL)
 	}
 	if s := NewDashboardService(f, nil, nil, dashboardNow, WithCacheTTL(30*time.Minute)).(*dashboardService); s.cacheTTL != 30*time.Minute || s.costCache.ttl != 30*time.Minute || s.aggCache.ttl != 30*time.Minute {
 		t.Errorf("override TTL = %v", s.cacheTTL)

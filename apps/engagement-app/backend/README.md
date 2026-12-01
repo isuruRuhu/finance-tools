@@ -119,9 +119,9 @@ address under it in a smaller line (the address alone when the name is unknown).
 
 ## Dashboard cache
 
-The dashboard keeps what is slow to build in memory, in each pod, so when one user loads it the next users get it at once (`DASHBOARD_CACHE_TTL`, default 1 hour, `0` turns it off).
+The dashboard keeps what is slow to build in memory, in each pod, so when one user loads it the next users get it at once (`DASHBOARD_CACHE_TTL`, default 12 hours, `0` turns it off).
 
-Travel Costs gives figures only when complete: every cost source was read and every amount that needs an exchange rate has the rate service's answer; until then the travel-costs endpoints answer 503 and One WSO2 asks again. The pod prepares the default view at start and at each cache expiry, and expiry is aligned to the clock (on the hour for `1h`).
+Travel Costs gives figures only when complete: every cost source was read and every amount that needs an exchange rate has the rate service's answer; until then the travel-costs endpoints answer 503 and One WSO2 asks again. The pod prepares the default view at start and at each cache expiry, and expiry is aligned to the clock (00:00 and 12:00 UTC for `12h`).
 
 Month-end rates of past months are kept in `travelapp.dashboard_fx_rate` through the Engagement Entity (`GET`/`POST /dashboard/fx-rates`; create the table with `entity/engagement-entity/Resources/travelapp_table_update_v1.1.1.sql`), so a restart prepares in seconds. Without the table the backend keeps them in memory only.
 
@@ -179,7 +179,7 @@ committed files.
 | `GATEWAY_JWT_ISSUER`, `GATEWAY_JWT_JWKS_URL` | Only if the gateway's JWT is not issued by Asgardeo | – | Choreo gateway backend JWT issuer and keys (to confirm on staging) |
 | `GATEWAY_JWT_AUDIENCES` | Only if the gateway's JWT names another audience | `JWT_AUDIENCES` | The `aud` of the gateway's JWT (comma-separated list allowed) |
 | `JWT_CLOCK_SKEW_SECONDS` | No | `60` | – |
-| `DASHBOARD_CACHE_TTL` | No | `1h` | How long each pod keeps the dashboard data that is the same for every user (Go duration such as `1h` or `30m`; `0` turns the cache off; negative or unparsable stops startup). See Dashboard cache below |
+| `DASHBOARD_CACHE_TTL` | No | `12h` | How long each pod keeps the dashboard data that is the same for every user (Go duration such as `1h` or `30m`; `0` turns the cache off; negative or unparsable stops startup). See Dashboard cache below |
 | `REPORT_MAX_CONCURRENT` | No | `2` | Unpaged report downloads one pod builds at once (each is held in memory); one more answers 503 with `Retry-After: 10` |
 | `ACCESS_REQUEST_EMAIL` | No | `wso2-digital-team@wso2.com` | Plain email address (for example `wso2-digital-team@wso2.com`) that people with no Engagement App access are told to write to; returned as `accessRequestEmail` by `GET /user-info`. A malformed value stops startup |
 | `CORS_ALLOWED_ORIGINS` | Locally | – (none) | `http://localhost:3000`; behind the gateway CORS is the gateway's |

@@ -46,7 +46,7 @@ const (
 
 	// DefaultDashboardCacheTTL is how long a pod keeps the shared dashboard
 	// data when DASHBOARD_CACHE_TTL is not set.
-	DefaultDashboardCacheTTL = time.Hour
+	DefaultDashboardCacheTTL = 12 * time.Hour
 )
 
 // Config holds all environment-driven settings for the Engagement App Backend.

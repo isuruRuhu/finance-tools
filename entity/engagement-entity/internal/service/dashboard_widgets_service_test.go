@@ -105,7 +105,7 @@ func TestDashboardCostLines_CardLineJoinsTheTrip(t *testing.T) {
 		byID[e.ID] = e
 	}
 	inv := byID["INV-1"]
-	if *inv.TravellerEmail != "jane@example.com" || *inv.Country != "India" || *inv.EngagementID != "E-1" || *inv.Customer != "Acme" || inv.Paid != "paid" || *inv.AllocationType != "Onsite" {
+	if *inv.TravellerEmail != "jane@example.com" || *inv.Country != "India" || *inv.EngagementID != "E-1" || *inv.Customer != "Acme" || inv.Paid != "paid" || *inv.AllocationType != "Onsite" || *inv.EngagementType != "Paid Post Sale" {
 		t.Errorf("invoice = %+v", inv)
 	}
 	c1 := byID["CC-1"]
@@ -113,7 +113,7 @@ func TestDashboardCostLines_CardLineJoinsTheTrip(t *testing.T) {
 		t.Errorf("card with a trip = %+v", c1)
 	}
 	c2 := byID["CC-2"]
-	if *c2.Country != "France" || c2.TravelAgentID != nil || c2.Paid != "unknown" || c2.EngagementID != nil {
+	if *c2.Country != "France" || c2.TravelAgentID != nil || c2.Paid != "unknown" || c2.EngagementID != nil || c2.EngagementType != nil {
 		t.Errorf("card without a trip = %+v", c2)
 	}
 	if c3 := byID["CC-3"]; c3.JobNumber != nil || c3.Country != nil || c3.Paid != "unknown" {
@@ -138,9 +138,17 @@ func TestDashboardCostLines_PaidFallsBackToTheTripType(t *testing.T) {
 		t.Fatal(err)
 	}
 	want := []string{"paid", "nonPaid", "unknown"}
+	wantType := []string{"Paid Pre Sale", "Marketing Event", ""}
 	for i, e := range got.Items {
 		if e.Paid != want[i] {
 			t.Errorf("%s paid = %s, want %s", e.ID, e.Paid, want[i])
+		}
+		gotType := ""
+		if e.EngagementType != nil {
+			gotType = *e.EngagementType
+		}
+		if gotType != wantType[i] {
+			t.Errorf("%s engagementType = %q, want %q", e.ID, gotType, wantType[i])
 		}
 	}
 }

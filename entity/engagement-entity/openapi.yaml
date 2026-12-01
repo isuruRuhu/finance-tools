@@ -5618,6 +5618,11 @@ components:
         allocationType:
           type: string
           nullable: true
+        engagementType:
+          type: string
+          nullable: true
+          description: Engagement type name, for example Marketing Event. The engagement of the trip's
+            allocation when it has one, else the trip's own engagement type. Null when neither is known.
     DashboardEngagements:
       type: object
       properties:

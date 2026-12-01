@@ -453,6 +453,7 @@ paths:
         - { name: travelAgent, in: query, description: '`0` matches no travel agent.', schema: { type: array, maxItems: 50, items: { type: integer } } }
         - { name: paid, in: query, schema: { type: array, items: { type: string, enum: [paid, nonPaid, unknown] } } }
         - { name: customer, in: query, schema: { type: array, maxItems: 50, items: { type: string } } }
+        - { name: engagementKind, in: query, description: 'Engagement type of the trip: customer (any customer engagement type), internal (Internal Engagement), marketing (Marketing Event), unknown (no engagement type known, including lines with no job number). Repeated or comma-joined.', schema: { type: array, maxItems: 4, items: { type: string, enum: [customer, internal, marketing, unknown] } } }
         - { name: costType, in: query, description: 'Used by drill-down only.', schema: { type: array, maxItems: 50, items: { type: string } } }
         - { name: unlinked, in: query, description: 'Only lines with no job number.', schema: { type: boolean } }
         - $ref: '#/components/parameters/Format'
@@ -500,6 +501,7 @@ paths:
         - { name: travelAgent, in: query, description: '`0` matches no travel agent.', schema: { type: array, maxItems: 50, items: { type: integer } } }
         - { name: paid, in: query, schema: { type: array, items: { type: string, enum: [paid, nonPaid, unknown] } } }
         - { name: customer, in: query, schema: { type: array, maxItems: 50, items: { type: string } } }
+        - { name: engagementKind, in: query, description: 'Engagement type of the trip: customer (any customer engagement type), internal (Internal Engagement), marketing (Marketing Event), unknown (no engagement type known, including lines with no job number). Repeated or comma-joined.', schema: { type: array, maxItems: 4, items: { type: string, enum: [customer, internal, marketing, unknown] } } }
         - { name: costType, in: query, description: 'Used by drill-down only.', schema: { type: array, maxItems: 50, items: { type: string } } }
         - { name: unlinked, in: query, description: 'Only lines with no job number.', schema: { type: boolean } }
         - { name: groupBy, in: query, schema: { type: string, enum: [employee, jobNumber, country, customer, travelAgent, source, costType, month] } }
