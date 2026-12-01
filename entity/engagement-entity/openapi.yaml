@@ -2399,6 +2399,42 @@ paths:
                 $ref: '#/components/schemas/DashboardEngagements'
         '400':
           $ref: '#/components/responses/DashboardBadRequest'
+  /dashboard/fx-rates:
+    get:
+      tags:
+      - Dashboard
+      summary: Exchange rates kept for the Travel Costs dashboard (travelapp)
+      description: Every rate the Engagement App Backend has already got from NetSuite and kept
+        (travelapp.dashboard_fx_rate), so a restarted pod does not look them up again and every pod
+        converts with the same numbers. Only month-end rates of past months are kept. `rate` is units
+        of the currency for 1 USD.
+      operationId: dashboardFxRates
+      responses:
+        '200':
+          description: The kept rates
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/DashboardFxRates'
+    post:
+      tags:
+      - Dashboard
+      summary: Keep exchange rates for the Travel Costs dashboard
+      description: Keeps the given rates (insert if absent, not a replacement). A rate already kept for a
+        currency and date is left as it is, so a total never moves. Each rate must be above 0, and its
+        rateDate the last day of a month before the current month (UTC). At most 500 rates.
+      operationId: saveDashboardFxRates
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/SaveDashboardFxRatesRequest'
+      responses:
+        '204':
+          description: Kept
+        '400':
+          $ref: '#/components/responses/DashboardBadRequest'
   /dashboard/cost-lines:
     get:
       tags:
@@ -2747,6 +2783,44 @@ components:
           schema:
             $ref: '#/components/schemas/ErrorResponse'
   schemas:
+    DashboardFxRate:
+      type: object
+      required:
+      - currency
+      - rateDate
+      - rate
+      properties:
+        currency:
+          type: string
+          example: LKR
+        rateDate:
+          type: string
+          format: date
+        rate:
+          type: number
+          minimum: 0
+          exclusiveMinimum: true
+          description: Units of the currency for 1 USD.
+    DashboardFxRates:
+      type: object
+      required:
+      - items
+      properties:
+        items:
+          type: array
+          items:
+            $ref: '#/components/schemas/DashboardFxRate'
+    SaveDashboardFxRatesRequest:
+      type: object
+      required:
+      - items
+      properties:
+        items:
+          type: array
+          minItems: 1
+          maxItems: 500
+          items:
+            $ref: '#/components/schemas/DashboardFxRate'
     ErrorResponse:
       type: object
       required:

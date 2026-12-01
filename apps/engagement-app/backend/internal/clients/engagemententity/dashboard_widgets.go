@@ -243,3 +243,28 @@ func (c *HTTPClient) DashboardMyVisas(ctx context.Context, email, today string) 
 	}
 	return &out, nil
 }
+
+// DashboardFxRate is one kept exchange rate: units of Currency for 1 USD on RateDate.
+type DashboardFxRate struct {
+	Currency string  `json:"currency"`
+	RateDate string  `json:"rateDate"`
+	Rate     float64 `json:"rate"`
+}
+
+type dashboardFxRates struct {
+	Items []DashboardFxRate `json:"items"`
+}
+
+// DashboardFxRates calls GET /dashboard/fx-rates: every kept rate.
+func (c *HTTPClient) DashboardFxRates(ctx context.Context) ([]DashboardFxRate, error) {
+	var out dashboardFxRates
+	if err := c.rest.Get(ctx, "/dashboard/fx-rates", &out); err != nil {
+		return nil, err
+	}
+	return out.Items, nil
+}
+
+// SaveDashboardFxRates calls POST /dashboard/fx-rates; a rate already kept is not replaced.
+func (c *HTTPClient) SaveDashboardFxRates(ctx context.Context, rates []DashboardFxRate) error {
+	return c.rest.Post(ctx, "/dashboard/fx-rates", dashboardFxRates{Items: rates}, nil)
+}

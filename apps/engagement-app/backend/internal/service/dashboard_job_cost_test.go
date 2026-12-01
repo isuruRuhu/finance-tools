@@ -20,6 +20,7 @@ import (
 	"context"
 	"errors"
 	"testing"
+	"time"
 
 	"github.com/wso2-open-operations/finance-tools/apps/engagement-app/backend/internal/apierror"
 	"github.com/wso2-open-operations/finance-tools/apps/engagement-app/backend/internal/clients/engagemententity"
@@ -97,6 +98,25 @@ func TestJobCostSummary_EqualsTravelCostsFilteredToTheJob(t *testing.T) {
 	}
 	if len(costs.NotConverted) != len(job.NotConverted) || job.NotConverted[0] != costs.NotConverted[0] {
 		t.Errorf("notConverted: %+v != %+v", job.NotConverted, costs.NotConverted)
+	}
+}
+
+// A rate with no answer yet is not waited for: the preparing error comes straight back.
+func TestJobCostSummary_UnsettledRateAnswersPreparingAtOnce(t *testing.T) {
+	svc, _ := jobCostFixture(jobCostLines())
+	ds := svc.(*dashboardService)
+	gate := make(chan struct{})
+	defer close(gate)
+	ds.rates.conv = &fakeRates{rates: map[string]float64{"LKR": 300}, gate: gate}
+	ds.rates.budget = 20 * time.Millisecond
+	start := time.Now()
+	got, err := svc.JobCostSummary(context.Background(), jobCostFullPerms(), jobCostTrip)
+	var pe *apierror.PreparingError
+	if !errors.As(err, &pe) || got != nil {
+		t.Fatalf("got %+v, %v; want the preparing error", got, err)
+	}
+	if d := time.Since(start); d > time.Second {
+		t.Errorf("answered after %v, want no waiting for rates", d)
 	}
 }
 

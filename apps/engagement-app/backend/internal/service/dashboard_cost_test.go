@@ -19,6 +19,7 @@ package service
 import (
 	"context"
 	"encoding/csv"
+	"errors"
 	"fmt"
 	"math"
 	"os"
@@ -28,6 +29,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/wso2-open-operations/finance-tools/apps/engagement-app/backend/internal/apierror"
 	"github.com/wso2-open-operations/finance-tools/apps/engagement-app/backend/internal/clients/engagemententity"
 	"github.com/wso2-open-operations/finance-tools/apps/engagement-app/backend/internal/domain"
 )
@@ -303,15 +305,92 @@ func TestTravelCosts_Authorisation(t *testing.T) {
 	}
 }
 
+// A source that could not be read gives no figures.
 func TestTravelCosts_FailedSourcesAndTruncation(t *testing.T) {
 	f := &fakeDashboardEntity{costResp: &engagemententity.DashboardCostLines{
 		Items:       []engagemententity.DashboardCostEntry{entry("INV-1", "invoice", "T1", "2026-10-01", "USD", 10)},
 		Unavailable: []string{"card", "claim"}, Truncated: []string{"invoice"},
 	}}
-	svc := NewDashboardService(f, nil, nil, dashboardNow)
+	clock := dashboardNow()
+	svc := NewDashboardService(f, nil, nil, func() time.Time { return clock })
+	svc.(*dashboardService).costCache.now = func() time.Time { return clock }
+	var sue *apierror.ServiceUnavailableError
+	if _, err := svc.TravelCosts(context.Background(), finPerms(39, 41), cq); !errors.As(err, &sue) {
+		t.Fatalf("with a source down: err = %v, want 503 and no figures", err)
+	}
+	f.costResp.Unavailable = nil
+	clock = clock.Add(cacheIncompleteTTL)
 	s := mustSummary(t, svc, finPerms(39, 41), cq)
-	if len(s.FailedSources) != 2 || s.FailedSources[0] != "card" || !s.Truncated || s.Kpis.Total.Value != 10 {
+	if len(s.FailedSources) != 0 || !s.Truncated || s.Kpis.Total.Value != 10 {
 		t.Errorf("failedSources %v truncated %v total %v", s.FailedSources, s.Truncated, s.Kpis.Total.Value)
+	}
+}
+
+// Rates still arriving give no total.
+func TestTravelCosts_NoTotalUntilEveryRateHasArrived(t *testing.T) {
+	f := &fakeDashboardEntity{costResp: &engagemententity.DashboardCostLines{Items: []engagemententity.DashboardCostEntry{
+		entry("INV-1", "invoice", "T1", "2026-10-01", "USD", 10),
+		entry("INV-2", "invoice", "T2", "2026-10-02", "LKR", 3000),
+	}}}
+	gate := make(chan struct{})
+	rates := &fakeRates{rates: map[string]float64{"LKR": 300}, gate: gate}
+	svc := NewDashboardService(f, nil, rates, dashboardNow).(*dashboardService)
+	svc.rates.budget = 20 * time.Millisecond
+	q := CostQuery{From: "2026-01-01", To: "2026-11-05"}
+	var sue *apierror.PreparingError
+	s, err := svc.TravelCosts(context.Background(), finPerms(39, 41), q)
+	if !errors.As(err, &sue) || s != nil {
+		t.Fatalf("while rates load: %+v, %v; want 503 and no figures", s, err)
+	}
+	if _, err := svc.TravelCosts(context.Background(), finPerms(39, 41), q); !errors.As(err, &sue) {
+		t.Fatalf("second ask: err = %v, want 503", err)
+	}
+	if f.costCalls != 1 {
+		t.Errorf("cost lines read %d times while preparing, want 1", f.costCalls)
+	}
+	close(gate)
+	var got *domain.TravelCostSummary
+	waitFor(t, func() bool {
+		got, err = svc.TravelCosts(context.Background(), finPerms(39, 41), q)
+		return err == nil
+	})
+	if got.Kpis.Total.Value != 20 || len(got.NotConverted) != 0 || got.RatesPending {
+		t.Errorf("when ready: total %v notConverted %v, want 20 and nothing left out", got.Kpis.Total.Value, got.NotConverted)
+	}
+	if f.costCalls != 1 {
+		t.Errorf("cost lines read %d times, want 1 (the prepared set is kept)", f.costCalls)
+	}
+}
+
+// A failed rate lookup is not an answer: no total is given from the rest.
+func TestTravelCosts_NoTotalWhenARateLookupFailed(t *testing.T) {
+	f := &fakeDashboardEntity{costResp: &engagemententity.DashboardCostLines{Items: []engagemententity.DashboardCostEntry{
+		entry("INV-1", "invoice", "T1", "2026-10-01", "USD", 10),
+		entry("INV-2", "invoice", "T2", "2026-10-02", "LKR", 3000),
+	}}}
+	svc := NewDashboardService(f, nil, &fakeRates{err: errors.New("down")}, dashboardNow)
+	var sue *apierror.PreparingError
+	for i := 0; i < 2; i++ {
+		q := CostQuery{From: "2026-01-01", To: "2026-11-05"}
+		if s, err := svc.TravelCosts(context.Background(), finPerms(39, 41), q); !errors.As(err, &sue) {
+			t.Fatalf("ask %d: %+v, %v; want 503 and no figures", i, s, err)
+		}
+	}
+}
+
+// A currency with no rate is listed as not converted; the figures are still given.
+func TestTravelCosts_CurrencyWithNoRateIsListedNotWaitedFor(t *testing.T) {
+	f := &fakeDashboardEntity{costResp: &engagemententity.DashboardCostLines{Items: []engagemententity.DashboardCostEntry{
+		entry("INV-1", "invoice", "T1", "2026-10-01", "USD", 10),
+		entry("INV-2", "invoice", "T2", "2026-10-02", "XXX", 500),
+	}}}
+	svc := NewDashboardService(f, nil, &fakeRates{rates: map[string]float64{}}, dashboardNow)
+	for i := 0; i < 2; i++ {
+		s := mustSummary(t, svc, finPerms(39, 41), CostQuery{From: "2026-01-01", To: "2026-11-05"})
+		nc := s.NotConverted
+		if s.Kpis.Total.Value != 10 || len(nc) != 1 || nc[0].Currency != "XXX" || nc[0].Amount != 500 {
+			t.Fatalf("load %d: total %v notConverted %+v", i, s.Kpis.Total.Value, s.NotConverted)
+		}
 	}
 }
 
@@ -659,36 +738,27 @@ func TestCostGroups_MonthIsComparedWithTheSameMonthLastYear(t *testing.T) {
 	}
 }
 
-func TestTravelCosts_IncompleteLastYearGivesNoComparisonAndTheCsvSaysSo(t *testing.T) {
+// A missing last-year source gives no figures at all.
+func TestTravelCosts_IncompleteLastYearGivesNoFigures(t *testing.T) {
 	f := &fakeDashboardEntity{costFn: func(fl engagemententity.DashboardCostLinesFilter) *engagemententity.DashboardCostLines {
 		if strings.HasPrefix(fl.From, "2025") {
 			return &engagemententity.DashboardCostLines{Items: []engagemententity.DashboardCostEntry{entry("INV-p", "invoice", "T1", "2025-10-14", "USD", 100)}, Unavailable: []string{"card"}}
 		}
-		return &engagemententity.DashboardCostLines{Items: []engagemententity.DashboardCostEntry{entry("INV-1", "invoice", "T1", "2026-10-14", "USD", 200)}, Unavailable: []string{"claim"}}
+		inv := entry("INV-1", "invoice", "T1", "2026-10-14", "USD", 200)
+		return &engagemententity.DashboardCostLines{Items: []engagemententity.DashboardCostEntry{inv}}
 	}}
 	svc := NewDashboardService(f, nil, nil, dashboardNow)
-	s := mustSummary(t, svc, finPerms(39, 41), cq)
-	if len(s.ComparisonFailedSources) != 1 || s.ComparisonFailedSources[0] != "card" || s.Compare != nil || s.ComparisonUnavailable != "failedSources" {
-		t.Errorf("comparison failed sources %v compare %v unavailable %q", s.ComparisonFailedSources, s.Compare, s.ComparisonUnavailable)
+	var sue *apierror.ServiceUnavailableError
+	if _, err := svc.TravelCosts(context.Background(), finPerms(39, 41), cq); !errors.As(err, &sue) {
+		t.Fatalf("err = %v, want 503", err)
 	}
-	if s.Kpis.Total.Value != 200 || s.Kpis.Total.Previous != nil || s.Kpis.Total.ChangePercent != nil {
-		t.Errorf("total = %+v, want 200 with no comparison", s.Kpis.Total)
+	if _, err := svc.TravelCostsCSV(context.Background(), finPerms(39, 41), cq, ""); !errors.As(err, &sue) {
+		t.Fatalf("csv err = %v, want 503", err)
 	}
-	c, err := svc.TravelCostsCSV(context.Background(), finPerms(39, 41), cq, "")
-	if err != nil {
-		t.Fatal(err)
-	}
-	text := ""
-	for _, r := range c.Rows {
-		text += strings.Join(r, ",") + "\n"
-	}
-	if !strings.Contains(text, "Incomplete data,Expense Claims missing, Last year incomplete") && !strings.Contains(text, "Incomplete data,\"Expense Claims missing, Last year incomplete\"") {
-		t.Errorf("csv header lacks the incomplete data row:\n%s", text)
-	}
-	// The transactions file has no preamble to carry a note: it is only the table.
-	tx, err := svc.CostTransactionsCSV(context.Background(), finPerms(39, 41), cq)
-	if err != nil || tx.Rows[0][0] != "Date" {
-		t.Errorf("transactions csv: %v %v", tx.Rows, err)
+	q := cq
+	q.Compare = false
+	if s := mustSummary(t, svc, finPerms(39, 41), q); s.Kpis.Total.Value != 200 {
+		t.Errorf("this year alone: total %v, want 200", s.Kpis.Total.Value)
 	}
 }
 

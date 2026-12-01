@@ -19,6 +19,8 @@ package service
 import (
 	"context"
 	"errors"
+	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -115,38 +117,179 @@ func TestDashboardCache_DataAsOfIsLoadTime(t *testing.T) {
 // complete set for the full TTL.
 func TestDashboardCache_FailuresAndPartialSetsAreNotKeptLong(t *testing.T) {
 	f := &fakeDashboardEntity{costResp: &engagemententity.DashboardCostLines{Items: twoCostLines()}, fail: errors.New("down")}
-	svc := NewDashboardService(f, nil, nil, dashboardNow)
+	svcClock := dashboardNow()
+	svc := NewDashboardService(f, nil, nil, func() time.Time { return svcClock })
+	svc.(*dashboardService).costCache.now = func() time.Time { return svcClock }
 	if _, err := svc.TravelCosts(context.Background(), tsaPerms(), cq); err == nil {
 		t.Fatal("want an error")
 	}
 	f.fail = nil
+	svcClock = svcClock.Add(cacheIncompleteTTL) // the failure is remembered for a minute, not longer
 	if s := mustSummary(t, svc, tsaPerms(), cq); s.Kpis.Total.Value != 140 {
 		t.Errorf("after recovery total = %v: the failure was kept", s.Kpis.Total.Value)
 	}
 
+	var mu sync.Mutex
 	clock := time.Date(2026, 11, 5, 9, 0, 0, 0, time.UTC)
-	c := newCostSetCache(4, time.Hour, func() time.Time { return clock })
+	at := func() time.Time { mu.Lock(); defer mu.Unlock(); return clock }
+	advance := func(d time.Duration) { mu.Lock(); clock = clock.Add(d); mu.Unlock() }
+	c := newCostSetCache(4, time.Hour, at)
 	ctx := context.Background()
-	loads := 0
+	var loads atomic.Int32
 	load := func(set *costSet) func() (*costSet, error) {
-		return func() (*costSet, error) { loads++; return set, nil }
+		return func() (*costSet, error) { loads.Add(1); return set, nil }
 	}
 	_, _ = c.get(ctx, "partial", load(&costSet{failed: []string{"card"}}))
-	_, _ = c.get(ctx, "truncated", load(&costSet{truncated: true}))
-	_, _ = c.get(ctx, "ok", load(&costSet{}))
-	clock = clock.Add(2 * time.Minute)
-	loads = 0
-	_, _ = c.get(ctx, "partial", load(&costSet{}))
-	_, _ = c.get(ctx, "truncated", load(&costSet{}))
-	_, _ = c.get(ctx, "ok", load(&costSet{}))
-	if loads != 2 {
-		t.Errorf("reloads after 2 minutes = %d, want 2 (the partial and truncated sets, not the complete one)", loads)
+	_, _ = c.get(ctx, "partial", load(&costSet{failed: []string{"card"}}))
+	if loads.Load() != 2 || c.has("partial") {
+		t.Errorf("partial set: loads = %d kept = %v, want 2 loads and nothing kept", loads.Load(), c.has("partial"))
 	}
-	clock = clock.Add(time.Hour)
-	loads = 0
-	_, _ = c.get(ctx, "ok", load(&costSet{}))
-	if loads != 1 {
-		t.Errorf("complete set after the TTL: loads = %d, want 1", loads)
+	loads.Store(0)
+	first := &costSet{asOf: at()}
+	_, _ = c.get(ctx, "ok", load(first))
+	advance(59 * time.Minute)
+	if got, _ := c.get(ctx, "ok", load(&costSet{})); got != first || loads.Load() != 1 {
+		t.Errorf("within the hour: loads = %d, want the kept set", loads.Load())
+	}
+	advance(2 * time.Minute)
+	second := &costSet{asOf: at()}
+	if got, _ := c.get(ctx, "ok", load(second)); got != first {
+		t.Error("after the hour: want the kept set served while the new one loads")
+	}
+	waitFor(t, func() bool { got, _ := c.get(ctx, "ok", load(second)); return got == second })
+}
+
+// A set stored mid-hour expires at the next hour boundary, so every pod refreshes together.
+func TestDashboardCache_ExpiryIsAlignedToTheClock(t *testing.T) {
+	var mu sync.Mutex
+	clock := time.Date(2026, 11, 5, 9, 30, 0, 0, time.UTC)
+	at := func() time.Time { mu.Lock(); defer mu.Unlock(); return clock }
+	set := func(d time.Duration) { mu.Lock(); clock = clock.Add(d); mu.Unlock() }
+	c := newCostSetCache(4, time.Hour, at)
+	ctx := context.Background()
+	first := &costSet{}
+	_, _ = c.get(ctx, "k", func() (*costSet, error) { return first, nil })
+	set(29 * time.Minute) // 09:59
+	if got, _ := c.get(ctx, "k", func() (*costSet, error) { return &costSet{}, nil }); got != first {
+		t.Fatal("09:59: want the set stored at 09:30")
+	}
+	set(2 * time.Minute) // 10:01
+	second := &costSet{}
+	if got, _ := c.get(ctx, "k", func() (*costSet, error) { return second, nil }); got != first {
+		t.Fatal("10:01: want the old set served while the new one loads")
+	}
+	waitFor(t, func() bool {
+		got, _ := c.get(ctx, "k", func() (*costSet, error) { return second, nil })
+		return got == second
+	})
+}
+
+// While a source is down, a range is read once a minute, not once per request.
+func TestDashboardCache_SourceOutageIsNotReadOnEveryRequest(t *testing.T) {
+	f := &fakeDashboardEntity{costResp: &engagemententity.DashboardCostLines{
+		Items: twoCostLines(), Unavailable: []string{"card"},
+	}}
+	clock := dashboardNow()
+	svc := NewDashboardService(f, nil, nil, func() time.Time { return clock })
+	svc.(*dashboardService).costCache.now = func() time.Time { return clock }
+	for i := 0; i < 20; i++ {
+		if _, err := svc.TravelCosts(context.Background(), tsaPerms(), cq); err == nil {
+			t.Fatal("want an error while a source is down")
+		}
+	}
+	// Each page view asks for the current and the compare range: one read each, not twenty.
+	if f.costCalls != 2 {
+		t.Fatalf("cost lines read %d times, want 2 (one per range)", f.costCalls)
+	}
+	f.costResp.Unavailable = nil
+	clock = clock.Add(cacheIncompleteTTL)
+	if s := mustSummary(t, svc, tsaPerms(), cq); s.Kpis.Total.Value != 140 {
+		t.Errorf("after the marker ran out: total = %v, want 140", s.Kpis.Total.Value)
+	}
+}
+
+// A load that panics gives its slot back and leaves no call behind, so the key can be loaded again.
+func TestDashboardCache_PanickingLoadReleasesTheSlotAndTheKey(t *testing.T) {
+	c := newCostSetCache(4, time.Hour, nil)
+	ctx := context.Background()
+	func() {
+		defer func() {
+			if recover() == nil {
+				t.Error("the panic must reach the caller")
+			}
+		}()
+		_, _ = c.get(ctx, "k", func() (*costSet, error) { panic("boom") })
+	}()
+	if len(c.loads) != 0 || len(c.inflight) != 0 {
+		t.Fatalf("slots in use = %d, calls in flight = %d, want none", len(c.loads), len(c.inflight))
+	}
+	if got, err := c.get(ctx, "k", func() (*costSet, error) { return &costSet{}, nil }); err != nil || got == nil {
+		t.Errorf("get after the panic = %v, %v", got, err)
+	}
+}
+
+// The same in a background refresh of an expired value.
+func TestDashboardCache_PanickingRefreshReleasesTheSlot(t *testing.T) {
+	var mu sync.Mutex
+	clock := time.Date(2026, 11, 5, 9, 0, 0, 0, time.UTC)
+	c := newCostSetCache(4, time.Hour, func() time.Time { mu.Lock(); defer mu.Unlock(); return clock })
+	ctx := context.Background()
+	good := &costSet{}
+	_, _ = c.get(ctx, "k", func() (*costSet, error) { return good, nil })
+	mu.Lock()
+	clock = clock.Add(2 * time.Hour)
+	mu.Unlock()
+	if got, _ := c.get(ctx, "k", func() (*costSet, error) { panic("boom") }); got != good {
+		t.Fatal("want the old set served while the refresh runs")
+	}
+	waitFor(t, func() bool { c.mu.Lock(); defer c.mu.Unlock(); return len(c.inflight) == 0 })
+	if len(c.loads) != 0 {
+		t.Errorf("slots in use = %d, want none", len(c.loads))
+	}
+}
+
+// waitFor polls cond for up to two seconds.
+func waitFor(t *testing.T, cond func() bool) {
+	t.Helper()
+	for i := 0; i < 200; i++ {
+		if cond() {
+			return
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	t.Fatal("condition not met in time")
+}
+
+func TestDashboardCache_KeepsCompleteSetWhenTheNewLoadIsNot(t *testing.T) {
+	var mu sync.Mutex
+	clock := time.Date(2026, 11, 5, 9, 0, 0, 0, time.UTC)
+	at := func() time.Time { mu.Lock(); defer mu.Unlock(); return clock }
+	c := newCostSetCache(4, time.Hour, at)
+	ctx := context.Background()
+	good := &costSet{}
+	_, _ = c.get(ctx, "k", func() (*costSet, error) { return good, nil })
+	mu.Lock()
+	clock = clock.Add(2 * time.Hour)
+	mu.Unlock()
+	var tried atomic.Int32
+	for _, bad := range []func() (*costSet, error){
+		func() (*costSet, error) { tried.Add(1); return nil, errors.New("down") },
+		func() (*costSet, error) { tried.Add(1); return &costSet{ratesPending: true}, nil },
+		func() (*costSet, error) { tried.Add(1); return &costSet{failed: []string{"card"}}, nil },
+	} {
+		before := tried.Load()
+		if got, err := c.get(ctx, "k", bad); err != nil || got != good {
+			t.Fatalf("get = %v, %v; want the complete set", got, err)
+		}
+		waitFor(t, func() bool { return tried.Load() > before })
+		waitFor(t, func() bool { c.mu.Lock(); defer c.mu.Unlock(); return len(c.inflight) == 0 })
+		if got, _ := c.get(ctx, "k", func() (*costSet, error) { return good, nil }); got != good {
+			t.Fatal("the complete set was replaced by an incomplete one")
+		}
+		waitFor(t, func() bool { c.mu.Lock(); defer c.mu.Unlock(); return len(c.inflight) == 0 })
+		mu.Lock()
+		clock = clock.Add(2 * time.Hour)
+		mu.Unlock()
 	}
 }
 
@@ -273,5 +416,13 @@ func TestDashboardCache_InvalidateOnWrite(t *testing.T) {
 	<-done
 	if len(c.items) != 0 {
 		t.Error("a load that started before the clear was kept")
+	}
+}
+
+// A panic while warming the default view is logged and the warm-up goes on.
+func TestWarmTravelCosts_PanicDoesNotEscape(t *testing.T) {
+	svc := NewDashboardService(nil, nil, nil, dashboardNow).(*dashboardService)
+	if wait := svc.warmOnce(context.Background()); wait != time.Minute {
+		t.Errorf("wait = %v, want a minute after a panic", wait)
 	}
 }

@@ -18,6 +18,7 @@ package handler
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"net/http"
@@ -121,6 +122,27 @@ func TestWriteServiceError_Mapping(t *testing.T) {
 				t.Errorf("body echoes upstream or internal detail: %s", body)
 			}
 		})
+	}
+}
+
+// A preparing 503 carries a stable reason and Retry-After; any other 503 carries neither.
+func TestWriteServiceError_Preparing(t *testing.T) {
+	rec := httptest.NewRecorder()
+	err := fmt.Errorf("wrap: %w", &apierror.PreparingError{Msg: "Being prepared"})
+	writeServiceError(rec, httptest.NewRequest(http.MethodGet, "/x", nil), err)
+	var body map[string]any
+	if err := json.Unmarshal(rec.Body.Bytes(), &body); err != nil {
+		t.Fatal(err)
+	}
+	if rec.Code != 503 || body["code"] != float64(503) || body["message"] != "Being prepared" ||
+		body["reason"] != "preparing" || rec.Header().Get("Retry-After") != "5" {
+		t.Errorf("got %d %v retry-after %q", rec.Code, body, rec.Header().Get("Retry-After"))
+	}
+
+	rec = httptest.NewRecorder()
+	writeServiceError(rec, httptest.NewRequest(http.MethodGet, "/x", nil), &apierror.ServiceUnavailableError{Msg: "down"})
+	if rec.Code != 503 || strings.Contains(rec.Body.String(), "reason") || rec.Header().Get("Retry-After") != "" {
+		t.Errorf("plain 503 = %d %s retry-after %q", rec.Code, rec.Body, rec.Header().Get("Retry-After"))
 	}
 }
 

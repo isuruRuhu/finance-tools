@@ -90,6 +90,9 @@ type dashboardService struct {
 	costCache     *costSetCache
 	aggCache      *loadCache[any]
 	noValidVisaID int
+	// prep is the date ranges whose cost set is being finished in the background.
+	prepMu sync.Mutex
+	prep   map[string]bool
 }
 
 // InvalidateCache drops everything this pod has cached for the dashboard. It
@@ -137,9 +140,13 @@ func NewDashboardService(entity engagemententity.DashboardAPI, hr hrentity.Clien
 		now = time.Now
 	}
 	s := &dashboardService{entity: entity, now: now, rates: newDashboardRates(currency, now),
-		cacheTTL: config.DefaultDashboardCacheTTL, noValidVisaID: 333}
+		cacheTTL: config.DefaultDashboardCacheTTL, noValidVisaID: 333, prep: map[string]bool{}}
 	for _, o := range opts {
 		o(s)
+	}
+	// The entity keeps the settled rates of past months when it can.
+	if st, ok := entity.(dashboardRateStore); ok {
+		s.rates.store = st
 	}
 	s.costCache = newCostSetCache(costSetCacheSize, s.cacheTTL, nil)
 	s.aggCache = newLoadCache[any](dashboardAggCacheSize, s.cacheTTL, dashboardAggMaxLoads, nil)

@@ -62,9 +62,12 @@ func (s *dashboardService) JobCostSummary(ctx context.Context, p domain.Perms, j
 		return nil, err
 	}
 	set := s.buildCostSet(ctx, res)
+	if set.ratesPending {
+		// The lookups carry on in the background; the webapp asks again.
+		return nil, errCostPreparing
+	}
 	lines, asOf := set.lines, set.asOf
 	out.Incomplete = set.truncated || len(set.failed) > 0
-	out.RatesPending = set.ratesPending
 	for _, f := range set.failed {
 		if visible[f] && !contains(out.FailedSources, f) {
 			out.FailedSources = append(out.FailedSources, f)

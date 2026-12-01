@@ -120,6 +120,8 @@ func main() {
 		slog.Warn("EMAIL_DISABLED is set: emails are logged, not sent")
 	}
 
+	background, stopBackground := context.WithCancel(context.Background())
+	defer stopBackground()
 	handler := server.NewRouter(server.Deps{
 		Verifier:            verifier,
 		Userinfo:            oidc.NewUserinfoClient(cfg.JWT.UserinfoURL, nil),
@@ -134,6 +136,7 @@ func main() {
 		CORSAllowedOrigins:  cfg.CORSAllowedOrigins,
 		ReportMaxConcurrent: cfg.ReportMaxConcurrent,
 		DashboardCacheTTL:   cfg.DashboardCacheTTL,
+		Background:          background,
 		AccessRequestEmail:  cfg.AccessRequestEmail,
 	})
 	srv := server.New(":"+cfg.ServerPort, handler)

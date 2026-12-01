@@ -121,6 +121,10 @@ address under it in a smaller line (the address alone when the name is unknown).
 
 The dashboard keeps what is slow to build in memory, in each pod, so when one user loads it the next users get it at once (`DASHBOARD_CACHE_TTL`, default 1 hour, `0` turns it off).
 
+Travel Costs gives figures only when complete: every cost source was read and every amount that needs an exchange rate has the rate service's answer; until then the travel-costs endpoints answer 503 and One WSO2 asks again. The pod prepares the default view at start and at each cache expiry, and expiry is aligned to the clock (on the hour for `1h`).
+
+Month-end rates of past months are kept in `travelapp.dashboard_fx_rate` through the Engagement Entity (`GET`/`POST /dashboard/fx-rates`; create the table with `entity/engagement-entity/Resources/travelapp_table_update_v1.1.1.sql`), so a restart prepares in seconds. Without the table the backend keeps them in memory only.
+
 - **What is cached:** only data that is the same for everyone who asks the same question: the Travel Costs line sets (per date range, all four sources, unfiltered) and the Engagement Entity's aggregates (Travel, Engagements, Travel Team, Engagement Manager, Marketing Events, Allocations Today), each keyed by its query (dates, filters, sections, business date), never by user. The travel agent view is keyed by agency.
 - **Permissions:** privilege filtering and scope (agents see their own agency, finance-only roles see no engagement columns, source rights, widget rights) run on every request after the cache is read, so two users with different rights share one read and still get different answers.
 - **Always live:** Waiting on You (work queues), the Me overview, Account Manager (the caller's own engagements) and trip visas.

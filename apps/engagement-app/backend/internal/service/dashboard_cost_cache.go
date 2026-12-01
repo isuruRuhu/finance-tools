@@ -18,8 +18,12 @@ package service
 
 import (
 	"context"
+	"errors"
+	"log/slog"
 	"sync"
 	"time"
+
+	"github.com/wso2-open-operations/finance-tools/apps/engagement-app/backend/internal/apierror"
 )
 
 // Dashboard data is cached in this pod and shared by every caller. What is
@@ -42,9 +46,10 @@ const (
 	// dashboardAggCacheSize bounds the entity aggregates (small, a few KB each).
 	dashboardAggCacheSize = 256
 	dashboardAggMaxLoads  = 8
-	// cacheIncompleteTTL is how long a result that is partial (a failed source,
-	// truncated lines or exchange rates still loading) is kept: briefly, so the gap is retried soon.
+	// cacheIncompleteTTL is how long a cost set over the line cap is kept.
 	cacheIncompleteTTL = time.Minute
+	// costPrepareWithin is how long one preparation tries to get the rates a cost set needs.
+	costPrepareWithin = 20 * time.Minute
 )
 
 // loadCache is an LRU with a TTL and a line/weight budget. It shares one load
@@ -59,7 +64,11 @@ type loadCache[V any] struct {
 	maxWeight int           // zero: no weight budget
 	weight    func(V) int
 	// ttlFor shortens the TTL of one value (nil: ttl for all).
-	ttlFor   func(V) time.Duration
+	ttlFor func(V) time.Duration
+	// usable says whether a loaded value may be kept; when set, an expired value is served while a new one loads.
+	usable func(V) bool
+	// aligned makes values expire on multiples of the TTL on the clock.
+	aligned  bool
 	now      func() time.Time
 	items    map[string]*cacheEntry[V]
 	order    []string // least recently used first
@@ -67,7 +76,12 @@ type loadCache[V any] struct {
 	gen      uint64   // bumped by clear; a load that started before it is not kept
 	inflight map[string]*cacheCall[V]
 	loads    chan struct{}
+	// failedUntil is when a key's recent load found a source down; until then it is not read again.
+	failedUntil map[string]time.Time
 }
+
+// errCacheLoadPanicked is what callers that joined a load get when it panicked.
+var errCacheLoadPanicked = errors.New("the cache load panicked")
 
 type cacheEntry[V any] struct {
 	val     V
@@ -90,11 +104,13 @@ func newCostSetCache(size int, ttl time.Duration, now func() time.Time) *costSet
 	c.maxWeight = costSetMaxLines
 	c.weight = func(s *costSet) int { return len(s.lines) }
 	c.ttlFor = func(s *costSet) time.Duration {
-		if s.truncated || len(s.failed) > 0 || s.ratesPending {
+		if s.truncated {
 			return min(ttl, cacheIncompleteTTL)
 		}
 		return ttl
 	}
+	c.usable = (*costSet).complete
+	c.aligned = true
 	return c
 }
 
@@ -105,7 +121,7 @@ func newLoadCache[V any](size int, ttl time.Duration, maxLoads int, now func() t
 	return &loadCache[V]{
 		size: size, ttl: ttl, now: now,
 		items: map[string]*cacheEntry[V]{}, inflight: map[string]*cacheCall[V]{},
-		loads: make(chan struct{}, maxLoads),
+		loads: make(chan struct{}, maxLoads), failedUntil: map[string]time.Time{},
 	}
 }
 
@@ -141,7 +157,34 @@ func (c *loadCache[V]) clear() {
 	c.order, c.total = nil, 0
 	c.gen++
 	c.inflight = map[string]*cacheCall[V]{}
+	c.failedUntil = map[string]time.Time{}
 	c.mu.Unlock()
+}
+
+// markFailed makes key skip reads for cacheIncompleteTTL, unless a clear happened since generation gen.
+func (c *loadCache[V]) markFailed(key string, gen uint64) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if gen == c.gen {
+		c.failedUntil[key] = c.now().Add(cacheIncompleteTTL)
+	}
+}
+
+// recentlyFailed reports whether key's last load found a source down less than cacheIncompleteTTL ago.
+func (c *loadCache[V]) recentlyFailed(key string) bool {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return c.failedLocked(key)
+}
+
+// failedLocked is recentlyFailed with mu held; it drops a marker that has run out.
+func (c *loadCache[V]) failedLocked(key string) bool {
+	until, ok := c.failedUntil[key]
+	if ok && !c.now().Before(until) {
+		delete(c.failedUntil, key)
+		return false
+	}
+	return ok
 }
 
 // acquire waits for one of the read slots until ctx ends. Every read from the
@@ -171,6 +214,16 @@ func (c *loadCache[V]) get(ctx context.Context, key string, load func() (V, erro
 		if e, ok := c.items[key]; ok {
 			if c.now().Before(e.expires) {
 				c.touch(key)
+				c.mu.Unlock()
+				return e.val, nil
+			}
+			if c.usable != nil {
+				c.touch(key)
+				if _, busy := c.inflight[key]; !busy && !c.failedLocked(key) {
+					call := &cacheCall[V]{done: make(chan struct{})}
+					c.inflight[key] = call
+					go c.refresh(key, call, c.gen, load)
+				}
 				c.mu.Unlock()
 				return e.val, nil
 			}
@@ -204,8 +257,7 @@ func (c *loadCache[V]) get(ctx context.Context, key string, load func() (V, erro
 			close(call.done)
 			return zero, err
 		}
-		call.val, call.err = load()
-		c.release()
+		c.run(key, call, load)
 
 		c.mu.Lock()
 		if c.inflight[key] == call {
@@ -220,8 +272,85 @@ func (c *loadCache[V]) get(ctx context.Context, key string, load func() (V, erro
 	}
 }
 
-// store keeps v unless caching is off, a clear happened since the load began,
-// or v alone is over the weight budget. The caller holds mu.
+// run runs load holding a read slot. If load panics, the slot is given back, the call is removed and
+// closed with an error so joiners do not wait forever, and the panic goes on.
+func (c *loadCache[V]) run(key string, call *cacheCall[V], load func() (V, error)) {
+	done := false
+	defer func() {
+		if done {
+			return
+		}
+		c.mu.Lock()
+		if c.inflight[key] == call {
+			delete(c.inflight, key)
+		}
+		c.mu.Unlock()
+		call.err = errCacheLoadPanicked
+		close(call.done)
+	}()
+	func() {
+		defer c.release()
+		call.val, call.err = load()
+	}()
+	done = true
+}
+
+// refresh reloads key in the background; a failed or unusable load keeps the old value.
+func (c *loadCache[V]) refresh(key string, call *cacheCall[V], gen uint64, load func() (V, error)) {
+	defer func() {
+		if rec := recover(); rec != nil {
+			slog.Error("dashboard cache refresh panicked", "panic", rec)
+			call.err = errCacheLoadPanicked
+		}
+		c.mu.Lock()
+		if c.inflight[key] == call {
+			delete(c.inflight, key)
+		}
+		c.mu.Unlock()
+		close(call.done)
+	}()
+	func() {
+		c.loads <- struct{}{}
+		defer c.release()
+		call.val, call.err = load()
+	}()
+	if call.err != nil {
+		var prep *apierror.PreparingError
+		if errors.As(call.err, &prep) {
+			slog.Debug("dashboard cache refresh: rates still loading, serving the previous data")
+			return
+		}
+		slog.Warn("dashboard cache refresh failed, serving the previous data", "err", call.err)
+		return
+	}
+	c.mu.Lock()
+	c.store(key, call.val, gen)
+	c.mu.Unlock()
+}
+
+// put keeps v for key unless a clear happened since generation gen.
+func (c *loadCache[V]) put(key string, v V, gen uint64) {
+	c.mu.Lock()
+	c.store(key, v, gen)
+	c.mu.Unlock()
+}
+
+// generation is the count of clears so far; see put.
+func (c *loadCache[V]) generation() uint64 {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return c.gen
+}
+
+// has reports whether a value is kept for key, fresh or expired.
+func (c *loadCache[V]) has(key string) bool {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	_, ok := c.items[key]
+	return ok
+}
+
+// store keeps v unless caching is off, v is not usable, a clear happened, or v is over budget. The caller holds mu.
 func (c *loadCache[V]) store(key string, v V, gen uint64) {
 	ttl := c.ttl
 	if c.ttlFor != nil {
@@ -231,11 +360,15 @@ func (c *loadCache[V]) store(key string, v V, gen uint64) {
 	if c.weight != nil {
 		w = c.weight(v)
 	}
-	if ttl <= 0 || gen != c.gen || (c.maxWeight > 0 && w > c.maxWeight) {
+	if ttl <= 0 || gen != c.gen || (c.maxWeight > 0 && w > c.maxWeight) || (c.usable != nil && !c.usable(v)) {
 		return
 	}
 	c.evict(key)
-	c.items[key] = &cacheEntry[V]{val: v, weight: w, expires: c.now().Add(ttl)}
+	expires := c.now().Add(ttl)
+	if c.aligned {
+		expires = c.now().Truncate(ttl).Add(ttl)
+	}
+	c.items[key] = &cacheEntry[V]{val: v, weight: w, expires: expires}
 	c.total += w
 	c.touch(key)
 	for len(c.order) > 1 && (len(c.order) > c.size || (c.maxWeight > 0 && c.total > c.maxWeight)) {
