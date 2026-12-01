@@ -119,21 +119,7 @@ func main() {
 	}
 
 	repository.SetAllocationBudget(hasBudget && hasApproval && hasAllocBudget)
-	enabled := cfg.BudgetsEnabled
-	if enabled {
-		raw := cfg.BudgetsEffectiveFrom
-		if raw == "" {
-			raw = config.DefaultBudgetsEffectiveFrom
-		}
-		from, err := repository.ParseBudgetsEffectiveFrom(raw)
-		if err != nil {
-			log.Printf("ERROR: BUDGETS_EFFECTIVE_FROM is set but cannot be used, so the budgets stay OFF: %v", err)
-			enabled = false
-		} else {
-			repository.SetBudgetsEffectiveFrom(from)
-		}
-	}
-	repository.SetBudgetsEnabled(enabled)
+	repository.ConfigureBudgets(cfg.BudgetsEnabled, cfg.BudgetsEffectiveFrom)
 	if cfg.BudgetsEnabled && !(hasBudget && hasApproval && hasAllocBudget) {
 		log.Println("INFO: the budget tables or columns are not installed yet (run the travelapp v1.2.x scripts): budgets are not applied and nothing changes")
 	}
@@ -143,7 +129,7 @@ func main() {
 			from = t.Format("2006-01-02T15:04:05Z")
 		}
 		log.Printf("INFO: travel budgets: enabled=%t effectiveFrom=%s tablesPresent=%t applying=%t (an allocation added before the instant is never governed; the Engagement backend, on by default too, decides and emails)",
-			enabled, from, hasBudget && hasApproval && hasAllocBudget, repository.BudgetsApply())
+			cfg.BudgetsEnabled, from, hasBudget && hasApproval && hasAllocBudget, repository.BudgetsApply())
 	}
 	if hasBudget && hasApproval && !hasAllocBudget {
 		log.Println("WARNING: the allocation budget tables or columns are missing (run Resources/travelapp_table_update_v1.2.3.sql): trips are created at once, without waiting for budget approval")

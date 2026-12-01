@@ -26,6 +26,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/wso2-open-operations/finance-tools/entity/engagement-entity/internal/apierror"
 	"github.com/wso2-open-operations/finance-tools/entity/engagement-entity/internal/domain"
 )
 
@@ -544,12 +545,14 @@ func (r *allocationRepo) Search(ctx context.Context, req domain.AllocationSearch
 // budget decision (they qualify, were added after go-live, a budget year holds
 // their dates) but have neither a row nor a trip yet: the budget step has not
 // finished (or not started), and the reconciliation will decide them.
-func (r *allocationRepo) preparingRefs(ctx context.Context, rows []domain.AllocationRecord, trips map[string][]domain.AllocationTravelRef, refs map[string]*domain.AllocationBudgetRef) (map[string]*domain.AllocationBudgetRef, error) {
+func (r *allocationRepo) preparingRefs(ctx context.Context, rows []domain.AllocationRecord,
+	trips map[string][]domain.AllocationTravelRef, refs map[string]*domain.AllocationBudgetRef) (map[string]*domain.AllocationBudgetRef, error) {
 	return preparingRefsOf(ctx, r.travel, rows, trips, refs)
 }
 
 // preparingRefsOf is preparingRefs over a travelapp pool (the engagement roster uses it too).
-func preparingRefsOf(ctx context.Context, travel budgetQueryer, rows []domain.AllocationRecord, trips map[string][]domain.AllocationTravelRef, refs map[string]*domain.AllocationBudgetRef) (map[string]*domain.AllocationBudgetRef, error) {
+func preparingRefsOf(ctx context.Context, travel budgetQueryer, rows []domain.AllocationRecord,
+	trips map[string][]domain.AllocationTravelRef, refs map[string]*domain.AllocationBudgetRef) (map[string]*domain.AllocationBudgetRef, error) {
 	out := map[string]*domain.AllocationBudgetRef{}
 	if !BudgetsApply() {
 		return out, nil
@@ -574,7 +577,8 @@ func preparingRefsOf(ctx context.Context, travel budgetQueryer, rows []domain.Al
 
 // allocationBudgetRefs reads the budget state of allocations that have one
 // (their trip waits for its budget, or has none yet). Empty before v1.2.3.
-func (r *allocationRepo) allocationBudgetRefs(ctx context.Context, ids []string) (map[string]*domain.AllocationBudgetRef, error) {
+func (r *allocationRepo) allocationBudgetRefs(ctx context.Context,
+	ids []string) (map[string]*domain.AllocationBudgetRef, error) {
 	return budgetRefsOf(ctx, r.travel, ids)
 }
 
@@ -599,7 +603,8 @@ func budgetRefsOf(ctx context.Context, travel *sql.DB, ids []string) (map[string
 		if err := rows.Scan(&id, &st, &line, &year, &reason, &by); err != nil {
 			return nil, fmt.Errorf("allocation.Search budget refs scan: %w", err)
 		}
-		out[id] = &domain.AllocationBudgetRef{Status: st, BudgetLineID: nullInt(line), BudgetYear: nullInt(year), Reason: nullStr(reason), AddedBy: by}
+		out[id] = &domain.AllocationBudgetRef{Status: st, BudgetLineID: nullInt(line), BudgetYear: nullInt(year),
+			Reason: nullStr(reason), AddedBy: by}
 	}
 	return out, rows.Err()
 }
@@ -625,10 +630,17 @@ func (r *allocationRepo) allocationBudgetIDs(ctx context.Context, states []strin
 		return nil, nil
 	}
 	rows, err := r.travel.QueryContext(ctx, `SELECT allocation_id FROM allocation_budget WHERE status IN (`+
-		Placeholders(len(statuses))+`) LIMIT `+strconv.Itoa(budgetAllocationIDsMax), Args(statuses)...)
+		Placeholders(len(statuses))+`) ORDER BY allocation_id LIMIT `+strconv.Itoa(budgetAllocationIDsMax+1), Args(statuses)...)
 	if err != nil {
 		return nil, fmt.Errorf("allocation.Search budget ids: %w", err)
 	}
+	return budgetIDsWithinCap(rows)
+}
+
+// budgetIDsWithinCap reads the ids of a Budget filter look-up. The look-up asks for one more than the cap: when
+// it comes back, the filter matches more allocations than the search can take, and answering from a subset would
+// give a wrong list and a wrong total, so it is a 400 asking for a narrower filter.
+func budgetIDsWithinCap(rows *sql.Rows) ([]string, error) {
 	defer rows.Close()
 	var ids []string
 	for rows.Next() {
@@ -638,7 +650,13 @@ func (r *allocationRepo) allocationBudgetIDs(ctx context.Context, states []strin
 		}
 		ids = append(ids, id)
 	}
-	return ids, rows.Err()
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	if len(ids) > budgetAllocationIDsMax {
+		return nil, &apierror.ValidationError{Msg: fmt.Sprintf("The Budget filter matches more than %d allocations: narrow the search with another filter.", budgetAllocationIDsMax)}
+	}
+	return ids, nil
 }
 
 // budgetAllocationIDsMax bounds the ids a Budget filter hands to the allocation query.
@@ -647,20 +665,11 @@ const budgetAllocationIDsMax = 5000
 // budgetAllocationIDs are the allocation ids of the trips that match cond (a BudgetStatesWhere).
 func (r *allocationRepo) budgetAllocationIDs(ctx context.Context, cond string) ([]string, error) {
 	rows, err := r.travel.QueryContext(ctx, `SELECT DISTINCT t.allocation_id FROM travel AS t
-		WHERE t.allocation_id IS NOT NULL AND `+cond+` LIMIT `+strconv.Itoa(budgetAllocationIDsMax))
+		WHERE t.allocation_id IS NOT NULL AND `+cond+` ORDER BY t.allocation_id LIMIT `+strconv.Itoa(budgetAllocationIDsMax+1))
 	if err != nil {
 		return nil, fmt.Errorf("allocation.Search budget: %w", err)
 	}
-	defer rows.Close()
-	var ids []string
-	for rows.Next() {
-		var id string
-		if err := rows.Scan(&id); err != nil {
-			return nil, fmt.Errorf("allocation.Search budget scan: %w", err)
-		}
-		ids = append(ids, id)
-	}
-	return ids, rows.Err()
+	return budgetIDsWithinCap(rows)
 }
 
 // travelRowsOf reads the travelapp.travel rows created for the allocations.

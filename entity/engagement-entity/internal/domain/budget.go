@@ -25,19 +25,13 @@ const (
 
 // Allocation type rule kinds.
 const (
-	BudgetRuleLine       = "LINE"
-	BudgetRuleRegion     = "REGION"
-	BudgetRuleTeam       = "TEAM"
-	BudgetRuleEngagement = "ENGAGEMENT"
-	BudgetRuleNone       = "NONE"
+	BudgetRuleLine = "LINE"
+	BudgetRuleNone = "NONE"
 )
 
 // Suggestion sources and who chose a trip's line.
 const (
-	BudgetSourceEngagement     = "ENGAGEMENT"
 	BudgetSourceAllocationType = "ALLOCATION_TYPE"
-	BudgetSourceRegion         = "REGION"
-	BudgetSourceTeam           = "TEAM"
 	BudgetSourceNone           = "NONE"
 	BudgetChosenUser           = "USER"
 	BudgetChosenSystem         = "SYSTEM"
@@ -50,11 +44,11 @@ const (
 	BudgetApprovalRejected = "Rejected"
 )
 
-// BudgetApprovalDecidedDays is how far back the Decided list of approvals reaches.
+// BudgetApprovalDecidedDays is how far back the decided rows of GET /budgets/allocations reach.
 const BudgetApprovalDecidedDays = 90
 
-// BudgetNeedsLineMax caps the page size of GET /budgets/needs-line.
-const BudgetNeedsLineMax = 200
+// BudgetListMax caps the page size of the budget lists (GET /budgets/allocations).
+const BudgetListMax = 200
 
 // BudgetHoldersMax caps the holders of one line.
 const BudgetHoldersMax = 10
@@ -145,44 +139,6 @@ type BudgetAllocationTypeRuleRequest struct {
 	UpdatedBy string  `json:"updatedBy"`
 }
 
-// BudgetRegionRule maps a funding region (and sub region) to a Sales line.
-type BudgetRegionRule struct {
-	Region    string  `json:"region"`
-	SubRegion *string `json:"subRegion"`
-	LineCode  *string `json:"lineCode"`
-}
-
-// BudgetRegionRulesResponse is GET /budgets/region-rules.
-type BudgetRegionRulesResponse struct {
-	Rules []BudgetRegionRule `json:"rules"`
-}
-
-// BudgetTeamRule maps a traveller's HR team to a line. A nil column matches any.
-type BudgetTeamRule struct {
-	ID           int     `json:"id"`
-	BusinessUnit *string `json:"businessUnit"`
-	Department   *string `json:"department"`
-	Team         *string `json:"team"`
-	LineCode     string  `json:"lineCode"`
-}
-
-// BudgetTeamRulesResponse is GET /budgets/team-rules.
-type BudgetTeamRulesResponse struct {
-	Rules []BudgetTeamRule `json:"rules"`
-}
-
-// BudgetEngagementLine is the line set on an engagement (nil when unset).
-type BudgetEngagementLine struct {
-	EngagementID string  `json:"engagementId"`
-	LineCode     *string `json:"lineCode"`
-}
-
-// BudgetEngagementLineRequest is PUT /budgets/engagements/{engagementId}/line.
-type BudgetEngagementLineRequest struct {
-	LineCode  *string `json:"lineCode"`
-	UpdatedBy string  `json:"updatedBy"`
-}
-
 // BudgetTrip is a trip with its budget line (TripBudget).
 type BudgetTrip struct {
 	JobNumber        string  `json:"jobNumber"`
@@ -224,48 +180,6 @@ const (
 	BudgetStateRejected   = "rejected"
 	BudgetStateNoApproval = "noApproval"
 )
-
-// BudgetNeedsLineFilter narrows GET /budgets/needs-line. Empty fields are not applied.
-type BudgetNeedsLineFilter struct {
-	// AllocationType is the trip's allocation type name (travel.engagement_type).
-	AllocationType string
-	EngagementID   string
-	// Month is the start month, YYYY-MM.
-	Month string
-	// Search is a substring of the job number, traveller email or customer.
-	Search string
-}
-
-// BudgetApprovalRequest is POST /budgets/trips/{jobNumber}/approval. The
-// decision applies only while the trip is Pending on BudgetLineID.
-type BudgetApprovalRequest struct {
-	Decision     string  `json:"decision"`
-	BudgetLineID int     `json:"budgetLineId"`
-	Reason       *string `json:"reason"`
-	DecidedBy    string  `json:"decidedBy"`
-}
-
-// BudgetApprovalFilter selects GET /budgets/approvals.
-type BudgetApprovalFilter struct {
-	// Decided lists Approved and Rejected trips of the last 90 days, else Pending.
-	Decided bool
-	// LineIDs limits the lines; nil is every line.
-	LineIDs []int
-	Limit   int
-	Offset  int
-}
-
-// BudgetTripRequest is PUT /budgets/trips/{jobNumber}.
-type BudgetTripRequest struct {
-	BudgetLineID *int   `json:"budgetLineId"`
-	UpdatedBy    string `json:"updatedBy"`
-}
-
-// BudgetNeedsLineResponse is GET /budgets/needs-line.
-type BudgetNeedsLineResponse struct {
-	Items []BudgetTrip `json:"items"`
-	Total int          `json:"total"`
-}
 
 // BudgetLedgerFilter selects the ledger: trips whose start date is in From..To.
 type BudgetLedgerFilter struct {

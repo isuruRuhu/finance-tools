@@ -50,14 +50,16 @@ func TestBudgetLedger_UnassignedSpendIsProcessedToo(t *testing.T) {
 	withBudgetTables(t, true)
 	withBudgetApproval(t, false)
 	r, tm, em := newBudgetRepo(t, true)
-	tm.ExpectQuery(re("FROM travel AS t")).WillReturnRows(sqlmock.NewRows([]string{"j", "l", "s", "c", "sd", "ed", "rd", "ap"}))
+	tm.ExpectQuery(re("FROM travel AS t")).WillReturnRows(sqlmock.NewRows([]string{"j", "l", "s", "c", "sd", "ed", "rd",
+		"ap"}))
 	tm.ExpectQuery(re("FROM invoice AS i")).WillReturnRows(sqlmock.NewRows([]string{"j", "c", "a"}))
 	tm.ExpectQuery(re("FROM perdiem_payment AS pp")).WillReturnRows(sqlmock.NewRows([]string{"j", "c", "a"}))
 	em.ExpectQuery(re(`AND COALESCE(c.status, '') = 'submitted' AND (c.travel_job_number IS NULL`)).
 		WillReturnRows(sqlmock.NewRows([]string{"m", "c", "a", "cc", "cca"}))
 	em.ExpectQuery(re(`AND COALESCE(c.status, '') = '3' AND (c.travel_job_number IS NULL`)).
 		WillReturnRows(sqlmock.NewRows([]string{"m", "c", "a", "cc", "cca"}))
-	if _, err := r.Ledger(context.Background(), domain.BudgetLedgerFilter{From: "2027-01-01", To: "2027-12-31", Unassigned: true}); err != nil {
+	if _, err := r.Ledger(context.Background(),
+		domain.BudgetLedgerFilter{From: "2027-01-01", To: "2027-12-31", Unassigned: true}); err != nil {
 		t.Fatal(err)
 	}
 }
@@ -67,7 +69,8 @@ func TestBudgetLedger_UnassignedSpendIsProcessedToo(t *testing.T) {
 func TestBudgetLedger_AwaitingApprovalIsSeparate(t *testing.T) {
 	withAllocationBudget(t, true)
 	r, tm, _ := newBudgetRepo(t, false)
-	tm.ExpectQuery(re("FROM travel AS t")).WillReturnRows(sqlmock.NewRows([]string{"j", "l", "s", "c", "sd", "ed", "rd", "ap"}))
+	tm.ExpectQuery(re("FROM travel AS t")).WillReturnRows(sqlmock.NewRows([]string{"j", "l", "s", "c", "sd", "ed", "rd",
+		"ap"}))
 	tm.ExpectQuery(re("FROM allocation_budget WHERE status IN (?, ?) AND start_date BETWEEN ? AND ?")).
 		WithArgs("Pending", "PendingLeadership", "2027-01-01", "2027-12-31", budgetLedgerTripMax+1).
 		WillReturnRows(sqlmock.NewRows([]string{"a", "l", "c", "sd", "s"}).
@@ -100,7 +103,7 @@ func TestAllocationUpdate_LeavingConfirmedWithdrawsTheBudgetRow(t *testing.T) {
 	if err != nil || !cancelled {
 		t.Fatal(cancelled, err)
 	}
-	if err := m.repo.withdrawAllocationBudget(context.Background(), "A0000000001", "mgr@example.com"); err != nil {
+	if err := withdrawInOwnTx(m.repo, "A0000000001", "mgr@example.com"); err != nil {
 		t.Fatal(err)
 	}
 }

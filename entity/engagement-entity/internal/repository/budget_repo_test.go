@@ -76,8 +76,10 @@ func TestBudgetCreateLine_InsertsActiveAndDuplicateIsConflict(t *testing.T) {
 		WithArgs(2027, "X", "Sales", "X", 10.0, "Active", 5, "fin@example.com").
 		WillReturnResult(sqlmock.NewResult(7, 1))
 	tm.ExpectExec(re("DELETE FROM budget_line_holder WHERE line_id = ?")).WithArgs(int64(7)).WillReturnResult(sqlmock.NewResult(0, 0))
-	tm.ExpectExec(re("INSERT INTO budget_line_holder (line_id, email)")).WithArgs(int64(7), "a@wso2.com").WillReturnResult(sqlmock.NewResult(0, 1))
-	tm.ExpectExec(re("INSERT INTO budget_line_holder (line_id, email)")).WithArgs(int64(7), "b@wso2.com").WillReturnResult(sqlmock.NewResult(0, 1))
+	tm.ExpectExec(re("INSERT INTO budget_line_holder (line_id, email)")).WithArgs(int64(7),
+		"a@wso2.com").WillReturnResult(sqlmock.NewResult(0, 1))
+	tm.ExpectExec(re("INSERT INTO budget_line_holder (line_id, email)")).WithArgs(int64(7),
+		"b@wso2.com").WillReturnResult(sqlmock.NewResult(0, 1))
 	tm.ExpectCommit()
 	id, err := r.CreateLine(context.Background(), in)
 	if err != nil || id != 7 {
@@ -85,7 +87,8 @@ func TestBudgetCreateLine_InsertsActiveAndDuplicateIsConflict(t *testing.T) {
 	}
 
 	tm.ExpectBegin()
-	tm.ExpectExec(re("INSERT INTO budget_line (")).WillReturnError(&mysql.MySQLError{Number: 1062, Message: "Duplicate entry"})
+	tm.ExpectExec(re("INSERT INTO budget_line (")).WillReturnError(&mysql.MySQLError{Number: 1062,
+		Message: "Duplicate entry"})
 	tm.ExpectRollback()
 	_, err = r.CreateLine(context.Background(), in)
 	var ce *apierror.ConflictError
@@ -101,18 +104,21 @@ func TestBudgetUpdateAndRetireLine(t *testing.T) {
 		WithArgs("Sales", "EU", 75000.0, 40, "Active", "fin@example.com", 7).
 		WillReturnResult(sqlmock.NewResult(0, 1))
 	tm.ExpectExec(re("DELETE FROM budget_line_holder WHERE line_id = ?")).WithArgs(int64(7)).WillReturnResult(sqlmock.NewResult(0, 1))
-	tm.ExpectExec(re("INSERT INTO budget_line_holder (line_id, email)")).WithArgs(int64(7), "r@wso2.com").WillReturnResult(sqlmock.NewResult(0, 1))
+	tm.ExpectExec(re("INSERT INTO budget_line_holder (line_id, email)")).WithArgs(int64(7),
+		"r@wso2.com").WillReturnResult(sqlmock.NewResult(0, 1))
 	tm.ExpectCommit()
-	if err := r.UpdateLine(context.Background(), 7, domain.BudgetLineUpdateRequest{FunctionName: "Sales", SubFunction: "EU",
-		HolderEmails: &[]string{"r@wso2.com"}, AmountUSD: 75000, SortOrder: 40, Status: "Active", UpdatedBy: "fin@example.com"}); err != nil {
+	if err := r.UpdateLine(context.Background(), 7,
+		domain.BudgetLineUpdateRequest{FunctionName: "Sales", SubFunction: "EU",
+			HolderEmails: &[]string{"r@wso2.com"}, AmountUSD: 75000, SortOrder: 40, Status: "Active", UpdatedBy: "fin@example.com"}); err != nil {
 		t.Fatal(err)
 	}
 	// Without holderEmails the holders are left alone.
 	tm.ExpectBegin()
 	tm.ExpectExec(re("UPDATE budget_line SET function_name = ?")).WillReturnResult(sqlmock.NewResult(0, 1))
 	tm.ExpectCommit()
-	if err := r.UpdateLine(context.Background(), 7, domain.BudgetLineUpdateRequest{FunctionName: "Sales", SubFunction: "EU",
-		AmountUSD: 75000, Status: "Active"}); err != nil {
+	if err := r.UpdateLine(context.Background(), 7,
+		domain.BudgetLineUpdateRequest{FunctionName: "Sales", SubFunction: "EU",
+			AmountUSD: 75000, Status: "Active"}); err != nil {
 		t.Fatal(err)
 	}
 	// Retire is a soft delete: the row stays, trips keep the line.
@@ -167,32 +173,6 @@ func TestBudgetSaveAllocationTypeRule_InsertsThenUpdates(t *testing.T) {
 	}
 }
 
-func TestBudgetEngagementLine_SetAndClear(t *testing.T) {
-	r, tm, _ := newBudgetRepo(t, false)
-	tm.ExpectQuery(re("SELECT line_code FROM engagement_budget_line")).WithArgs("1234").
-		WillReturnRows(sqlmock.NewRows([]string{"c"}))
-	if c, err := r.EngagementLine(context.Background(), "1234"); err != nil || c != nil {
-		t.Fatalf("unset: %v, %v", c, err)
-	}
-	code := "GA_BOARD"
-	tm.ExpectBegin()
-	tm.ExpectQuery(re("FROM engagement_budget_line WHERE engagement_id = ? FOR UPDATE")).
-		WillReturnRows(sqlmock.NewRows([]string{"n"}).AddRow(0))
-	tm.ExpectExec(re("INSERT INTO engagement_budget_line")).WithArgs("1234", "GA_BOARD", "a@example.com").
-		WillReturnResult(sqlmock.NewResult(0, 1))
-	tm.ExpectCommit()
-	if err := r.SetEngagementLine(context.Background(), "1234", &code, "a@example.com"); err != nil {
-		t.Fatal(err)
-	}
-	tm.ExpectBegin()
-	tm.ExpectExec(re("DELETE FROM engagement_budget_line WHERE engagement_id = ?")).WithArgs("1234").
-		WillReturnResult(sqlmock.NewResult(0, 1))
-	tm.ExpectCommit()
-	if err := r.SetEngagementLine(context.Background(), "1234", nil, "a@example.com"); err != nil {
-		t.Fatal(err)
-	}
-}
-
 var budgetTripTestCols = []string{"job", "email", "country", "start", "end", "status", "eng", "type", "cust",
 	"year", "line", "sug", "src", "by", "rate", "has", "added", "ap", "reason", "by2", "at"}
 
@@ -210,51 +190,6 @@ func TestBudgetTrip_ReadsAndNotFound(t *testing.T) {
 	tm.ExpectQuery(re("WHERE t.job_number = ?")).WillReturnRows(sqlmock.NewRows(budgetTripTestCols))
 	if _, err := r.Trip(context.Background(), "TRV-2"); !errors.Is(err, ErrBudgetNotFound) {
 		t.Fatalf("missing trip: %v", err)
-	}
-}
-
-// An existing row keeps its suggestion fields and rate_date: the UPDATE does
-// not list them.
-func TestBudgetSetTripLine_UpdateKeepsSuggestionAndRateDate(t *testing.T) {
-	r, tm, _ := newBudgetRepo(t, false)
-	year, line := 2027, 7
-	tm.ExpectBegin()
-	tm.ExpectQuery(re("FROM travel_budget WHERE job_number = ? FOR UPDATE")).
-		WillReturnRows(sqlmock.NewRows([]string{"n"}).AddRow(1))
-	tm.ExpectExec(re("UPDATE travel_budget SET budget_year = ?, budget_line_id = ?, chosen_by = ?, updated_by = ?, updated_at = NOW() WHERE job_number = ?")).
-		WithArgs(2027, 7, "USER", "a@example.com", "TRV-1").WillReturnResult(sqlmock.NewResult(0, 1))
-	tm.ExpectCommit()
-	if err := r.SetTripLine(context.Background(), "TRV-1", &year, &line, "a@example.com"); err != nil {
-		t.Fatal(err)
-	}
-}
-
-// A trip with no row gets one with rate_date = DATE(travel.start_date).
-func TestBudgetSetTripLine_NewRowRateDateIsTheStartDate(t *testing.T) {
-	r, tm, _ := newBudgetRepo(t, false)
-	tm.ExpectBegin()
-	tm.ExpectQuery(re("FROM travel_budget WHERE job_number = ? FOR UPDATE")).
-		WillReturnRows(sqlmock.NewRows([]string{"n"}).AddRow(0))
-	tm.ExpectExec(re("DATE(t.start_date), ?, NOW() FROM travel AS t WHERE t.job_number = ?")).
-		WithArgs(nil, nil, "USER", "a@example.com", "TRV-1").WillReturnResult(sqlmock.NewResult(0, 1))
-	tm.ExpectCommit()
-	if err := r.SetTripLine(context.Background(), "TRV-1", nil, nil, "a@example.com"); err != nil {
-		t.Fatal(err)
-	}
-}
-
-func TestBudgetNeedsLine_ExcludesCancelledAndCounts(t *testing.T) {
-	r, tm, _ := newBudgetRepo(t, false)
-	tm.ExpectQuery(re("SELECT COUNT(*) FROM travel AS t LEFT JOIN travel_budget")).WithArgs(2027).
-		WillReturnRows(sqlmock.NewRows([]string{"n"}).AddRow(12))
-	tm.ExpectQuery(`COALESCE\(t\.status, ''\) != 'Cancelled' AND \(tb\.job_number IS NULL OR tb\.budget_line_id IS NULL\)[\s\S]*ORDER BY t\.start_date`).
-		WithArgs(2027, 50, 0).
-		WillReturnRows(sqlmock.NewRows(budgetTripTestCols).
-			AddRow("TRV-1", "a@wso2.com", "Germany", "2027-01-18", "2027-01-22", "New", "1234", "Pre-Sale", "Acme",
-				2027, nil, nil, nil, nil, "2027-01-18", false, nil, nil, nil, nil, nil))
-	items, total, err := r.NeedsLine(context.Background(), 2027, 50, 0, domain.BudgetNeedsLineFilter{})
-	if err != nil || total != 12 || len(items) != 1 || items[0].HasRow || items[0].SuggestionSource != nil {
-		t.Fatalf("items = %+v, total = %d, err = %v", items, total, err)
 	}
 }
 
@@ -282,7 +217,8 @@ func TestBudgetLedger_GroupsCostsPerTripSourceCurrency(t *testing.T) {
 	em.ExpectQuery(re("FROM expense_claims AS c")).WithArgs("2027-01-01", "2027-12-31", "%Travel%").
 		WillReturnRows(sqlmock.NewRows([]string{"m", "c", "a", "cc", "cca"}))
 
-	l, err := r.Ledger(context.Background(), domain.BudgetLedgerFilter{From: "2027-01-01", To: "2027-12-31", Unassigned: true})
+	l, err := r.Ledger(context.Background(),
+		domain.BudgetLedgerFilter{From: "2027-01-01", To: "2027-12-31", Unassigned: true})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -327,7 +263,8 @@ func TestBudgetLedger_KeysCardCostsByTripJobNumber(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(l.Costs) != 1 || l.Costs[0] != (domain.BudgetLedgerCost{JobNumber: "TRV-1", Source: "card", Currency: "USD", Amount: 40}) {
+	if len(l.Costs) != 1 || l.Costs[0] != (domain.BudgetLedgerCost{JobNumber: "TRV-1", Source: "card", Currency: "USD",
+		Amount: 40}) {
 		t.Fatalf("costs = %+v", l.Costs)
 	}
 }
@@ -337,7 +274,8 @@ func TestBudgetLedger_WithoutExpensePoolHasNoCardClaimOrUnassigned(t *testing.T)
 	tm.ExpectQuery(re("FROM travel AS t LEFT JOIN travel_budget")).
 		WillReturnRows(sqlmock.NewRows([]string{"j", "l", "s", "c", "sd", "ed", "rd", "ap"}).
 			AddRow("TRV-1", nil, "New", "Germany", "2027-01-18", "2027-01-22", "2027-01-18", nil))
-	tm.ExpectQuery(re("FROM invoice AS i")).WillReturnRows(sqlmock.NewRows([]string{"j", "c", "a"}).AddRow("TRV-1", "USD", 5.0))
+	tm.ExpectQuery(re("FROM invoice AS i")).WillReturnRows(sqlmock.NewRows([]string{"j", "c", "a"}).AddRow("TRV-1",
+		"USD", 5.0))
 	tm.ExpectQuery(re("FROM perdiem_payment AS pp")).WillReturnRows(sqlmock.NewRows([]string{"j", "c", "a"}))
 	l, err := r.Ledger(context.Background(), domain.BudgetLedgerFilter{From: "2027-01-01", To: "2027-12-31"})
 	if err != nil {
@@ -353,10 +291,12 @@ func TestBudgetLedger_ExpenseFailureDegrades(t *testing.T) {
 	tm.ExpectQuery(re("FROM travel AS t LEFT JOIN travel_budget")).
 		WillReturnRows(sqlmock.NewRows([]string{"j", "l", "s", "c", "sd", "ed", "rd", "ap"}).
 			AddRow("TRV-1", nil, "New", "Germany", "2027-01-18", "2027-01-22", "2027-01-18", nil))
-	tm.ExpectQuery(re("FROM invoice AS i")).WillReturnRows(sqlmock.NewRows([]string{"j", "c", "a"}).AddRow("TRV-1", "USD", 5.0))
+	tm.ExpectQuery(re("FROM invoice AS i")).WillReturnRows(sqlmock.NewRows([]string{"j", "c", "a"}).AddRow("TRV-1",
+		"USD", 5.0))
 	tm.ExpectQuery(re("FROM perdiem_payment AS pp")).WillReturnRows(sqlmock.NewRows([]string{"j", "c", "a"}))
 	em.ExpectQuery(re("FROM cc_txn AS c")).WillReturnError(errors.New("down"))
-	l, err := r.Ledger(context.Background(), domain.BudgetLedgerFilter{From: "2027-01-01", To: "2027-12-31", Unassigned: true})
+	l, err := r.Ledger(context.Background(),
+		domain.BudgetLedgerFilter{From: "2027-01-01", To: "2027-12-31", Unassigned: true})
 	if err != nil || l.ExpenseAvailable || len(l.Costs) != 1 || l.Unassigned == nil || len(*l.Unassigned) != 0 {
 		t.Fatalf("ledger = %+v, err = %v", l, err)
 	}

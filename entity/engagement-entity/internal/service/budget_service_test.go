@@ -62,7 +62,8 @@ func (f *fakeBudgetRepo) SetTripLine(_ context.Context, _ string, _, line *int, 
 	return nil
 }
 
-func (f *fakeBudgetRepo) SaveAllocationTypeRule(_ context.Context, _ int, in domain.BudgetAllocationTypeRuleRequest) error {
+func (f *fakeBudgetRepo) SaveAllocationTypeRule(_ context.Context, _ int,
+	in domain.BudgetAllocationTypeRuleRequest) error {
 	f.saved = &in
 	return nil
 }
@@ -90,9 +91,8 @@ func TestBudgetService_WithoutTablesEveryCallIs503(t *testing.T) {
 	_, e1 := s.Years(ctx)
 	_, e2 := s.Lines(ctx, 2027, false)
 	_, e3 := s.Trip(ctx, "TRV-1")
-	_, e4 := s.NeedsLine(ctx, 2027, 0, 0, domain.BudgetNeedsLineFilter{})
-	_, e5 := s.Ledger(ctx, domain.BudgetLedgerFilter{})
-	for i, e := range []error{e1, e2, e3, e4, e5} {
+	_, e4 := s.Ledger(ctx, domain.BudgetLedgerFilter{})
+	for i, e := range []error{e1, e2, e3, e4} {
 		if !errors.Is(e, repository.ErrBudgetNoTables) {
 			t.Errorf("call %d: err = %v, want ErrBudgetNoTables", i, e)
 		}
@@ -106,10 +106,11 @@ func TestBudgetService_RuleValidation(t *testing.T) {
 	ctx := context.Background()
 	eu, bogus := "SALES_EU", "NOPE"
 	for name, in := range map[string]domain.BudgetAllocationTypeRuleRequest{
-		"unknown kind":      {RuleKind: "MAYBE"},
-		"LINE without code": {RuleKind: "LINE"},
-		"code with REGION":  {RuleKind: "REGION", LineCode: &eu},
-		"unknown code":      {RuleKind: "LINE", LineCode: &bogus},
+		"unknown kind":                      {RuleKind: "MAYBE"},
+		"LINE without code":                 {RuleKind: "LINE"},
+		"a rule kind that no longer exists": {RuleKind: "REGION"},
+		"code with NONE":                    {RuleKind: "NONE", LineCode: &eu},
+		"unknown code":                      {RuleKind: "LINE", LineCode: &bogus},
 	} {
 		if _, err := s.SaveAllocationTypeRule(ctx, 12, in); !isBad(err) {
 			t.Errorf("%s: err = %v, want 400", name, err)
@@ -122,49 +123,8 @@ func TestBudgetService_RuleValidation(t *testing.T) {
 	if err != nil || r.RuleKind != "LINE" || f.saved == nil {
 		t.Fatalf("valid LINE: %+v, %v", r, err)
 	}
-	if _, err := s.SaveAllocationTypeRule(ctx, 12, domain.BudgetAllocationTypeRuleRequest{RuleKind: "TEAM"}); err != nil {
-		t.Errorf("TEAM without code: %v", err)
-	}
-}
-
-func TestBudgetService_SetTripLineChecks(t *testing.T) {
-	withTables(t, true)
-	y27 := 2027
-	f := &fakeBudgetRepo{
-		trip: domain.BudgetTrip{JobNumber: "TRV-1", BudgetYear: &y27},
-		lines: map[int]domain.BudgetLine{
-			7: {ID: 7, Year: 2027, Status: "Active"},
-			8: {ID: 8, Year: 2027, Status: "Retired"},
-			9: {ID: 9, Year: 2028, Status: "Active"},
-		},
-	}
-	s := NewBudgetService(f)
-	ctx := context.Background()
-	for name, id := range map[string]int{"retired": 8, "other year": 9, "unknown": 99} {
-		line := id
-		if _, err := s.SetTripLine(ctx, "TRV-1", domain.BudgetTripRequest{BudgetLineID: &line}); !isBad(err) {
-			t.Errorf("%s: err = %v, want 400", name, err)
-		}
-	}
-	if f.tripSaved {
-		t.Error("a bad line was saved")
-	}
-	ok := 7
-	if _, err := s.SetTripLine(ctx, "TRV-1", domain.BudgetTripRequest{BudgetLineID: &ok}); err != nil || f.tripLine == nil || *f.tripLine != 7 {
-		t.Fatalf("valid line: %v", err)
-	}
-	if _, err := s.SetTripLine(ctx, "TRV-1", domain.BudgetTripRequest{}); err != nil || f.tripLine != nil {
-		t.Fatalf("clearing the line: %v", err)
-	}
-	// A trip outside every year cannot take a line.
-	f.trip.BudgetYear = nil
-	if _, err := s.SetTripLine(ctx, "TRV-1", domain.BudgetTripRequest{BudgetLineID: &ok}); !isBad(err) {
-		t.Errorf("trip without a year: err = %v, want 400", err)
-	}
-	f.tripErr = repository.ErrBudgetNotFound
-	var nf *apierror.NotFoundError
-	if _, err := s.SetTripLine(ctx, "TRV-9", domain.BudgetTripRequest{}); !errors.As(err, &nf) {
-		t.Errorf("missing trip: err = %v, want 404", err)
+	if _, err := s.SaveAllocationTypeRule(ctx, 12, domain.BudgetAllocationTypeRuleRequest{RuleKind: "NONE"}); err != nil {
+		t.Errorf("NONE without code: %v", err)
 	}
 }
 
@@ -209,7 +169,7 @@ func TestBudgetService_CreateLineValidation(t *testing.T) {
 	}
 }
 
-func TestBudgetService_LedgerAndNeedsLineValidation(t *testing.T) {
+func TestBudgetService_LedgerValidation(t *testing.T) {
 	withTables(t, true)
 	s := NewBudgetService(&fakeBudgetRepo{})
 	ctx := context.Background()
@@ -220,58 +180,16 @@ func TestBudgetService_LedgerAndNeedsLineValidation(t *testing.T) {
 			t.Errorf("%+v: err = %v, want 400", f, err)
 		}
 	}
-	if _, err := s.NeedsLine(ctx, 0, 0, 0, domain.BudgetNeedsLineFilter{}); !isBad(err) {
-		t.Errorf("year 0: err = %v, want 400", err)
-	}
-	if _, err := s.NeedsLine(ctx, 2027, 10, -1, domain.BudgetNeedsLineFilter{}); !isBad(err) {
-		t.Errorf("negative offset: err = %v, want 400", err)
-	}
 }
 
 type approvalRepo struct {
 	fakeBudgetRepo
-	decided bool
-	got     domain.BudgetApprovalRequest
 	updated *domain.BudgetLineUpdateRequest
-}
-
-func (a *approvalRepo) DecideApproval(_ context.Context, _ string, _ int, in domain.BudgetApprovalRequest) (bool, error) {
-	a.got = in
-	return a.decided, nil
 }
 
 func (a *approvalRepo) UpdateLine(_ context.Context, _ int, in domain.BudgetLineUpdateRequest) error {
 	a.updated = &in
 	return nil
-}
-
-func TestBudgetService_DecideApproval(t *testing.T) {
-	withTables(t, true)
-	ctx := context.Background()
-	reason := "  Over budget  "
-	r := &approvalRepo{decided: true}
-	s := NewBudgetService(r)
-	if _, err := s.DecideApproval(ctx, "TRV-1", domain.BudgetApprovalRequest{Decision: "rejected", BudgetLineID: 7, Reason: &reason}); err != nil {
-		t.Fatal(err)
-	}
-	if r.got.Decision != "Rejected" || *r.got.Reason != "Over budget" {
-		t.Errorf("stored = %+v", r.got)
-	}
-	for name, in := range map[string]domain.BudgetApprovalRequest{
-		"bad decision": {Decision: "Maybe", BudgetLineID: 7},
-		"no line":      {Decision: "Approved"},
-	} {
-		if _, err := s.DecideApproval(ctx, "TRV-1", in); !isBad(err) {
-			t.Errorf("%s: err = %v, want 400", name, err)
-		}
-	}
-	// A second decision (or a changed line) is a conflict.
-	r.decided = false
-	_, err := s.DecideApproval(ctx, "TRV-1", domain.BudgetApprovalRequest{Decision: "Approved", BudgetLineID: 7})
-	var ce *apierror.ConflictError
-	if !errors.As(err, &ce) {
-		t.Errorf("err = %v, want conflict", err)
-	}
 }
 
 // A line can never require approval without an owner.
@@ -284,7 +202,9 @@ func TestBudgetService_ApprovalNeedsAnOwner(t *testing.T) {
 	r := &approvalRepo{fakeBudgetRepo: fakeBudgetRepo{lines: map[int]domain.BudgetLine{7: cur, 1: {ID: 1, Year: 2027}}}}
 	s := NewBudgetService(r)
 	upd := func(h *[]string, a *bool) error {
-		_, err := s.UpdateLine(ctx, 7, domain.BudgetLineUpdateRequest{FunctionName: "Sales", SubFunction: "EU", Status: "Active", HolderEmails: h, ApprovalRequired: a})
+		_, err := s.UpdateLine(ctx, 7,
+			domain.BudgetLineUpdateRequest{FunctionName: "Sales", SubFunction: "EU", Status: "Active", HolderEmails: h,
+				ApprovalRequired: a})
 		return err
 	}
 	if err := upd(&none, nil); !isBad(err) {
@@ -299,10 +219,14 @@ func TestBudgetService_ApprovalNeedsAnOwner(t *testing.T) {
 	if err := upd(&owner, nil); err != nil {
 		t.Errorf("owner kept: %v", err)
 	}
-	if _, err := s.CreateLine(ctx, domain.BudgetLineCreateRequest{Year: 2027, Code: "X", FunctionName: "Sales", SubFunction: "X", ApprovalRequired: &yes}); !isBad(err) {
+	if _, err := s.CreateLine(ctx,
+		domain.BudgetLineCreateRequest{Year: 2027, Code: "X", FunctionName: "Sales", SubFunction: "X",
+			ApprovalRequired: &yes}); !isBad(err) {
 		t.Errorf("create with approval and no owner: %v, want 400", err)
 	}
-	if _, err := s.CreateLine(ctx, domain.BudgetLineCreateRequest{Year: 2027, Code: "X", FunctionName: "Sales", SubFunction: "X", ApprovalRequired: &yes, HolderEmails: &owner}); err != nil {
+	if _, err := s.CreateLine(ctx,
+		domain.BudgetLineCreateRequest{Year: 2027, Code: "X", FunctionName: "Sales", SubFunction: "X",
+			ApprovalRequired: &yes, HolderEmails: &owner}); err != nil {
 		t.Errorf("create with approval and an owner: %v", err)
 	}
 }

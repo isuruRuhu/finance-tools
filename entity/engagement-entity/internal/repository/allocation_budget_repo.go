@@ -41,15 +41,12 @@ type AllocationBudgetRepository interface {
 	Get(ctx context.Context, allocationID string) (*domain.AllocationBudget, error)
 	// Decide applies one decision (see AllocationBudgetDecisionRequest). A decision
 	// that cannot apply is a ConflictError and changes nothing.
-	Decide(ctx context.Context, allocationID string, in domain.AllocationBudgetDecisionRequest) (domain.AllocationBudgetDecision, error)
+	Decide(ctx context.Context, allocationID string,
+		in domain.AllocationBudgetDecisionRequest) (domain.AllocationBudgetDecision, error)
 	// ChangeLine sets another line on a Rejected row (a super admin's act, the
 	// backend checks) and restarts the flow on it: Pending when the line needs
 	// approval, else the trip is created. The rejection stays in the audit trail.
 	ChangeLine(ctx context.Context, allocationID string, lineID int, actor string) (domain.AllocationBudgetDecision, error)
-	// Resolve continues a NoLine row: the entity re-evaluates the allocation from
-	// the database (the line the caller names is ignored). A conflict when nothing
-	// changed (idempotent).
-	Resolve(ctx context.Context, allocationID string, lineID int, actor string) (domain.AllocationBudgetDecision, error)
 	// PendingNotifications lists rows whose current state has not been emailed, is not being
 	// sent and has been that way for at least graceSeconds (the inline sender goes first).
 	PendingNotifications(ctx context.Context, limit, graceSeconds int) ([]domain.AllocationBudget, error)
@@ -67,14 +64,18 @@ type AllocationBudgetRepository interface {
 	SaveLeadershipApprovers(ctx context.Context, emails []string, actor string) error
 }
 
+// allocationBudgetRepo is the SQL of allocation_budget: decisions, notifications and the reconciliation, over both pools.
 type allocationBudgetRepo struct {
 	r *allocationRepo
 	// cur is where this pod's reconciliation phases stopped when a cap ended a pass.
 	cur reconcileCursors
+	// limitsOverride replaces the reconcile limits in tests.
+	limitsOverride *reconcileLimits
 	// attention remembers the Approved orphans already logged, so each is logged once per process.
 	attention attentionLog
 }
 
+// cursors are the saved positions of this pod's reconcile phases.
 func (a *allocationBudgetRepo) cursors() *reconcileCursors { return &a.cur }
 
 // NewAllocationBudgetRepository constructs an AllocationBudgetRepository over
@@ -107,6 +108,7 @@ const allocationBudgetCols = `allocation_id, status, budget_year, budget_line_id
 	DATE_FORMAT(created_at, '%Y-%m-%dT%H:%i:%s'), DATE_FORMAT(updated_at, '%Y-%m-%dT%H:%i:%s'), fingerprint,
 	state_seq, notified_key, confirm_notified_key`
 
+// scanAllocationBudget reads one allocation_budget row (allocationBudgetCols) into the domain type.
 func scanAllocationBudget(sc interface{ Scan(...any) error }) (domain.AllocationBudget, error) {
 	var (
 		b                                                          domain.AllocationBudget
@@ -127,7 +129,8 @@ func scanAllocationBudget(sc interface{ Scan(...any) error }) (domain.Allocation
 	b.OwnerDecidedBy, b.OwnerDecidedAt, b.LeadershipDecidedBy, b.LeadershipDecidedAt = nullStr(ob), nullStr(oat), nullStr(lb), nullStr(lat)
 	b.RejectedStage, b.Reason, b.JobNumber, b.UpdatedAt = nullStr(st), nullStr(why), nullStr(job), nullStr(upd)
 	b.Fingerprint = fp.String
-	b.StateKey, b.NotifiedKey, b.ConfirmNotifiedKey = fmt.Sprintf("%s#%d", b.Status, seq), notified.String, confirmed.String
+	b.StateKey, b.NotifiedKey, b.ConfirmNotifiedKey = fmt.Sprintf("%s#%d", b.Status,
+		seq), notified.String, confirmed.String
 	if breakdown.Valid && breakdown.String != "" {
 		var bd domain.BudgetBreakdown
 		if err := json.Unmarshal([]byte(breakdown.String), &bd); err == nil {
@@ -137,16 +140,19 @@ func scanAllocationBudget(sc interface{ Scan(...any) error }) (domain.Allocation
 	return b, nil
 }
 
+// Get returns the budget row of an allocation, nil when it has none.
 func (a *allocationBudgetRepo) Get(ctx context.Context, id string) (*domain.AllocationBudget, error) {
 	return a.getWith(ctx, a.r.travel, id, false)
 }
 
+// budgetQueryer is what a pool or a transaction offers to read one row.
 type budgetQueryer interface {
 	QueryRowContext(ctx context.Context, query string, args ...any) *sql.Row
 }
 
 // getWith reads the row; lock takes a row lock (inside a transaction).
-func (a *allocationBudgetRepo) getWith(ctx context.Context, q budgetQueryer, id string, lock bool) (*domain.AllocationBudget, error) {
+func (a *allocationBudgetRepo) getWith(ctx context.Context, q budgetQueryer, id string,
+	lock bool) (*domain.AllocationBudget, error) {
 	suffix := ``
 	if lock {
 		suffix = ` FOR UPDATE`
@@ -161,7 +167,9 @@ func (a *allocationBudgetRepo) getWith(ctx context.Context, q budgetQueryer, id 
 	return &b, nil
 }
 
-func (a *allocationBudgetRepo) List(ctx context.Context, f domain.AllocationBudgetFilter) ([]domain.AllocationBudget, int, error) {
+// List pages through the budget rows that match the filter, with their total.
+func (a *allocationBudgetRepo) List(ctx context.Context, f domain.AllocationBudgetFilter) ([]domain.AllocationBudget,
+	int, error) {
 	where, args := ` WHERE 1 = 1`, []any{}
 	var conds []string
 	if len(f.Statuses) > 0 {
@@ -171,7 +179,8 @@ func (a *allocationBudgetRepo) List(ctx context.Context, f domain.AllocationBudg
 	order := ` ORDER BY start_date, allocation_id`
 	if f.Decided {
 		conds = append(conds, `(status IN (?, ?) AND COALESCE(leadership_decided_at, owner_decided_at) >= DATE_SUB(NOW(), INTERVAL ? DAY))`)
-		args = append(args, domain.AllocationBudgetApproved, domain.AllocationBudgetRejected, domain.BudgetApprovalDecidedDays)
+		args = append(args, domain.AllocationBudgetApproved, domain.AllocationBudgetRejected,
+			domain.BudgetApprovalDecidedDays)
 		order = ` ORDER BY COALESCE(leadership_decided_at, owner_decided_at) DESC, allocation_id`
 	}
 	if len(conds) > 0 {
@@ -257,6 +266,7 @@ func tripFingerprint(in allocationTravelInput) string {
 const snapshotSet = `traveller_email = ?, engagement_id = ?, allocation_type_id = ?, allocation_type = ?, customer_name = ?,
 	start_date = ?, end_date = ?, country = ?, fingerprint = ?, budget_year = ` + budgetYearOf
 
+// snapshotArgs are the values of snapshotSet for a trip's inputs, in order.
 func snapshotArgs(in allocationTravelInput) []any {
 	return []any{in.travellerEmail, in.engagementID, intPtr(in.allocationTypeID), in.engagementType, in.customerName,
 		in.startDate, in.endDate, in.country, tripFingerprint(in), in.startDate}
@@ -274,17 +284,7 @@ func liveTrip(ctx context.Context, q budgetQueryer, allocationID string) (bool, 
 	return n > 0, nil
 }
 
-// withdrawAllocationBudget sets the open row of an allocation to Withdrawn: it
-// left Confirmed or was deleted, so no trip is wanted any more.
-func (r *allocationRepo) withdrawAllocationBudget(ctx context.Context, allocationID, actor string) error {
-	if !HasAllocationBudget() {
-		return nil
-	}
-	return WithTx(ctx, r.travel, func(tx *sql.Tx) error {
-		return withdrawTx(ctx, tx, allocationID, actor)
-	})
-}
-
+// withdrawTx closes the open or Approved row of an allocation inside tx.
 func withdrawTx(ctx context.Context, tx *sql.Tx, allocationID, actor string) error {
 	_, err := withdrawStatusesTx(ctx, tx, allocationID, actor, allocationBudgetClosable)
 	return err
@@ -305,12 +305,16 @@ func withdrawStatusesTx(ctx context.Context, tx *sql.Tx, allocationID, actor str
 	if err != nil {
 		return false, fmt.Errorf("allocationBudget.withdraw: %w", err)
 	}
-	n, _ := res.RowsAffected()
+	n, err := res.RowsAffected()
+	if err != nil {
+		return false, fmt.Errorf("allocationBudget.withdraw rows: %w", err)
+	}
 	if n == 0 {
 		return false, nil
 	}
-	return true, t.Record(ctx, tx, audit.Event{Action: audit.StatusChange, EntityType: "allocation_budget", ParentType: "allocation",
-		ParentID: allocationID, Actor: actor})
+	return true, t.Record(ctx, tx,
+		audit.Event{Action: audit.StatusChange, EntityType: "allocation_budget", ParentType: "allocation",
+			ParentID: allocationID, Actor: actor})
 }
 
 // closeApprovedOfTrip closes the Approved row of a trip that was cancelled (by
@@ -329,8 +333,9 @@ func closeApprovedOfTrip(ctx context.Context, tx *sql.Tx, jobNumber, actor strin
 		WHERE job_number = ? AND status = ?`, domain.AllocationBudgetWithdrawn, nullableActor(actor), jobNumber, domain.AllocationBudgetApproved); err != nil {
 		return fmt.Errorf("allocationBudget.closeApprovedOfTrip: %w", err)
 	}
-	return t.Record(ctx, tx, audit.Event{Action: audit.StatusChange, EntityType: "allocation_budget", ParentType: "travel_request",
-		ParentID: jobNumber, Actor: actor})
+	return t.Record(ctx, tx,
+		audit.Event{Action: audit.StatusChange, EntityType: "allocation_budget", ParentType: "travel_request",
+			ParentID: jobNumber, Actor: actor})
 }
 
 // allocationTrip builds the trip an allocation gets from the allocation as it is
@@ -366,13 +371,16 @@ func (r *allocationRepo) allocationTrip(ctx context.Context, id string) (allocat
 		engagementID: e.ID, allocationID: pre.ID, allocationTypeID: pre.AllocationTypeID, rateDate: rateDate, addedDate: pre.AddedDate}, true, nil
 }
 
+// conflict is a 409 with msg.
 func conflict(msg string) error { return &apierror.ConflictError{Msg: msg} }
 
 // createTrip inserts the trip of row in tx on its line (the same insert the
 // confirmation path makes) and links the job number. approvedBy is who approved
 // it ("" when no approval was needed).
-func (a *allocationBudgetRepo) createTrip(ctx context.Context, tx *sql.Tx, row domain.AllocationBudget, in allocationTravelInput, approvedBy string) (string, error) {
-	in.budget = &tripBudget{lineID: row.BudgetLineID, suggestionSource: domain.BudgetSourceAllocationType, chosenBy: domain.BudgetChosenSystem}
+func (a *allocationBudgetRepo) createTrip(ctx context.Context, tx *sql.Tx, row domain.AllocationBudget,
+	in allocationTravelInput, approvedBy string) (string, error) {
+	in.budget = &tripBudget{lineID: row.BudgetLineID, suggestionSource: domain.BudgetSourceAllocationType,
+		chosenBy: domain.BudgetChosenSystem}
 	in.approvedBy = approvedBy
 	// Never a second trip for the allocation, whatever led here.
 	live, err := liveTrip(ctx, tx, row.AllocationID)
@@ -398,6 +406,7 @@ func (a *allocationBudgetRepo) createTrip(ctx context.Context, tx *sql.Tx, row d
 	return job, nil
 }
 
+// LeadershipApprovers lists the leadership approvers' emails.
 func (a *allocationBudgetRepo) LeadershipApprovers(ctx context.Context) ([]string, error) {
 	rows, err := a.r.travel.QueryContext(ctx, `SELECT email FROM budget_leadership_approver ORDER BY email`)
 	if err != nil {
@@ -415,6 +424,7 @@ func (a *allocationBudgetRepo) LeadershipApprovers(ctx context.Context) ([]strin
 	return out, rows.Err()
 }
 
+// SaveLeadershipApprovers replaces the leadership approvers with emails.
 func (a *allocationBudgetRepo) SaveLeadershipApprovers(ctx context.Context, emails []string, actor string) error {
 	return WithTx(ctx, a.r.travel, func(tx *sql.Tx) error {
 		t, err := audit.Track(ctx, tx, "budget_leadership_approver", "email", `1 = 1`)

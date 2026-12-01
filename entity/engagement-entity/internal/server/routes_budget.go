@@ -27,7 +27,8 @@ import (
 // expense_app for the ledger). Until the budget tables exist (see
 // repository.DetectBudgetTables) every route answers 503.
 func registerBudgetRoutes(mux *http.ServeMux, d Deps) {
-	h := handler.NewBudgetHandler(service.NewBudgetService(repository.NewBudgetRepository(d.Pools.Travel, d.Pools.Expense)))
+	h := handler.NewBudgetHandler(service.NewBudgetService(repository.NewBudgetRepository(d.Pools.Travel,
+		d.Pools.Expense)))
 
 	mux.HandleFunc("GET /budgets/years", h.Years)
 	mux.HandleFunc("GET /budgets/lines", h.Lines)
@@ -37,17 +38,8 @@ func registerBudgetRoutes(mux *http.ServeMux, d Deps) {
 
 	mux.HandleFunc("GET /budgets/allocation-type-rules", h.AllocationTypeRules)
 	mux.HandleFunc("PUT /budgets/allocation-type-rules/{allocationTypeId}", h.SaveAllocationTypeRule)
-	mux.HandleFunc("GET /budgets/region-rules", h.RegionRules)
-	mux.HandleFunc("GET /budgets/team-rules", h.TeamRules)
-
-	mux.HandleFunc("GET /budgets/engagements/{engagementId}/line", h.EngagementLine)
-	mux.HandleFunc("PUT /budgets/engagements/{engagementId}/line", h.SetEngagementLine)
 
 	mux.HandleFunc("GET /budgets/trips/{jobNumber}", h.Trip)
-	mux.HandleFunc("PUT /budgets/trips/{jobNumber}", h.SetTripLine)
-	mux.HandleFunc("GET /budgets/needs-line", h.NeedsLine)
-	mux.HandleFunc("GET /budgets/approvals", h.Approvals)
-	mux.HandleFunc("POST /budgets/trips/{jobNumber}/approval", h.DecideApproval)
 	mux.HandleFunc("GET /budgets/ledger", h.Ledger)
 
 	// The budget decision of an allocation (the trip exists only after approval).
@@ -57,7 +49,6 @@ func registerBudgetRoutes(mux *http.ServeMux, d Deps) {
 	mux.HandleFunc("GET /budgets/allocations/{allocationId}", ah.Get)
 	mux.HandleFunc("POST /budgets/allocations/{allocationId}/decision", ah.Decide)
 	mux.HandleFunc("PUT /budgets/allocations/{allocationId}/line", ah.ChangeLine)
-	mux.HandleFunc("POST /budgets/allocations/{allocationId}/resolve", ah.Resolve)
 	mux.HandleFunc("POST /budgets/reconcile", ah.Reconcile)
 	mux.HandleFunc("GET /budgets/state", ah.State)
 	mux.HandleFunc("GET /budgets/notifications/pending", ah.PendingNotifications)

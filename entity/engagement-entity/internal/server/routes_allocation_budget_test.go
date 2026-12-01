@@ -43,7 +43,6 @@ func TestAllocationBudgetRoutes_WithoutTablesAnswer503(t *testing.T) {
 		{"GET", "/budgets/allocations/A1", ""},
 		{"POST", "/budgets/allocations/A1/decision", `{"stage":"OWNER","decision":"Approved","budgetLineId":7,"decidedBy":"o@example.com"}`},
 		{"PUT", "/budgets/allocations/A1/line", `{"budgetLineId":7,"updatedBy":"a@example.com"}`},
-		{"POST", "/budgets/allocations/A1/resolve", `{"budgetLineId":7,"updatedBy":"a@example.com"}`},
 		{"POST", "/budgets/reconcile", `{"updatedBy":"a@example.com"}`},
 		{"GET", "/budgets/notifications/pending", ""},
 		{"POST", "/budgets/allocations/A1/notification/claim", `{"claimId":"c1","stateKey":"Pending#1"}`},
@@ -53,7 +52,8 @@ func TestAllocationBudgetRoutes_WithoutTablesAnswer503(t *testing.T) {
 		{"PUT", "/budgets/leadership-approvers", `{"emails":["l@example.com"],"updatedBy":"a@example.com"}`},
 	} {
 		rec := engagementServe(h, c.method, c.target, c.body)
-		if rec.Code != http.StatusServiceUnavailable || !strings.Contains(rec.Body.String(), "travelapp_table_update_v1.2.3.sql") {
+		if rec.Code != http.StatusServiceUnavailable || !strings.Contains(rec.Body.String(),
+			"travelapp_table_update_v1.2.3.sql") {
 			t.Errorf("%s %s: status %d, body %s", c.method, c.target, rec.Code, rec.Body)
 		}
 	}
@@ -69,6 +69,7 @@ func TestAllocationBudgetRoutes_Validation(t *testing.T) {
 		{"GET", "/budgets/allocations?status=Bogus", "", 400},
 		{"GET", "/budgets/allocations?allocationTypeId=x", "", 400},
 		{"GET", "/budgets/allocations?lineIds=a", "", 400},
+		{"GET", "/budgets/notifications/pending?limit=x", "", 400},
 		{"POST", "/budgets/allocations/A1/decision", `{"stage":"BOSS","decision":"Approved","budgetLineId":7,"decidedBy":"o@example.com"}`, 400},
 		{"POST", "/budgets/allocations/A1/decision", `{"stage":"OWNER","decision":"Maybe","budgetLineId":7,"decidedBy":"o@example.com"}`, 400},
 		{"POST", "/budgets/allocations/A1/decision", `{"stage":"OWNER","decision":"Approved","decidedBy":"o@example.com"}`, 400},
@@ -88,8 +89,10 @@ func TestAllocationBudgetRoutes_ReadAndSaveLeadership(t *testing.T) {
 	h, _, tm := newTestRouter(t)
 	tm.ExpectBegin()
 	tm.ExpectExec("DELETE FROM budget_leadership_approver").WillReturnResult(sqlmock.NewResult(0, 0))
-	tm.ExpectExec("INSERT INTO budget_leadership_approver").WithArgs("a@example.com", "sa@example.com").WillReturnResult(sqlmock.NewResult(0, 1))
-	tm.ExpectExec("INSERT INTO budget_leadership_approver").WithArgs("b@example.com", "sa@example.com").WillReturnResult(sqlmock.NewResult(0, 1))
+	tm.ExpectExec("INSERT INTO budget_leadership_approver").WithArgs("a@example.com",
+		"sa@example.com").WillReturnResult(sqlmock.NewResult(0, 1))
+	tm.ExpectExec("INSERT INTO budget_leadership_approver").WithArgs("b@example.com",
+		"sa@example.com").WillReturnResult(sqlmock.NewResult(0, 1))
 	tm.ExpectCommit()
 	rec := engagementServe(h, "PUT", "/budgets/leadership-approvers", `{"emails":["B@example.com"," a@example.com","b@example.com"],"updatedBy":"sa@example.com"}`)
 	if rec.Code != 200 || strings.TrimSpace(rec.Body.String()) != `{"emails":["a@example.com","b@example.com"]}` {
@@ -113,5 +116,18 @@ func TestBudgetsState_AnswersWithoutTables(t *testing.T) {
 	rec := engagementServe(h, "GET", "/budgets/state", "")
 	if rec.Code != http.StatusOK || !strings.Contains(rec.Body.String(), `"applying":false`) || !strings.Contains(rec.Body.String(), `"effectiveFrom":null`) {
 		t.Fatalf("status %d, body %s", rec.Code, rec.Body)
+	}
+}
+
+// Done and release answer 204 No Content (nothing to say), once the claim is marked.
+func TestNotificationDoneAndRelease_Answer204(t *testing.T) {
+	withAllocationBudgetTables(t, true)
+	h, _, tm := newTestRouter(t)
+	for _, step := range []string{"done", "release"} {
+		tm.ExpectExec("UPDATE allocation_budget").WillReturnResult(sqlmock.NewResult(0, 1))
+		rec := engagementServe(h, "POST", "/budgets/allocations/A1/notification/"+step, `{"claimId":"c1","stateKey":"Pending#1"}`)
+		if rec.Code != http.StatusNoContent || rec.Body.Len() != 0 {
+			t.Errorf("%s: status %d body %q", step, rec.Code, rec.Body)
+		}
 	}
 }

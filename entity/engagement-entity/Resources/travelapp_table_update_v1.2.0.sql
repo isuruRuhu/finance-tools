@@ -13,8 +13,8 @@
 -- KIND, either express or implied. See the License for the
 -- specific language governing permissions and limitations
 
--- FY27 travel budgets: seven new tables in travelapp. Nothing existing is
--- changed. Every statement is CREATE TABLE IF NOT EXISTS, so a second run
+-- FY27 travel budgets: five new tables in travelapp. (An earlier version of this script also created three
+-- rule tables that nothing reads; see the README.) Nothing existing is changed. Every statement is CREATE TABLE IF NOT EXISTS, so a second run
 -- changes nothing. Run before travelapp_budget_seed_fy27_v1.2.0.sql.
 
 -- Financial years. A trip belongs to the year containing its start date.
@@ -73,33 +73,6 @@ CREATE TABLE IF NOT EXISTS travelapp.budget_allocation_type_rule (
   allocation_type_id INT NOT NULL PRIMARY KEY,
   rule_kind VARCHAR(12) NOT NULL,
   line_code VARCHAR(40) NULL,
-  updated_by VARCHAR(255) NULL,
-  updated_at DATETIME NULL
-) ENGINE = InnoDB DEFAULT CHARSET = utf8mb4;
-
--- Funding region -> Sales line. A trailing * in region is a prefix match,
--- a NULL sub_region matches any, a NULL line means none.
-CREATE TABLE IF NOT EXISTS travelapp.budget_region_rule (
-  id INT UNSIGNED NOT NULL AUTO_INCREMENT PRIMARY KEY,
-  region VARCHAR(100) NOT NULL,
-  sub_region VARCHAR(100) NULL,
-  line_code VARCHAR(40) NULL
-) ENGINE = InnoDB DEFAULT CHARSET = utf8mb4;
-
--- Traveller's HR team -> line. NULL in a column matches any.
-CREATE TABLE IF NOT EXISTS travelapp.budget_team_rule (
-  id INT UNSIGNED NOT NULL AUTO_INCREMENT PRIMARY KEY,
-  business_unit VARCHAR(100) NULL,
-  department VARCHAR(100) NULL,
-  team VARCHAR(150) NULL,
-  line_code VARCHAR(40) NOT NULL
-) ENGINE = InnoDB DEFAULT CHARSET = utf8mb4;
-
--- The line set on an engagement (kept here so allocation_db.engagement and
--- its triggers stay untouched). engagement_id is an allocation_db id.
-CREATE TABLE IF NOT EXISTS travelapp.engagement_budget_line (
-  engagement_id VARCHAR(255) NOT NULL PRIMARY KEY,
-  line_code VARCHAR(40) NOT NULL,
   updated_by VARCHAR(255) NULL,
   updated_at DATETIME NULL
 ) ENGINE = InnoDB DEFAULT CHARSET = utf8mb4;

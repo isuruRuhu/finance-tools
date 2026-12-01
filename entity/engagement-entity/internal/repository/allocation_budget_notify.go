@@ -60,6 +60,7 @@ func splitKey(key string) (state, column string) {
 // sweep must not email people about rows it did not see change. Logged once per process.
 var staleNotifiedLogged sync.Once
 
+// markStaleNotified marks, without sending, the current state of rows created before the go-live instant that were never notified.
 func (a *allocationBudgetRepo) markStaleNotified(ctx context.Context) {
 	from := BudgetsEffectiveFrom()
 	if from == nil {
@@ -67,20 +68,27 @@ func (a *allocationBudgetRepo) markStaleNotified(ctx context.Context) {
 	}
 	res, err := a.r.travel.ExecContext(ctx, `UPDATE allocation_budget SET notified_key = `+stateKeySQL+`, confirm_notified_key = IF(status = ?, `+stateKeySQL+`, confirm_notified_key), notified_at = NOW()
 		WHERE notified_key IS NULL AND status IN (`+Placeholders(len(notifiableStatuses))+`) AND created_at < ?`,
-		append(append([]any{domain.AllocationBudgetApproved}, Args(notifiableStatuses)...), from.Format("2006-01-02 15:04:05"))...)
+		append(append([]any{domain.AllocationBudgetApproved}, Args(notifiableStatuses)...),
+			from.Format("2006-01-02 15:04:05"))...)
 	if err != nil {
 		log.Printf("budget notifications: stale rows could not be marked: %v", err)
 		return
 	}
-	if n, _ := res.RowsAffected(); n > 0 {
+	n, err := res.RowsAffected()
+	if err != nil {
+		log.Printf("budget notifications: stale rows marked, count unknown: %v", err)
+		return
+	}
+	if n > 0 {
 		staleNotifiedLogged.Do(func() {
 			log.Printf("ERROR: budget notifications: %d row(s) created before BUDGETS_EFFECTIVE_FROM had no notified state; marked as notified WITHOUT sending", n)
 		})
 	}
 }
 
-func (a *allocationBudgetRepo) PendingNotifications(ctx context.Context, limit, graceSeconds int) ([]domain.AllocationBudget, error) {
-	a.markStaleNotified(ctx)
+// PendingNotifications lists the rows whose current state is unsent and unclaimed, without writing anything.
+func (a *allocationBudgetRepo) PendingNotifications(ctx context.Context, limit,
+	graceSeconds int) ([]domain.AllocationBudget, error) {
 	rows, err := a.r.travel.QueryContext(ctx, `SELECT `+allocationBudgetCols+` FROM allocation_budget
 		WHERE status IN (`+Placeholders(len(notifiableStatuses))+`)
 			AND (COALESCE(notified_key, '') != `+stateKeySQL+` OR (status = ? AND job_number IS NOT NULL AND COALESCE(confirm_notified_key, '') != `+stateKeySQL+`))
@@ -102,7 +110,9 @@ func (a *allocationBudgetRepo) PendingNotifications(ctx context.Context, limit, 
 	return out, rows.Err()
 }
 
-func (a *allocationBudgetRepo) ClaimNotification(ctx context.Context, id string, in domain.BudgetNotificationClaim) (bool, error) {
+// ClaimNotification makes the caller the one sender of the email of a state (true for one caller only).
+func (a *allocationBudgetRepo) ClaimNotification(ctx context.Context, id string,
+	in domain.BudgetNotificationClaim) (bool, error) {
 	state, column := splitKey(in.StateKey)
 	res, err := a.r.travel.ExecContext(ctx, `UPDATE allocation_budget SET notify_claim = ?, notify_claim_at = NOW()
 		WHERE allocation_id = ? AND `+stateKeySQL+` = ? AND COALESCE(`+column+`, '') != ?
@@ -111,11 +121,16 @@ func (a *allocationBudgetRepo) ClaimNotification(ctx context.Context, id string,
 	if err != nil {
 		return false, fmt.Errorf("allocationBudget.ClaimNotification: %w", err)
 	}
-	n, _ := res.RowsAffected()
+	n, err := res.RowsAffected()
+	if err != nil {
+		return false, fmt.Errorf("allocationBudget.ClaimNotification rows: %w", err)
+	}
 	return n > 0, nil
 }
 
-func (a *allocationBudgetRepo) NotificationDone(ctx context.Context, id string, in domain.BudgetNotificationClaim) error {
+// NotificationDone records that the claimed email was sent and frees the claim.
+func (a *allocationBudgetRepo) NotificationDone(ctx context.Context, id string,
+	in domain.BudgetNotificationClaim) error {
 	_, column := splitKey(in.StateKey)
 	if _, err := a.r.travel.ExecContext(ctx, `UPDATE allocation_budget SET `+column+` = ?, notified_at = NOW(), notify_claim = NULL, notify_claim_at = NULL
 		WHERE allocation_id = ? AND notify_claim = ?`, in.StateKey, id, in.ClaimID); err != nil {
@@ -124,7 +139,9 @@ func (a *allocationBudgetRepo) NotificationDone(ctx context.Context, id string, 
 	return nil
 }
 
-func (a *allocationBudgetRepo) ReleaseNotification(ctx context.Context, id string, in domain.BudgetNotificationClaim) error {
+// ReleaseNotification gives a claim up after a failed send so a later pass retries.
+func (a *allocationBudgetRepo) ReleaseNotification(ctx context.Context, id string,
+	in domain.BudgetNotificationClaim) error {
 	if _, err := a.r.travel.ExecContext(ctx, `UPDATE allocation_budget SET notify_claim = NULL, notify_claim_at = NULL
 		WHERE allocation_id = ? AND notify_claim = ?`, id, in.ClaimID); err != nil {
 		return fmt.Errorf("allocationBudget.ReleaseNotification: %w", err)

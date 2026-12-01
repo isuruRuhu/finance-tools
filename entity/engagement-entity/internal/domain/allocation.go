@@ -16,8 +16,6 @@
 
 package domain
 
-import "encoding/json"
-
 // Allocation status values (allocation.status) and the other legacy values
 // the allocation area writes or reacts to.
 const (
@@ -261,9 +259,6 @@ type AllocationBulkRequest struct {
 	// page's follow-up PATCH in legacy).
 	RequestStatusInProgress *string `json:"requestStatusInProgress"`
 	CreatedBy               string  `json:"createdBy"`
-	// TravelBudget is accepted and ignored (an older backend sends it): the
-	// entity decides from the database.
-	TravelBudget json.RawMessage `json:"travelBudget"`
 }
 
 // AllocationBulkResponse is the outcome of POST /allocations/bulk.
@@ -290,8 +285,6 @@ type AllocationUpdateRequest struct {
 	StartDate       *string `json:"startDate"`
 	EndDate         *string `json:"endDate"`
 	UpdatedBy       string  `json:"updatedBy"`
-	// TravelBudget is accepted and ignored: the entity decides from the database.
-	TravelBudget json.RawMessage `json:"travelBudget"`
 }
 
 // AllocationUpdateResponse is the updated allocation and what changed on

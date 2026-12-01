@@ -17,26 +17,44 @@
 package config
 
 import (
-	"os"
+	"strings"
 	"testing"
 	"time"
 )
 
-// BUDGETS_ENABLED defaults to true in the entity and "false" is the off switch; BUDGETS_EFFECTIVE_FROM defaults
-// (in main) to the named constant, which must be 2027-01-01T00:00:00Z.
-func TestBudgetsDefaults(t *testing.T) {
-	if tm, err := time.Parse(time.RFC3339, DefaultBudgetsEffectiveFrom); err != nil || !tm.Equal(time.Date(2027, 1, 1, 0, 0, 0, 0, time.UTC)) {
-		t.Fatalf("default go-live = %q (%v)", DefaultBudgetsEffectiveFrom, err)
-	}
+// BUDGETS_ENABLED defaults to true and "false" is the off switch.
+func TestBudgetsEnabledDefaultsToOn(t *testing.T) {
 	for _, c := range []struct {
 		env  string
 		want bool
 	}{{"", true}, {"true", true}, {"false", false}, {"FALSE", false}} {
-		os.Setenv("BUDGETS_ENABLED", c.env)
-		cfg, err := budgetsEnabledFromEnv(), error(nil)
-		if err != nil || cfg != c.want {
-			t.Errorf("BUDGETS_ENABLED=%q: %v (%v), want %v", c.env, cfg, err, c.want)
+		t.Setenv("BUDGETS_ENABLED", c.env)
+		if got := budgetsEnabledFromEnv(); got != c.want {
+			t.Errorf("BUDGETS_ENABLED=%q: %v, want %v", c.env, got, c.want)
 		}
 	}
-	os.Unsetenv("BUDGETS_ENABLED")
+}
+
+// BUDGETS_EFFECTIVE_FROM defaults to 2027-01-01T00:00:00Z, an explicit value overrides it (and is kept in UTC), and a
+// value that is set but unusable fails Load with a message that names the setting: it never turns the feature off
+// silently.
+func TestLoadBudgetsEffectiveFrom(t *testing.T) {
+	clearEnv(t)
+	t.Setenv("BUDGETS_EFFECTIVE_FROM", "")
+	c, err := Load()
+	if err != nil || !c.BudgetsEffectiveFrom.Equal(time.Date(2027, 1, 1, 0, 0, 0, 0, time.UTC)) {
+		t.Fatalf("default: %v %v", c, err)
+	}
+	t.Setenv("BUDGETS_EFFECTIVE_FROM", " 2026-12-15T05:30:00+05:30 ")
+	c, err = Load()
+	if err != nil || !c.BudgetsEffectiveFrom.Equal(time.Date(2026, 12, 15, 0, 0, 0, 0,
+		time.UTC)) || c.BudgetsEffectiveFrom.Location() != time.UTC {
+		t.Fatalf("explicit: %v %v", c.BudgetsEffectiveFrom, err)
+	}
+	for _, bad := range []string{"15 Dec 2026", "2026-12-15", "tomorrow"} {
+		t.Setenv("BUDGETS_EFFECTIVE_FROM", bad)
+		if _, err := Load(); err == nil || !strings.Contains(err.Error(), "BUDGETS_EFFECTIVE_FROM") {
+			t.Errorf("%q: err = %v, want a startup error naming the setting", bad, err)
+		}
+	}
 }

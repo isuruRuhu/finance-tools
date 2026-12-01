@@ -29,14 +29,15 @@ import (
 	"github.com/wso2-open-operations/finance-tools/entity/engagement-entity/internal/domain"
 )
 
-// The entity decides, the caller cannot. For a budgeted allocation the outcome
-// (a trip now, Pending, NoLine) is read from the database inside the entity's
-// own transaction: the allocation's type, budget_allocation_type_rule, the line
-// of the budget year of the start date, its approval_required. Nothing a caller
-// sends (a hold, a line, a cache) can change it. The allocation commits in
-// allocation_db first, exactly as before the feature, and then one idempotent
-// step (ensureAllocationBudget) runs in travelapp under a row lock. A
-// reconciliation (Reconcile) repairs a crash between the two.
+// The entity decides whether a budgeted allocation gets its trip now, waits for its owners, or has no line. For
+// a budgeted allocation that outcome is read from the database inside the entity's own transaction: the
+// allocation's type, budget_allocation_type_rule, the line of the budget year of the start date, its
+// approval_required. Nothing a caller sends (a hold, a line, a cache) can change it. One input is trusted: on an
+// OWNER approval, the caller's overBudget decides whether leadership must approve as well, because over-budget
+// needs exchange rates the entity does not have (the backend computes it, and checks the leadership list). The
+// allocation commits in allocation_db first, exactly as before the feature, and then one idempotent step
+// (ensureAllocationBudget) runs in travelapp under a row lock. A reconciliation (Reconcile) repairs a crash
+// between the two.
 
 // budgetYearIn is the budget year holding date when budgets apply to this
 // entity (flag on, tables present), nil otherwise.
@@ -102,7 +103,8 @@ var budgetNow = time.Now
 // a budget year holds its start date. Everything else is the unchanged upstream
 // path. With budgets off a failing look-up is logged and the upstream path runs;
 // with budgets on it fails the call.
-func (r *allocationRepo) budgetedPath(ctx context.Context, allocationID, startDate string, added *string) (bool, error) {
+func (r *allocationRepo) budgetedPath(ctx context.Context, allocationID, startDate string, added *string) (bool,
+	error) {
 	if !HasAllocationBudget() {
 		return false, nil
 	}
@@ -117,7 +119,8 @@ func (r *allocationRepo) budgetedPath(ctx context.Context, allocationID, startDa
 	if err := r.travel.QueryRowContext(ctx, `SELECT COUNT(*) FROM allocation_budget AS ab WHERE ab.allocation_id = ?
 		AND (ab.status IN (`+Placeholders(len(allocationBudgetOpen))+`) OR (ab.status = ? AND EXISTS (
 			SELECT 1 FROM travel AS t WHERE t.allocation_id = ab.allocation_id AND COALESCE(t.status, '') != ?)))`,
-		append(append([]any{allocationID}, Args(allocationBudgetOpen)...), domain.AllocationBudgetApproved, allocationTravelStatusCancelled)...).Scan(&n); err != nil {
+		append(append([]any{allocationID}, Args(allocationBudgetOpen)...), domain.AllocationBudgetApproved,
+			allocationTravelStatusCancelled)...).Scan(&n); err != nil {
 		return fail(fmt.Errorf("allocation budget row: %w", err))
 	}
 	if n > 0 {
@@ -142,7 +145,8 @@ func (r *allocationRepo) budgetedPath(ctx context.Context, allocationID, startDa
 
 // writeRowTx puts the row in a status on a line with the current inputs, earlier
 // decisions cleared (the audit event keeps them).
-func writeRowTx(ctx context.Context, tx *sql.Tx, id string, trip allocationTravelInput, status string, line *int, actor string, event string) error {
+func writeRowTx(ctx context.Context, tx *sql.Tx, id string, trip allocationTravelInput, status string, line *int,
+	actor string, event string) error {
 	t, err := audit.Track(ctx, tx, "allocation_budget", "allocation_id", `allocation_id = ?`, id)
 	if err != nil {
 		return err
@@ -154,12 +158,14 @@ func writeRowTx(ctx context.Context, tx *sql.Tx, id string, trip allocationTrave
 			updated_by = ?, updated_at = NOW() WHERE allocation_id = ?`, args...); err != nil {
 		return fmt.Errorf("allocationBudget.write: %w", err)
 	}
-	return t.Record(ctx, tx, audit.Event{Action: audit.StatusChange, EntityType: "allocation_budget", ParentType: "allocation",
-		ParentID: id, Actor: actor, Metadata: map[string]any{"event": event}})
+	return t.Record(ctx, tx,
+		audit.Event{Action: audit.StatusChange, EntityType: "allocation_budget", ParentType: "allocation",
+			ParentID: id, Actor: actor, Metadata: map[string]any{"event": event}})
 }
 
 // refreshSnapshotTx stores the current inputs on a row that keeps its status.
-func refreshSnapshotTx(ctx context.Context, tx *sql.Tx, id string, trip allocationTravelInput, status, actor string) error {
+func refreshSnapshotTx(ctx context.Context, tx *sql.Tx, id string, trip allocationTravelInput, status,
+	actor string) error {
 	t, err := audit.Track(ctx, tx, "allocation_budget", "allocation_id", `allocation_id = ?`, id)
 	if err != nil {
 		return err
@@ -191,7 +197,8 @@ func refreshSnapshotTx(ctx context.Context, tx *sql.Tx, id string, trip allocati
 // its open row instead. Existing rows keep holding when budgets are switched
 // off: a row is never released by this step, only decided afresh while budgets
 // apply.
-func (r *allocationRepo) ensureAllocationBudget(ctx context.Context, id, actor string) (*domain.AllocationBudgetDecision, error) {
+func (r *allocationRepo) ensureAllocationBudget(ctx context.Context, id,
+	actor string) (*domain.AllocationBudgetDecision, error) {
 	if !HasAllocationBudget() {
 		return nil, nil
 	}
@@ -236,8 +243,10 @@ func (r *allocationRepo) ensureAllocationBudget(ctx context.Context, id, actor s
 				pre.addedBy, nullableActor(actor), tripFingerprint(pre)); err != nil {
 				return fmt.Errorf("allocationBudget.ensure insert: %w", err)
 			}
-			if old, err = a.getWith(ctx, tx, id, true); err != nil || old == nil {
-				return fmt.Errorf("allocationBudget.ensure lock: %v", err)
+			if old, err = a.getWith(ctx, tx, id, true); err != nil {
+				return fmt.Errorf("allocationBudget.ensure lock: %w", err)
+			} else if old == nil {
+				return errors.New("allocationBudget.ensure lock: the placeholder row is gone")
 			}
 			placeholder = true
 		}
@@ -283,7 +292,8 @@ func dropPlaceholder(ctx context.Context, tx *sql.Tx, id string) error {
 }
 
 // applyEnsure is the state machine of ensure, on a locked row.
-func (a *allocationBudgetRepo) applyEnsure(ctx context.Context, tx *sql.Tx, old *domain.AllocationBudget, trip allocationTravelInput, year *int, actor string) (*domain.AllocationBudgetDecision, error) {
+func (a *allocationBudgetRepo) applyEnsure(ctx context.Context, tx *sql.Tx, old *domain.AllocationBudget,
+	trip allocationTravelInput, year *int, actor string) (*domain.AllocationBudgetDecision, error) {
 	same := old.Fingerprint != "" && old.Fingerprint == tripFingerprint(trip)
 	noop := func() (*domain.AllocationBudgetDecision, error) {
 		return &domain.AllocationBudgetDecision{Record: *old}, nil
@@ -338,18 +348,21 @@ func (a *allocationBudgetRepo) applyEnsure(ctx context.Context, tx *sql.Tx, old 
 		if old.Status == domain.AllocationBudgetNoLine && same {
 			return noop()
 		}
-		if err := writeRowTx(ctx, tx, old.AllocationID, trip, domain.AllocationBudgetNoLine, nil, actor, "ensure_no_line"); err != nil {
+		if err := writeRowTx(ctx, tx, old.AllocationID, trip, domain.AllocationBudgetNoLine, nil, actor,
+			"ensure_no_line"); err != nil {
 			return nil, err
 		}
 		return a.read(ctx, tx, old.AllocationID, true, nil)
 	case needs:
-		if err := writeRowTx(ctx, tx, old.AllocationID, trip, domain.AllocationBudgetPending, line, actor, "ensure_pending"); err != nil {
+		if err := writeRowTx(ctx, tx, old.AllocationID, trip, domain.AllocationBudgetPending, line, actor,
+			"ensure_pending"); err != nil {
 			return nil, err
 		}
 		return a.read(ctx, tx, old.AllocationID, true, nil)
 	}
 	// The line needs no approval: the trip is created now.
-	if err := writeRowTx(ctx, tx, old.AllocationID, trip, domain.AllocationBudgetApproved, line, actor, "ensure_trip"); err != nil {
+	if err := writeRowTx(ctx, tx, old.AllocationID, trip, domain.AllocationBudgetApproved, line, actor,
+		"ensure_trip"); err != nil {
 		return nil, err
 	}
 	row := *old
@@ -362,34 +375,15 @@ func (a *allocationBudgetRepo) applyEnsure(ctx context.Context, tx *sql.Tx, old 
 }
 
 // read is the outcome of a step: the row as it is now.
-func (a *allocationBudgetRepo) read(ctx context.Context, tx *sql.Tx, id string, created bool, job *string) (*domain.AllocationBudgetDecision, error) {
+func (a *allocationBudgetRepo) read(ctx context.Context, tx *sql.Tx, id string, created bool,
+	job *string) (*domain.AllocationBudgetDecision, error) {
 	rec, err := a.getWith(ctx, tx, id, false)
-	if err != nil || rec == nil {
-		return nil, fmt.Errorf("allocationBudget read back: %v", err)
+	if err != nil {
+		return nil, fmt.Errorf("allocationBudget read back: %w", err)
+	} else if rec == nil {
+		return nil, errors.New("allocationBudget read back: the row is gone")
 	}
 	return &domain.AllocationBudgetDecision{Record: *rec, Created: created, JobNumber: job, TripCreated: job != nil}, nil
-}
-
-func (a *allocationBudgetRepo) Resolve(ctx context.Context, id string, _ int, actor string) (domain.AllocationBudgetDecision, error) {
-	none := domain.AllocationBudgetDecision{}
-	row, err := a.Get(ctx, id)
-	if err != nil {
-		return none, err
-	}
-	if row == nil {
-		return none, ErrBudgetNotFound
-	}
-	if row.Status != domain.AllocationBudgetNoLine {
-		return none, conflict("This allocation is not waiting for a budget line.")
-	}
-	out, err := a.r.ensureAllocationBudget(ctx, id, actor)
-	if err != nil {
-		return none, err
-	}
-	if out == nil || !out.Created {
-		return none, conflict("This allocation is still waiting for a budget line.")
-	}
-	return *out, nil
 }
 
 // ChangeLine sets another line on a Rejected allocation: a super admin's act,
@@ -397,7 +391,8 @@ func (a *allocationBudgetRepo) Resolve(ctx context.Context, id string, _ int, ac
 // allocation's CURRENT start date. The flow restarts on it: Pending when it
 // needs approval, else the trip is created. The rejection stays in the audit
 // trail.
-func (a *allocationBudgetRepo) ChangeLine(ctx context.Context, id string, lineID int, actor string) (domain.AllocationBudgetDecision, error) {
+func (a *allocationBudgetRepo) ChangeLine(ctx context.Context, id string, lineID int,
+	actor string) (domain.AllocationBudgetDecision, error) {
 	none := domain.AllocationBudgetDecision{}
 	notRejected := conflict("This allocation's budget was not rejected.")
 	row, err := a.Get(ctx, id)
@@ -477,7 +472,8 @@ func (a *allocationBudgetRepo) ChangeLine(ctx context.Context, id string, lineID
 // cancel: an allocation that no longer qualifies is withdrawn and the decision
 // refused, one that changed is refused and decided afresh (the owners are asked
 // again), and only then is the decision applied.
-func (a *allocationBudgetRepo) Decide(ctx context.Context, id string, in domain.AllocationBudgetDecisionRequest) (domain.AllocationBudgetDecision, error) {
+func (a *allocationBudgetRepo) Decide(ctx context.Context, id string,
+	in domain.AllocationBudgetDecisionRequest) (domain.AllocationBudgetDecision, error) {
 	none := domain.AllocationBudgetDecision{}
 	row, err := a.Get(ctx, id)
 	if err != nil {
@@ -503,7 +499,10 @@ func (a *allocationBudgetRepo) Decide(ctx context.Context, id string, in domain.
 	if !waiting(row) {
 		return none, notWaiting
 	}
-	breakdown, _ := json.Marshal(in.Breakdown)
+	breakdown, err := json.Marshal(in.Breakdown)
+	if err != nil {
+		return none, fmt.Errorf("allocationBudget.Decide breakdown: %w", err)
+	}
 	var out domain.AllocationBudgetDecision
 	var after error
 	var refused *domain.AllocationBudgetDecision
@@ -605,11 +604,17 @@ func (a *allocationBudgetRepo) Decide(ctx context.Context, id string, in domain.
 		if err != nil {
 			return fmt.Errorf("allocationBudget.Decide: %w", err)
 		}
-		if n, _ := res.RowsAffected(); n == 0 {
+		n, err := res.RowsAffected()
+		if err != nil {
+			return fmt.Errorf("allocationBudget.Decide rows: %w", err)
+		}
+		if n == 0 {
 			return notWaiting
 		}
-		if err := t.Record(ctx, tx, audit.Event{Action: audit.StatusChange, EntityType: "allocation_budget", ParentType: "allocation",
-			ParentID: id, Actor: in.DecidedBy, Metadata: map[string]any{"stage": in.Stage, "decision": in.Decision}}); err != nil {
+		if err := t.Record(ctx, tx,
+			audit.Event{Action: audit.StatusChange, EntityType: "allocation_budget", ParentType: "allocation",
+				ParentID: id, Actor: in.DecidedBy, Metadata: map[string]any{"stage": in.Stage,
+					"decision": in.Decision}}); err != nil {
 			return err
 		}
 		if next == domain.AllocationBudgetApproved {
@@ -627,19 +632,19 @@ func (a *allocationBudgetRepo) Decide(ctx context.Context, id string, in domain.
 	}
 	if after != nil {
 		if refused != nil {
-			// The row was decided afresh in the same transaction: report it.
-			// What the fresh ensure did, including a trip it created and the job number.
-			if refused != nil {
-				res := *refused
-				res.Refused = after.Error()
-				return res, nil
-			}
+			// The row was decided afresh in the same transaction: report what that did, including a trip it created
+			// and its job number.
+			res := *refused
+			res.Refused = after.Error()
+			return res, nil
 		}
 		return none, after
 	}
 	rec, err := a.Get(ctx, id)
-	if err != nil || rec == nil {
-		return none, fmt.Errorf("allocationBudget.Decide read back: %v", err)
+	if err != nil {
+		return none, fmt.Errorf("allocationBudget.Decide read back: %w", err)
+	} else if rec == nil {
+		return none, errors.New("allocationBudget.Decide read back: the row is gone")
 	}
 	out.Record = *rec
 	return out, nil

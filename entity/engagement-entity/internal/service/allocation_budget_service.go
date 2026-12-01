@@ -19,6 +19,7 @@ package service
 import (
 	"context"
 	"errors"
+	"fmt"
 	"net/mail"
 	"sort"
 	"strings"
@@ -32,19 +33,23 @@ import (
 type AllocationBudgetService interface {
 	List(ctx context.Context, f domain.AllocationBudgetFilter) (domain.AllocationBudgetsResponse, error)
 	Get(ctx context.Context, allocationID string) (domain.AllocationBudget, error)
-	Decide(ctx context.Context, allocationID string, in domain.AllocationBudgetDecisionRequest) (domain.AllocationBudgetDecision, error)
-	ChangeLine(ctx context.Context, allocationID string, in domain.AllocationBudgetLineRequest) (domain.AllocationBudgetDecision, error)
-	Resolve(ctx context.Context, allocationID string, in domain.AllocationBudgetLineRequest) (domain.AllocationBudgetDecision, error)
+	Decide(ctx context.Context, allocationID string,
+		in domain.AllocationBudgetDecisionRequest) (domain.AllocationBudgetDecision, error)
+	ChangeLine(ctx context.Context, allocationID string,
+		in domain.AllocationBudgetLineRequest) (domain.AllocationBudgetDecision, error)
 	Reconcile(ctx context.Context, in domain.BudgetReconcileRequest) (domain.BudgetReconcile, error)
 	LeadershipApprovers(ctx context.Context) (domain.BudgetLeadershipApprovers, error)
 	State() domain.BudgetsState
 	PendingNotifications(ctx context.Context, limit int) (domain.BudgetNotificationsPending, error)
-	ClaimNotification(ctx context.Context, allocationID string, in domain.BudgetNotificationClaim) (domain.BudgetNotificationClaimResult, error)
+	ClaimNotification(ctx context.Context, allocationID string,
+		in domain.BudgetNotificationClaim) (domain.BudgetNotificationClaimResult, error)
 	NotificationDone(ctx context.Context, allocationID string, in domain.BudgetNotificationClaim) error
 	ReleaseNotification(ctx context.Context, allocationID string, in domain.BudgetNotificationClaim) error
-	SaveLeadershipApprovers(ctx context.Context, in domain.BudgetLeadershipRequest) (domain.BudgetLeadershipApprovers, error)
+	SaveLeadershipApprovers(ctx context.Context, in domain.BudgetLeadershipRequest) (domain.BudgetLeadershipApprovers,
+		error)
 }
 
+// allocationBudgetService is the budget decision of an allocation and the leadership approvers, over the repository.
 type allocationBudgetService struct {
 	repo repository.AllocationBudgetRepository
 }
@@ -54,6 +59,7 @@ func NewAllocationBudgetService(repo repository.AllocationBudgetRepository) Allo
 	return &allocationBudgetService{repo: repo}
 }
 
+// allocationBudgetReady refuses with a 503 until the budget tables and the allocation budget tables exist.
 func allocationBudgetReady() error {
 	if err := budgetReady(); err != nil {
 		return err
@@ -68,7 +74,9 @@ var allocationBudgetStatuses = []string{domain.AllocationBudgetNoLine, domain.Al
 	domain.AllocationBudgetPendingLeadership, domain.AllocationBudgetApproved, domain.AllocationBudgetRejected,
 	domain.AllocationBudgetWithdrawn}
 
-func (s *allocationBudgetService) List(ctx context.Context, f domain.AllocationBudgetFilter) (domain.AllocationBudgetsResponse, error) {
+// List validates the filter and pages through the budget rows.
+func (s *allocationBudgetService) List(ctx context.Context,
+	f domain.AllocationBudgetFilter) (domain.AllocationBudgetsResponse, error) {
 	none := domain.AllocationBudgetsResponse{Items: []domain.AllocationBudget{}}
 	if err := allocationBudgetReady(); err != nil {
 		return none, err
@@ -81,10 +89,10 @@ func (s *allocationBudgetService) List(ctx context.Context, f domain.AllocationB
 		f.Statuses[i] = c
 	}
 	if f.Limit <= 0 {
-		f.Limit = 50
+		f.Limit = domain.BudgetListDefault
 	}
-	if f.Limit > domain.BudgetNeedsLineMax {
-		f.Limit = domain.BudgetNeedsLineMax
+	if f.Limit > domain.BudgetListMax {
+		f.Limit = domain.BudgetListMax
 	}
 	if f.Offset < 0 {
 		return none, budgetBad("offset must be 0 or more")
@@ -93,6 +101,7 @@ func (s *allocationBudgetService) List(ctx context.Context, f domain.AllocationB
 	return domain.AllocationBudgetsResponse{Items: items, Total: total}, err
 }
 
+// Get returns the budget row of an allocation, a 404 when there is none.
 func (s *allocationBudgetService) Get(ctx context.Context, id string) (domain.AllocationBudget, error) {
 	if err := allocationBudgetReady(); err != nil {
 		return domain.AllocationBudget{}, err
@@ -115,12 +124,15 @@ func allocationBudgetMapErr(err error) error {
 	return err
 }
 
-func (s *allocationBudgetService) Decide(ctx context.Context, id string, in domain.AllocationBudgetDecisionRequest) (domain.AllocationBudgetDecision, error) {
+// Decide validates one owner or leadership decision and applies it through the repository.
+func (s *allocationBudgetService) Decide(ctx context.Context, id string,
+	in domain.AllocationBudgetDecisionRequest) (domain.AllocationBudgetDecision, error) {
 	none := domain.AllocationBudgetDecision{}
 	if err := allocationBudgetReady(); err != nil {
 		return none, err
 	}
-	stage, ok := canonical(strings.TrimSpace(strings.ToUpper(in.Stage)), domain.BudgetStageOwner, domain.BudgetStageLeadership)
+	stage, ok := canonical(strings.TrimSpace(strings.ToUpper(in.Stage)), domain.BudgetStageOwner,
+		domain.BudgetStageLeadership)
 	if !ok {
 		return none, budgetBad("stage must be OWNER or LEADERSHIP.")
 	}
@@ -145,7 +157,9 @@ func (s *allocationBudgetService) Decide(ctx context.Context, id string, in doma
 	return out, allocationBudgetMapErr(err)
 }
 
-func (s *allocationBudgetService) ChangeLine(ctx context.Context, id string, in domain.AllocationBudgetLineRequest) (domain.AllocationBudgetDecision, error) {
+// ChangeLine validates the line and restarts a Rejected allocation on it (a super admin's act, checked by the backend).
+func (s *allocationBudgetService) ChangeLine(ctx context.Context, id string,
+	in domain.AllocationBudgetLineRequest) (domain.AllocationBudgetDecision, error) {
 	if err := allocationBudgetReady(); err != nil {
 		return domain.AllocationBudgetDecision{}, err
 	}
@@ -156,14 +170,7 @@ func (s *allocationBudgetService) ChangeLine(ctx context.Context, id string, in 
 	return out, allocationBudgetMapErr(err)
 }
 
-func (s *allocationBudgetService) Resolve(ctx context.Context, id string, in domain.AllocationBudgetLineRequest) (domain.AllocationBudgetDecision, error) {
-	if err := allocationBudgetReady(); err != nil {
-		return domain.AllocationBudgetDecision{}, err
-	}
-	out, err := s.repo.Resolve(ctx, id, in.BudgetLineID, in.UpdatedBy)
-	return out, allocationBudgetMapErr(err)
-}
-
+// LeadershipApprovers returns the leadership approvers' emails.
 func (s *allocationBudgetService) LeadershipApprovers(ctx context.Context) (domain.BudgetLeadershipApprovers, error) {
 	if err := allocationBudgetReady(); err != nil {
 		return domain.BudgetLeadershipApprovers{Emails: []string{}}, err
@@ -172,7 +179,9 @@ func (s *allocationBudgetService) LeadershipApprovers(ctx context.Context) (doma
 	return domain.BudgetLeadershipApprovers{Emails: e}, err
 }
 
-func (s *allocationBudgetService) SaveLeadershipApprovers(ctx context.Context, in domain.BudgetLeadershipRequest) (domain.BudgetLeadershipApprovers, error) {
+// SaveLeadershipApprovers validates, sorts and saves the leadership approvers.
+func (s *allocationBudgetService) SaveLeadershipApprovers(ctx context.Context,
+	in domain.BudgetLeadershipRequest) (domain.BudgetLeadershipApprovers, error) {
 	none := domain.BudgetLeadershipApprovers{Emails: []string{}}
 	if err := allocationBudgetReady(); err != nil {
 		return none, err
@@ -192,7 +201,7 @@ func (s *allocationBudgetService) SaveLeadershipApprovers(ctx context.Context, i
 		}
 	}
 	if len(emails) > domain.BudgetLeadershipMax {
-		return none, budgetBad("There can be 20 leadership approvers at most.")
+		return none, budgetBad(fmt.Sprintf("There can be %d leadership approvers at most.", domain.BudgetLeadershipMax))
 	}
 	sort.Strings(emails)
 	if err := s.repo.SaveLeadershipApprovers(ctx, emails, in.UpdatedBy); err != nil {
@@ -201,7 +210,9 @@ func (s *allocationBudgetService) SaveLeadershipApprovers(ctx context.Context, i
 	return domain.BudgetLeadershipApprovers{Emails: emails}, nil
 }
 
-func (s *allocationBudgetService) Reconcile(ctx context.Context, in domain.BudgetReconcileRequest) (domain.BudgetReconcile, error) {
+// Reconcile validates the request and runs one reconciliation pass.
+func (s *allocationBudgetService) Reconcile(ctx context.Context,
+	in domain.BudgetReconcileRequest) (domain.BudgetReconcile, error) {
 	if err := allocationBudgetReady(); err != nil {
 		return domain.BudgetReconcile{Results: []domain.AllocationBudgetDecision{}}, err
 	}
@@ -214,8 +225,9 @@ func (s *allocationBudgetService) Reconcile(ctx context.Context, in domain.Budge
 // State reports whether this entity applies budgets. It never fails: it is the
 // way to see that the tables are missing or the setting is wrong.
 func (s *allocationBudgetService) State() domain.BudgetsState {
-	st := domain.BudgetsState{Enabled: repository.BudgetsFlag(), TablesPresent: repository.HasBudgetTables() && repository.HasBudgetApproval() &&
-		repository.HasAllocationBudget(), Applying: repository.BudgetsApply()}
+	st := domain.BudgetsState{Enabled: repository.BudgetsFlag(),
+		TablesPresent: repository.HasBudgetTables() && repository.HasBudgetApproval() &&
+			repository.HasAllocationBudget(), Applying: repository.BudgetsApply()}
 	if t := repository.BudgetsEffectiveFrom(); t != nil {
 		v := t.Format("2006-01-02T15:04:05Z")
 		st.EffectiveFrom = &v
@@ -231,22 +243,26 @@ func notificationClaim(in domain.BudgetNotificationClaim) error {
 	return nil
 }
 
-func (s *allocationBudgetService) PendingNotifications(ctx context.Context, limit int) (domain.BudgetNotificationsPending, error) {
+// PendingNotifications lists the states whose email nobody sent, a page at a time.
+func (s *allocationBudgetService) PendingNotifications(ctx context.Context,
+	limit int) (domain.BudgetNotificationsPending, error) {
 	none := domain.BudgetNotificationsPending{Items: []domain.AllocationBudget{}}
 	if err := allocationBudgetReady(); err != nil {
 		return none, err
 	}
-	if limit <= 0 || limit > 200 {
-		limit = 50
+	if limit <= 0 || limit > domain.BudgetNotificationPageMax {
+		limit = domain.BudgetNotificationPageDefault
 	}
-	items, err := s.repo.PendingNotifications(ctx, limit, 60)
+	items, err := s.repo.PendingNotifications(ctx, limit, domain.BudgetNotificationGraceSeconds)
 	if err != nil {
 		return none, err
 	}
 	return domain.BudgetNotificationsPending{Items: items}, nil
 }
 
-func (s *allocationBudgetService) ClaimNotification(ctx context.Context, id string, in domain.BudgetNotificationClaim) (domain.BudgetNotificationClaimResult, error) {
+// ClaimNotification validates a claim and makes the caller the sender of that state's email if it is still unsent.
+func (s *allocationBudgetService) ClaimNotification(ctx context.Context, id string,
+	in domain.BudgetNotificationClaim) (domain.BudgetNotificationClaimResult, error) {
 	if err := allocationBudgetReady(); err != nil {
 		return domain.BudgetNotificationClaimResult{}, err
 	}
@@ -257,7 +273,9 @@ func (s *allocationBudgetService) ClaimNotification(ctx context.Context, id stri
 	return domain.BudgetNotificationClaimResult{Claimed: ok}, err
 }
 
-func (s *allocationBudgetService) NotificationDone(ctx context.Context, id string, in domain.BudgetNotificationClaim) error {
+// NotificationDone validates and records that a claimed email was sent.
+func (s *allocationBudgetService) NotificationDone(ctx context.Context, id string,
+	in domain.BudgetNotificationClaim) error {
 	if err := allocationBudgetReady(); err != nil {
 		return err
 	}
@@ -267,7 +285,9 @@ func (s *allocationBudgetService) NotificationDone(ctx context.Context, id strin
 	return s.repo.NotificationDone(ctx, id, in)
 }
 
-func (s *allocationBudgetService) ReleaseNotification(ctx context.Context, id string, in domain.BudgetNotificationClaim) error {
+// ReleaseNotification validates and releases a claim after a failed send.
+func (s *allocationBudgetService) ReleaseNotification(ctx context.Context, id string,
+	in domain.BudgetNotificationClaim) error {
 	if err := allocationBudgetReady(); err != nil {
 		return err
 	}

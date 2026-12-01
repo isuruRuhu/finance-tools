@@ -26,20 +26,25 @@ import (
 	"github.com/wso2-open-operations/finance-tools/entity/engagement-entity/internal/domain"
 )
 
-// reconcilePage is how many rows a pass reads at a time. reconcileMax is how many
-// items of work (an ensure, a withdrawal) one phase may do, and the two caps that
-// follow bound what one pass does at all: an unattended pass is slow and small on
-// purpose, the next pass continues. reconcileOrphanAbove is the number of orphan
-// open rows above which phase (b) refuses to act: that many at once points at a
-// broken read of the allocations, not at real orphans.
-var (
-	reconcilePage        = 500
-	reconcileMax         = 20000
-	reconcileEnsureCap   = 50
-	reconcileAttemptCap  = 500
-	reconcileWithdrawCap = 50
-	reconcileOrphanAbove = 200
-)
+// reconcileLimits bound what one pass does: an unattended pass is slow and small on purpose, the next pass continues.
+// page is how many rows a pass reads at a time; max is how many items of work (an ensure, a withdrawal) one phase
+// may do; ensureCap and withdrawCap cap the CHANGES per pass and attemptCap the ensures tried; orphanAbove is the
+// number of orphan open rows above which phase (b) refuses to act, because that many at once points at a broken read
+// of the allocations, not at real orphans.
+type reconcileLimits struct{ page, max, ensureCap, attemptCap, withdrawCap, orphanAbove int }
+
+// defaultReconcileLimits are the limits of a running entity. Tests set allocationBudgetRepo.limitsOverride instead
+// of changing them.
+var defaultReconcileLimits = reconcileLimits{page: 500, max: 20000, ensureCap: 50, attemptCap: 500, withdrawCap: 50,
+	orphanAbove: 200}
+
+// limits are the limits this repository uses.
+func (a *allocationBudgetRepo) limits() reconcileLimits {
+	if a.limitsOverride != nil {
+		return *a.limitsOverride
+	}
+	return defaultReconcileLimits
+}
 
 // qualifyingClearance are the clearance statuses that get a trip.
 var qualifyingClearance = []string{domain.AllocationClearanceConfirmed, domain.AllocationClearanceConfirmedVisaPending}
@@ -63,8 +68,9 @@ var qualifyingClearance = []string{domain.AllocationClearanceConfirmed, domain.A
 // phases to those allocations. DryRun counts what would be done and writes
 // nothing. Every phase pages through the rows with a keyset (id greater than the
 // last one), so rows behind a stuck page are not starved; at most
-// reconcileEnsureCap ensures and reconcileWithdrawCap withdrawals happen per pass.
-func (a *allocationBudgetRepo) Reconcile(ctx context.Context, in domain.BudgetReconcileRequest) (domain.BudgetReconcile, error) {
+// p.lim.ensureCap ensures and p.lim.withdrawCap withdrawals happen per pass.
+func (a *allocationBudgetRepo) Reconcile(ctx context.Context,
+	in domain.BudgetReconcileRequest) (domain.BudgetReconcile, error) {
 	out := domain.BudgetReconcile{Results: []domain.AllocationBudgetDecision{}, DryRun: in.DryRun}
 	if !HasAllocationBudget() {
 		return out, ErrBudgetNoAllocation
@@ -72,7 +78,12 @@ func (a *allocationBudgetRepo) Reconcile(ctx context.Context, in domain.BudgetRe
 	if !BudgetsApply() {
 		return out, nil
 	}
-	p := &reconcilePass{a: a, in: in, out: &out, ensures: reconcileEnsureCap}
+	if !in.DryRun && len(in.AllocationIDs) == 0 && in.AllocationTypeID == 0 {
+		// A write belongs here, in the POST, never in the read-only list of pending notifications.
+		a.markStaleNotified(ctx)
+	}
+	p := &reconcilePass{a: a, in: in, out: &out, lim: a.limits()}
+	p.ensures = p.lim.ensureCap
 	p.cursors = a.cursors()
 	if in.AllocationTypeID == 0 {
 		if err := p.missing(ctx); err != nil {
@@ -102,6 +113,7 @@ type reconcilePass struct {
 	// rows that stay as they are, such as NoLine rows whose type still has no line, never starve later
 	// ones); attempts counts every ensure tried, and its own cap bounds a pass's time.
 	ensures, attempts int
+	lim               reconcileLimits
 	cursors           *reconcileCursors
 }
 
@@ -113,12 +125,14 @@ type reconcileCursors struct {
 	last map[string]string
 }
 
+// get is the saved position of a reconcile phase, "" when it has none.
 func (c *reconcileCursors) get(k string) string {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	return c.last[k]
 }
 
+// set saves the position of a reconcile phase; an empty value forgets it.
 func (c *reconcileCursors) set(k, v string) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
@@ -140,7 +154,7 @@ func (p *reconcilePass) scopedPass() bool {
 // ensure runs ensure for one allocation and keeps what it changed. It reports
 // false when the pass has no ensures left.
 func (p *reconcilePass) ensure(ctx context.Context, id string, counter *int) bool {
-	if p.ensures <= 0 || p.attempts >= reconcileAttemptCap {
+	if p.ensures <= 0 || p.attempts >= p.lim.attemptCap {
 		p.out.Capped = true
 		return false
 	}
@@ -205,12 +219,13 @@ func (p *reconcilePass) missing(ctx context.Context) error {
 		if !p.scopedPass() {
 			last = p.cursors.get(ckey)
 		}
-		for done < reconcileMax {
+		for done < p.lim.max {
 			cand, err := a.r.alloc.QueryContext(ctx, `SELECT a.id, a.engagement_id, a.email FROM allocation AS a
 				WHERE a.id > ? AND a.status = 'Active' AND a.isTravelRequired = 'Yes' AND a.clearance_status IN (?, ?)
-					AND a.start_date BETWEEN ? AND ? AND a.added_date >= ?`+scope+` ORDER BY a.id LIMIT ?`,
-				append(append([]any{last, qualifyingClearance[0], qualifyingClearance[1], y.from, y.to, from.Format("2006-01-02 15:04:05")},
-					scopeArgs...), reconcilePage)...)
+					AND DATE(a.start_date) BETWEEN ? AND ? AND a.added_date >= ?`+scope+` ORDER BY a.id LIMIT ?`,
+				append(append([]any{last, qualifyingClearance[0], qualifyingClearance[1], y.from, y.to,
+					from.Format("2006-01-02 15:04:05")},
+					scopeArgs...), p.lim.page)...)
 			if err != nil {
 				return fmt.Errorf("reconcile candidates: %w", err)
 			}
@@ -247,7 +262,7 @@ func (p *reconcilePass) missing(ctx context.Context) error {
 				}
 				attempted = id
 			}
-			if n < reconcilePage {
+			if n < p.lim.page {
 				break
 			}
 		}
@@ -307,10 +322,10 @@ func (p *reconcilePass) orphans(ctx context.Context) error {
 	scope, scopeArgs := p.inScope("allocation_id")
 	var found []orphan
 	last := ""
-	for scanned := 0; scanned < reconcileMax; {
+	for scanned := 0; scanned < p.lim.max; {
 		rows, err := a.r.travel.QueryContext(ctx, `SELECT allocation_id, status, COALESCE(job_number, '') FROM allocation_budget
 			WHERE allocation_id > ? AND status IN (`+Placeholders(len(statuses))+`)`+scope+` ORDER BY allocation_id LIMIT ?`,
-			append(append(append([]any{last}, Args(statuses)...), scopeArgs...), reconcilePage)...)
+			append(append(append([]any{last}, Args(statuses)...), scopeArgs...), p.lim.page)...)
 		if err != nil {
 			return fmt.Errorf("reconcile rows: %w", err)
 		}
@@ -362,10 +377,27 @@ func (p *reconcilePass) orphans(ctx context.Context) error {
 				found = append(found, r)
 			}
 		}
-		if len(page) < reconcilePage {
+		if len(page) < p.lim.page {
 			break
 		}
 	}
+	// An Approved row needs a person only while its trip is really live; one without a live trip is stale and said nothing.
+	kept := found[:0]
+	for _, o := range found {
+		if o.status == domain.AllocationBudgetApproved {
+			live, err := liveTrip(ctx, a.r.travel, o.id)
+			if err != nil {
+				logReconcile("live trip", o.id, err)
+				p.out.Failed++
+				continue
+			}
+			if !live {
+				continue
+			}
+		}
+		kept = append(kept, o)
+	}
+	found = kept
 	open := 0
 	for _, o := range found {
 		if o.status != domain.AllocationBudgetApproved {
@@ -383,13 +415,14 @@ func (p *reconcilePass) orphans(ctx context.Context) error {
 			a.attention.update(cur)
 		}
 	}
-	if open > reconcileOrphanAbove {
+	if open > p.lim.orphanAbove {
 		p.out.Aborted = true
-		p.out.AbortReason = fmt.Sprintf("%d open orphan rows found, more than %d", open, reconcileOrphanAbove)
-		log.Printf("ERROR: budget reconcile: %s: phase (b) did nothing; check the allocation database before trusting it", p.out.AbortReason)
+		p.out.AbortReason = fmt.Sprintf("%d open orphan rows found, more than %d", open, p.lim.orphanAbove)
+		log.Printf("ERROR: budget reconcile: %s: phase (b) did nothing; check the allocation database before trusting it",
+			p.out.AbortReason)
 		return nil
 	}
-	withdrawals := reconcileWithdrawCap
+	withdrawals := p.lim.withdrawCap
 	for _, o := range found {
 		if o.status == domain.AllocationBudgetApproved {
 			// The trip is a person's to decide about: never cancelled, never touched here. It is
@@ -439,6 +472,7 @@ func (a *allocationBudgetRepo) withdrawOrphan(ctx context.Context, id, actor str
 	return closed, err
 }
 
+// contains reports whether list holds v.
 func contains(list []string, v string) bool {
 	for _, s := range list {
 		if s == v {
@@ -456,14 +490,14 @@ func (p *reconcilePass) noLine(ctx context.Context) error {
 	if !p.scopedPass() {
 		last = p.cursors.get("c")
 	}
-	for done := 0; done < reconcileMax; {
+	for done := 0; done < p.lim.max; {
 		q := `SELECT allocation_id FROM allocation_budget WHERE allocation_id > ? AND status = ?`
 		args := []any{last, domain.AllocationBudgetNoLine}
 		if p.in.AllocationTypeID > 0 {
 			q += ` AND allocation_type_id = ?`
 			args = append(args, p.in.AllocationTypeID)
 		}
-		rows, err := a.r.travel.QueryContext(ctx, q+scope+` ORDER BY allocation_id LIMIT ?`, append(append(args, scopeArgs...), reconcilePage)...)
+		rows, err := a.r.travel.QueryContext(ctx, q+scope+` ORDER BY allocation_id LIMIT ?`, append(append(args, scopeArgs...), p.lim.page)...)
 		if err != nil {
 			return fmt.Errorf("reconcile no line: %w", err)
 		}
@@ -492,7 +526,7 @@ func (p *reconcilePass) noLine(ctx context.Context) error {
 			}
 			attempted = id
 		}
-		if len(ids) < reconcilePage {
+		if len(ids) < p.lim.page {
 			break
 		}
 	}

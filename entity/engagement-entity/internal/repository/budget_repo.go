@@ -53,27 +53,13 @@ type BudgetRepository interface {
 
 	AllocationTypeRules(ctx context.Context) ([]domain.BudgetAllocationTypeRule, error)
 	SaveAllocationTypeRule(ctx context.Context, id int, in domain.BudgetAllocationTypeRuleRequest) error
-	RegionRules(ctx context.Context) ([]domain.BudgetRegionRule, error)
-	TeamRules(ctx context.Context) ([]domain.BudgetTeamRule, error)
-
-	EngagementLine(ctx context.Context, engagementID string) (*string, error)
-	// SetEngagementLine upserts the engagement's line; nil deletes it.
-	SetEngagementLine(ctx context.Context, engagementID string, code *string, actor string) error
 
 	// Trip returns ErrBudgetNotFound when the trip does not exist.
 	Trip(ctx context.Context, jobNumber string) (domain.BudgetTrip, error)
-	// SetTripLine upserts the trip's row with chosen_by USER. year is the
-	// trip's budget year (nil when none holds its start date).
-	SetTripLine(ctx context.Context, jobNumber string, year, lineID *int, actor string) error
-	NeedsLine(ctx context.Context, year, limit, offset int, f domain.BudgetNeedsLineFilter) ([]domain.BudgetTrip, int, error)
-	// Approvals lists trips with an approval status (not Cancelled), newest first.
-	Approvals(ctx context.Context, f domain.BudgetApprovalFilter) ([]domain.BudgetTrip, int, error)
-	// DecideApproval records Approved or Rejected for a trip that is still
-	// Pending on lineID; false when it is not (already decided, or the line changed).
-	DecideApproval(ctx context.Context, jobNumber string, lineID int, in domain.BudgetApprovalRequest) (bool, error)
 	Ledger(ctx context.Context, f domain.BudgetLedgerFilter) (domain.BudgetLedger, error)
 }
 
+// budgetRepo is the SQL of the travel budget lines, years, rules, the trip view and the cost ledger.
 type budgetRepo struct{ travel, expense *sql.DB }
 
 // NewBudgetRepository constructs a BudgetRepository. travel is the travelapp
@@ -82,6 +68,7 @@ func NewBudgetRepository(travel, expense *sql.DB) BudgetRepository {
 	return &budgetRepo{travel: travel, expense: expense}
 }
 
+// budgetNullable is nil for a nil string, else its value, for a nullable column.
 func budgetNullable(s *string) any {
 	if s == nil {
 		return nil
@@ -89,13 +76,16 @@ func budgetNullable(s *string) any {
 	return *s
 }
 
+// budgetRound rounds a USD amount to cents.
 func budgetRound(v float64) float64 { return math.Round(v*100) / 100 }
 
+// budgetIsDuplicate reports whether err is MySQL's duplicate key error.
 func budgetIsDuplicate(err error) bool {
 	var me *mysql.MySQLError
 	return errors.As(err, &me) && me.Number == 1062
 }
 
+// Years lists the budget years, newest first.
 func (r *budgetRepo) Years(ctx context.Context) ([]domain.BudgetYear, error) {
 	rows, err := r.travel.QueryContext(ctx, `SELECT budget_year, DATE_FORMAT(start_date, '%Y-%m-%d'),
 			DATE_FORMAT(end_date, '%Y-%m-%d'), is_active
@@ -125,6 +115,7 @@ func budgetLineCols() string {
 	l.amount_usd, l.status, l.sort_order, l.updated_by, DATE_FORMAT(l.updated_at, '%Y-%m-%dT%H:%i:%s'), ` + approval
 }
 
+// scanBudgetLine reads one budget_line row (budgetLineCols).
 func scanBudgetLine(sc interface{ Scan(...any) error }) (domain.BudgetLine, error) {
 	var (
 		l            domain.BudgetLine
@@ -187,6 +178,7 @@ func replaceHolders(ctx context.Context, tx *sql.Tx, id int64, emails []string) 
 	return nil
 }
 
+// Lines lists the lines of a year with their holders, retired ones only when asked.
 func (r *budgetRepo) Lines(ctx context.Context, year int, includeRetired bool) ([]domain.BudgetLine, error) {
 	q := `SELECT ` + budgetLineCols() + ` FROM budget_line AS l WHERE 1 = 1`
 	var args []any
@@ -221,6 +213,7 @@ func (r *budgetRepo) Lines(ctx context.Context, year int, includeRetired bool) (
 	return out, nil
 }
 
+// Line returns one line with its holders.
 func (r *budgetRepo) Line(ctx context.Context, id int) (domain.BudgetLine, error) {
 	l, err := scanBudgetLine(r.travel.QueryRowContext(ctx, `SELECT `+budgetLineCols()+` FROM budget_line AS l WHERE l.id = ?`, id))
 	if errors.Is(err, sql.ErrNoRows) {
@@ -236,6 +229,7 @@ func (r *budgetRepo) Line(ctx context.Context, id int) (domain.BudgetLine, error
 	return one[0], nil
 }
 
+// LineCodeExists reports whether a line with that code exists in any year.
 func (r *budgetRepo) LineCodeExists(ctx context.Context, code string) (bool, error) {
 	var n int
 	if err := r.travel.QueryRowContext(ctx, `SELECT COUNT(*) FROM budget_line WHERE code = ?`, code).Scan(&n); err != nil {
@@ -244,6 +238,7 @@ func (r *budgetRepo) LineCodeExists(ctx context.Context, code string) (bool, err
 	return n > 0, nil
 }
 
+// budgetAudit is the audit event of a budget table write.
 func budgetAudit(action audit.Action, entity, actor string) audit.Event {
 	return audit.Event{Action: action, EntityType: entity, Actor: actor}
 }
@@ -282,6 +277,7 @@ func (r *budgetRepo) CreateLine(ctx context.Context, in domain.BudgetLineCreateR
 	return int(id), err
 }
 
+// nullableActor is nil for an empty actor, else the actor, for a nullable column.
 func nullableActor(s string) any {
 	if strings.TrimSpace(s) == "" {
 		return nil
@@ -289,6 +285,7 @@ func nullableActor(s string) any {
 	return s
 }
 
+// UpdateLine saves a line's amount, status, holders and approval switch.
 func (r *budgetRepo) UpdateLine(ctx context.Context, id int, in domain.BudgetLineUpdateRequest) error {
 	return WithTx(ctx, r.travel, func(tx *sql.Tx) error {
 		t, err := audit.Track(ctx, tx, "budget_line", "id", `id = ?`, id)
@@ -331,6 +328,7 @@ func (r *budgetRepo) RetireLine(ctx context.Context, id int, actor string) error
 	})
 }
 
+// AllocationTypeRules lists the allocation type to line rules.
 func (r *budgetRepo) AllocationTypeRules(ctx context.Context) ([]domain.BudgetAllocationTypeRule, error) {
 	rows, err := r.travel.QueryContext(ctx, `SELECT allocation_type_id, rule_kind, line_code
 		FROM budget_allocation_type_rule ORDER BY allocation_type_id`)
@@ -377,7 +375,9 @@ func budgetUpsert(ctx context.Context, tx *sql.Tx, table, key string, keyVal any
 	return t.Record(ctx, tx, budgetAudit(audit.Update, table, actor))
 }
 
-func (r *budgetRepo) SaveAllocationTypeRule(ctx context.Context, id int, in domain.BudgetAllocationTypeRuleRequest) error {
+// SaveAllocationTypeRule sets the rule of one allocation type, inserting or updating it.
+func (r *budgetRepo) SaveAllocationTypeRule(ctx context.Context, id int,
+	in domain.BudgetAllocationTypeRuleRequest) error {
 	return WithTx(ctx, r.travel, func(tx *sql.Tx) error {
 		return budgetUpsert(ctx, tx, "budget_allocation_type_rule", "allocation_type_id", id, in.UpdatedBy,
 			func() error {
@@ -395,93 +395,12 @@ func (r *budgetRepo) SaveAllocationTypeRule(ctx context.Context, id int, in doma
 	})
 }
 
+// wrapBudget wraps a failed budget write with what was being written.
 func wrapBudget(what string, err error) error {
 	if err != nil {
 		return fmt.Errorf("%s: %w", what, err)
 	}
 	return nil
-}
-
-func (r *budgetRepo) RegionRules(ctx context.Context) ([]domain.BudgetRegionRule, error) {
-	rows, err := r.travel.QueryContext(ctx, `SELECT region, sub_region, line_code FROM budget_region_rule ORDER BY id`)
-	if err != nil {
-		return nil, fmt.Errorf("budget.RegionRules: %w", err)
-	}
-	defer rows.Close()
-	out := []domain.BudgetRegionRule{}
-	for rows.Next() {
-		var (
-			ru        domain.BudgetRegionRule
-			sub, code sql.NullString
-		)
-		if err := rows.Scan(&ru.Region, &sub, &code); err != nil {
-			return nil, fmt.Errorf("budget.RegionRules scan: %w", err)
-		}
-		ru.SubRegion, ru.LineCode = nullStr(sub), nullStr(code)
-		out = append(out, ru)
-	}
-	return out, rows.Err()
-}
-
-func (r *budgetRepo) TeamRules(ctx context.Context) ([]domain.BudgetTeamRule, error) {
-	rows, err := r.travel.QueryContext(ctx, `SELECT id, business_unit, department, team, line_code
-		FROM budget_team_rule ORDER BY id`)
-	if err != nil {
-		return nil, fmt.Errorf("budget.TeamRules: %w", err)
-	}
-	defer rows.Close()
-	out := []domain.BudgetTeamRule{}
-	for rows.Next() {
-		var (
-			ru         domain.BudgetTeamRule
-			bu, dep, t sql.NullString
-		)
-		if err := rows.Scan(&ru.ID, &bu, &dep, &t, &ru.LineCode); err != nil {
-			return nil, fmt.Errorf("budget.TeamRules scan: %w", err)
-		}
-		ru.BusinessUnit, ru.Department, ru.Team = nullStr(bu), nullStr(dep), nullStr(t)
-		out = append(out, ru)
-	}
-	return out, rows.Err()
-}
-
-func (r *budgetRepo) EngagementLine(ctx context.Context, engagementID string) (*string, error) {
-	var code sql.NullString
-	err := r.travel.QueryRowContext(ctx, `SELECT line_code FROM engagement_budget_line WHERE engagement_id = ?`,
-		engagementID).Scan(&code)
-	if errors.Is(err, sql.ErrNoRows) {
-		return nil, nil
-	}
-	if err != nil {
-		return nil, fmt.Errorf("budget.EngagementLine: %w", err)
-	}
-	return nullStr(code), nil
-}
-
-func (r *budgetRepo) SetEngagementLine(ctx context.Context, engagementID string, code *string, actor string) error {
-	return WithTx(ctx, r.travel, func(tx *sql.Tx) error {
-		if code == nil {
-			t, err := audit.Track(ctx, tx, "engagement_budget_line", "engagement_id", `engagement_id = ?`, engagementID)
-			if err != nil {
-				return err
-			}
-			if _, err := tx.ExecContext(ctx, `DELETE FROM engagement_budget_line WHERE engagement_id = ?`, engagementID); err != nil {
-				return fmt.Errorf("budget.SetEngagementLine delete: %w", err)
-			}
-			return t.Record(ctx, tx, budgetAudit(audit.Delete, "engagement_budget_line", actor))
-		}
-		return budgetUpsert(ctx, tx, "engagement_budget_line", "engagement_id", engagementID, actor,
-			func() error {
-				_, err := tx.ExecContext(ctx, `INSERT INTO engagement_budget_line (engagement_id, line_code, updated_by, updated_at)
-					VALUES (?, ?, ?, NOW())`, engagementID, *code, nullableActor(actor))
-				return wrapBudget("budget.SetEngagementLine", err)
-			},
-			func() error {
-				_, err := tx.ExecContext(ctx, `UPDATE engagement_budget_line SET line_code = ?, updated_by = ?, updated_at = NOW()
-					WHERE engagement_id = ?`, *code, nullableActor(actor), engagementID)
-				return wrapBudget("budget.SetEngagementLine", err)
-			})
-	})
 }
 
 // budgetTripCols reads the approval fields only once v1.2.2 has run.
@@ -504,6 +423,7 @@ const budgetTripBaseCols = `t.job_number, t.traveller_email, ` + dashboardTripCo
 
 const budgetTripFrom = ` FROM travel AS t LEFT JOIN travel_budget AS tb ON tb.job_number = t.job_number`
 
+// scanBudgetTrip reads one trip row with its budget columns.
 func scanBudgetTrip(sc interface{ Scan(...any) error }) (domain.BudgetTrip, error) {
 	var (
 		b                                          domain.BudgetTrip
@@ -524,6 +444,7 @@ func scanBudgetTrip(sc interface{ Scan(...any) error }) (domain.BudgetTrip, erro
 	return b, nil
 }
 
+// nullInt is nil for a NULL integer, else a pointer to it.
 func nullInt(n sql.NullInt64) *int {
 	if !n.Valid {
 		return nil
@@ -532,6 +453,7 @@ func nullInt(n sql.NullInt64) *int {
 	return &v
 }
 
+// Trip returns a trip with its budget row, ErrBudgetNotFound when there is no such trip.
 func (r *budgetRepo) Trip(ctx context.Context, jobNumber string) (domain.BudgetTrip, error) {
 	b, err := scanBudgetTrip(r.travel.QueryRowContext(ctx, `SELECT `+budgetTripCols()+budgetTripFrom+` WHERE t.job_number = ?`, jobNumber))
 	if errors.Is(err, sql.ErrNoRows) {
@@ -568,187 +490,12 @@ func (r *budgetRepo) fillAgentEmails(ctx context.Context, b *domain.BudgetTrip) 
 const budgetPendingFor = `(SELECT IF(l.approval_required = 1,
 	'Pending', NULL) FROM budget_line AS l WHERE l.id = ?)`
 
-// SetTripLine keeps the suggestion fields and rate_date of an existing row;
-// a new row takes rate_date = DATE(travel.start_date). A different line starts
-// a new approval (Pending, or none when the line needs none); the same line
-// keeps the approval it has.
-func (r *budgetRepo) SetTripLine(ctx context.Context, jobNumber string, year, lineID *int, actor string) error {
-	return WithTx(ctx, r.travel, func(tx *sql.Tx) error {
-		if HasAllocationBudget() {
-			// A rejected allocation's line is final: only a super admin's ChangeLine moves it,
-			// whatever the caller of this older endpoint checked.
-			var rejected int
-			if err := tx.QueryRowContext(ctx, `SELECT COUNT(*) FROM allocation_budget AS ab JOIN travel AS t ON t.allocation_id = ab.allocation_id
-				WHERE t.job_number = ? AND ab.status = ?`, jobNumber, domain.AllocationBudgetRejected).Scan(&rejected); err != nil {
-				if BudgetsApply() {
-					return fmt.Errorf("budget.SetTripLine rejection check: %w", err)
-				}
-				log.Printf("budget.SetTripLine %s: budgets are off, the rejection check failed and is skipped: %v", jobNumber, err)
-			}
-			if rejected > 0 {
-				return &apierror.ConflictError{Msg: "This allocation's budget was rejected: only a super admin of both apps changes its line, on the allocation."}
-			}
-		}
-		return budgetUpsert(ctx, tx, "travel_budget", "job_number", jobNumber, actor,
-			func() error {
-				approval, args := `NULL`, []any{}
-				if HasBudgetApproval() {
-					approval, args = budgetPendingFor, []any{intPtr(lineID)}
-				}
-				cols := `job_number, budget_year, budget_line_id, chosen_by, rate_date, updated_by, updated_at`
-				sel := `t.job_number, ?, ?, ?, DATE(t.start_date), ?, NOW()`
-				if HasBudgetApproval() {
-					cols += `, approval_status`
-					sel += `, ` + approval
-				}
-				args = append([]any{intPtr(year), intPtr(lineID), domain.BudgetChosenUser, nullableActor(actor)}, args...)
-				_, err := tx.ExecContext(ctx, `INSERT INTO travel_budget (`+cols+`) SELECT `+sel+` FROM travel AS t WHERE t.job_number = ?`,
-					append(args, jobNumber)...)
-				return wrapBudget("budget.SetTripLine", err)
-			},
-			func() error {
-				set, args := ``, []any{}
-				if HasBudgetApproval() {
-					var old sql.NullInt64
-					if err := tx.QueryRowContext(ctx, `SELECT budget_line_id FROM travel_budget WHERE job_number = ?`, jobNumber).Scan(&old); err != nil {
-						return fmt.Errorf("budget.SetTripLine read: %w", err)
-					}
-					if nullInt(old) == nil && lineID != nil || nullInt(old) != nil && (lineID == nil || *nullInt(old) != *lineID) {
-						set = `, approval_status = ` + budgetPendingFor + `, approval_reason = NULL, approval_decided_by = NULL, approval_decided_at = NULL`
-						args = []any{intPtr(lineID)}
-					}
-				}
-				args = append([]any{intPtr(year), intPtr(lineID), domain.BudgetChosenUser, nullableActor(actor)}, append(args, jobNumber)...)
-				_, err := tx.ExecContext(ctx, `UPDATE travel_budget SET budget_year = ?, budget_line_id = ?, chosen_by = ?,
-						updated_by = ?, updated_at = NOW()`+set+` WHERE job_number = ?`, args...)
-				return wrapBudget("budget.SetTripLine", err)
-			})
-	})
-}
-
+// intPtr is nil for a nil pointer, else its value, for a nullable column argument.
 func intPtr(p *int) any {
 	if p == nil {
 		return nil
 	}
 	return *p
-}
-
-// NeedsLine lists the trips of year, not Cancelled, with no budget row or no
-// line, by start date.
-func (r *budgetRepo) NeedsLine(ctx context.Context, year, limit, offset int, f domain.BudgetNeedsLineFilter) ([]domain.BudgetTrip, int, error) {
-	where := ` JOIN budget_year AS y ON y.budget_year = ? AND DATE(t.start_date) BETWEEN y.start_date AND y.end_date
-		WHERE COALESCE(t.status, '') != 'Cancelled' AND (tb.job_number IS NULL OR tb.budget_line_id IS NULL)`
-	args := []any{year}
-	if f.AllocationType != "" {
-		where += ` AND t.engagement_type = ?`
-		args = append(args, f.AllocationType)
-	}
-	if f.EngagementID != "" {
-		where += ` AND t.engagement_id = ?`
-		args = append(args, f.EngagementID)
-	}
-	if f.Month != "" {
-		where += ` AND DATE_FORMAT(t.start_date, '%Y-%m') = ?`
-		args = append(args, f.Month)
-	}
-	if f.Search != "" {
-		like := LikeContains(f.Search)
-		where += ` AND (t.job_number LIKE ? OR t.traveller_email LIKE ? OR t.customer_name LIKE ?)`
-		args = append(args, like, like, like)
-	}
-	var total int
-	if err := r.travel.QueryRowContext(ctx, `SELECT COUNT(*)`+budgetTripFrom+where, args...).Scan(&total); err != nil {
-		return nil, 0, fmt.Errorf("budget.NeedsLine count: %w", err)
-	}
-	rows, err := r.travel.QueryContext(ctx, `SELECT `+budgetTripCols()+budgetTripFrom+where+
-		` ORDER BY t.start_date, t.job_number LIMIT ? OFFSET ?`, append(args, limit, offset)...)
-	if err != nil {
-		return nil, 0, fmt.Errorf("budget.NeedsLine: %w", err)
-	}
-	defer rows.Close()
-	out := []domain.BudgetTrip{}
-	for rows.Next() {
-		b, err := scanBudgetTrip(rows)
-		if err != nil {
-			return nil, 0, fmt.Errorf("budget.NeedsLine scan: %w", err)
-		}
-		out = append(out, b)
-	}
-	return out, total, rows.Err()
-}
-
-// Approvals lists the trips that have an approval status, not Cancelled. Pending
-// ones come oldest start first. Decided ones (Approved, Rejected) of the last
-// 90 days come most recent first.
-func (r *budgetRepo) Approvals(ctx context.Context, f domain.BudgetApprovalFilter) ([]domain.BudgetTrip, int, error) {
-	if !HasBudgetApproval() {
-		return nil, 0, ErrBudgetNoApproval
-	}
-	where := ` WHERE COALESCE(t.status, '') != 'Cancelled'`
-	var args []any
-	order := ` ORDER BY t.start_date, t.job_number`
-	if f.Decided {
-		where += ` AND tb.approval_status IN (?, ?) AND tb.approval_decided_at >= DATE_SUB(NOW(), INTERVAL ? DAY)`
-		args = append(args, domain.BudgetApprovalApproved, domain.BudgetApprovalRejected, domain.BudgetApprovalDecidedDays)
-		order = ` ORDER BY tb.approval_decided_at DESC, t.job_number`
-	} else {
-		where += ` AND tb.approval_status = ?`
-		args = append(args, domain.BudgetApprovalPending)
-	}
-	if f.LineIDs != nil {
-		if len(f.LineIDs) == 0 {
-			return []domain.BudgetTrip{}, 0, nil
-		}
-		where += ` AND tb.budget_line_id IN (` + Placeholders(len(f.LineIDs)) + `)`
-		args = append(args, Args(f.LineIDs)...)
-	}
-	var total int
-	if err := r.travel.QueryRowContext(ctx, `SELECT COUNT(*)`+budgetTripFrom+where, args...).Scan(&total); err != nil {
-		return nil, 0, fmt.Errorf("budget.Approvals count: %w", err)
-	}
-	rows, err := r.travel.QueryContext(ctx, `SELECT `+budgetTripCols()+budgetTripFrom+where+order+` LIMIT ? OFFSET ?`,
-		append(args, f.Limit, f.Offset)...)
-	if err != nil {
-		return nil, 0, fmt.Errorf("budget.Approvals: %w", err)
-	}
-	defer rows.Close()
-	out := []domain.BudgetTrip{}
-	for rows.Next() {
-		b, err := scanBudgetTrip(rows)
-		if err != nil {
-			return nil, 0, fmt.Errorf("budget.Approvals scan: %w", err)
-		}
-		out = append(out, b)
-	}
-	return out, total, rows.Err()
-}
-
-func (r *budgetRepo) DecideApproval(ctx context.Context, jobNumber string, lineID int, in domain.BudgetApprovalRequest) (bool, error) {
-	if !HasBudgetApproval() {
-		return false, ErrBudgetNoApproval
-	}
-	done := false
-	err := WithTx(ctx, r.travel, func(tx *sql.Tx) error {
-		t, err := audit.Track(ctx, tx, "travel_budget", "job_number", `job_number = ?`, jobNumber)
-		if err != nil {
-			return err
-		}
-		// The status check in the WHERE makes a decision happen once.
-		res, err := tx.ExecContext(ctx, `UPDATE travel_budget SET approval_status = ?, approval_reason = ?,
-				approval_decided_by = ?, approval_decided_at = NOW(), updated_by = ?, updated_at = NOW()
-			WHERE job_number = ? AND approval_status = ? AND budget_line_id = ?`,
-			in.Decision, budgetNullable(in.Reason), nullableActor(in.DecidedBy), nullableActor(in.DecidedBy),
-			jobNumber, domain.BudgetApprovalPending, lineID)
-		if err != nil {
-			return fmt.Errorf("budget.DecideApproval: %w", err)
-		}
-		if n, _ := res.RowsAffected(); n == 0 {
-			return nil
-		}
-		done = true
-		return t.Record(ctx, tx, budgetAudit(audit.Update, "travel_budget", in.DecidedBy))
-	})
-	return done, err
 }
 
 // BudgetStatesWhere is a condition on the travel table aliased t that keeps the
@@ -797,6 +544,7 @@ func BudgetStatesWhere(states []string) string {
 	return `(` + strings.Join(conds, ` OR `) + `)`
 }
 
+// budgetCostKey groups ledger costs by job, source and currency.
 type budgetCostKey struct{ job, source, currency string }
 
 // What counts as spent: processed costs only. A travel invoice is Complete
@@ -817,7 +565,8 @@ const (
 // the unassigned travel spend come from expense_app; without that pool, or
 // when it fails, ExpenseAvailable is false and they are left out.
 func (r *budgetRepo) Ledger(ctx context.Context, f domain.BudgetLedgerFilter) (domain.BudgetLedger, error) {
-	out := domain.BudgetLedger{From: f.From, To: f.To, Trips: []domain.BudgetLedgerTrip{}, Costs: []domain.BudgetLedgerCost{},
+	out := domain.BudgetLedger{From: f.From, To: f.To, Trips: []domain.BudgetLedgerTrip{},
+		Costs:    []domain.BudgetLedgerCost{},
 		Awaiting: []domain.BudgetLedgerAwaiting{}}
 	rows, err := r.travel.QueryContext(ctx, `SELECT t.job_number, tb.budget_line_id, t.status, `+dashboardTripCountry+`,
 			DATE_FORMAT(t.start_date, '%Y-%m-%d'), DATE_FORMAT(t.end_date, '%Y-%m-%d'),
@@ -835,7 +584,8 @@ func (r *budgetRepo) Ledger(ctx context.Context, f domain.BudgetLedgerFilter) (d
 			status, country sql.NullString
 		)
 		var approval sql.NullString
-		if err := rows.Scan(&tr.JobNumber, &line, &status, &country, &tr.StartDate, &tr.EndDate, &tr.RateDate, &approval); err != nil {
+		if err := rows.Scan(&tr.JobNumber, &line, &status, &country, &tr.StartDate, &tr.EndDate, &tr.RateDate,
+			&approval); err != nil {
 			rows.Close()
 			return out, fmt.Errorf("budget.Ledger trips scan: %w", err)
 		}
@@ -891,7 +641,8 @@ func (r *budgetRepo) Ledger(ctx context.Context, f domain.BudgetLedgerFilter) (d
 		return a.currency < b.currency
 	})
 	for _, k := range keys {
-		out.Costs = append(out.Costs, domain.BudgetLedgerCost{JobNumber: k.job, Source: k.source, Currency: k.currency, Amount: budgetRound(sums[k])})
+		out.Costs = append(out.Costs,
+			domain.BudgetLedgerCost{JobNumber: k.job, Source: k.source, Currency: k.currency, Amount: budgetRound(sums[k])})
 	}
 	if f.Unassigned {
 		if unassigned == nil {
@@ -913,7 +664,8 @@ func budgetApprovalCol() string {
 // awaiting lists what still waits for a budget approval and starts in range:
 // allocations Pending (owner) or PendingLeadership, and pre-existing trips
 // Pending on a v1 row. Their costs are not in the ledger's trips.
-func (r *budgetRepo) awaiting(ctx context.Context, f domain.BudgetLedgerFilter) ([]domain.BudgetLedgerAwaiting, bool, error) {
+func (r *budgetRepo) awaiting(ctx context.Context, f domain.BudgetLedgerFilter) ([]domain.BudgetLedgerAwaiting, bool,
+	error) {
 	out := []domain.BudgetLedgerAwaiting{}
 	truncated := false
 	if HasAllocationBudget() {
@@ -977,7 +729,8 @@ func (r *budgetRepo) awaiting(ctx context.Context, f domain.BudgetLedgerFilter) 
 }
 
 // travelCosts adds the invoice and per diem sums of the range's trips.
-func (r *budgetRepo) travelCosts(ctx context.Context, f domain.BudgetLedgerFilter, sums map[budgetCostKey]float64) error {
+func (r *budgetRepo) travelCosts(ctx context.Context, f domain.BudgetLedgerFilter,
+	sums map[budgetCostKey]float64) error {
 	queries := []struct{ source, q string }{
 		{domain.DashboardCostInvoice, `SELECT t.job_number, UPPER(TRIM(COALESCE(i.invoice_currency, ''))), SUM(i.invoice_amount)
 			FROM invoice AS i
@@ -1029,7 +782,8 @@ var budgetExpenseSources = []struct{ source, table, status, ccCols string }{
 
 // expenseCosts adds the card and claim sums of jobs to sums and returns the
 // travel spend with no job number, by source, month and currency.
-func (r *budgetRepo) expenseCosts(ctx context.Context, f domain.BudgetLedgerFilter, jobs []string, sums map[budgetCostKey]float64) ([]domain.BudgetLedgerUnassigned, error) {
+func (r *budgetRepo) expenseCosts(ctx context.Context, f domain.BudgetLedgerFilter, jobs []string,
+	sums map[budgetCostKey]float64) ([]domain.BudgetLedgerUnassigned, error) {
 	// A card billed in USD reports USD and its billed amount.
 	money := func(cur string, amt float64, ccCur string, ccAmt float64) (string, float64) {
 		if ccCur == "USD" {
@@ -1115,7 +869,8 @@ func (r *budgetRepo) expenseCosts(ctx context.Context, f domain.BudgetLedgerFilt
 	}
 	out := make([]domain.BudgetLedgerUnassigned, 0, len(acc))
 	for k, v := range acc {
-		out = append(out, domain.BudgetLedgerUnassigned{Source: k.source, Month: k.month, Currency: k.currency, Amount: budgetRound(v)})
+		out = append(out,
+			domain.BudgetLedgerUnassigned{Source: k.source, Month: k.month, Currency: k.currency, Amount: budgetRound(v)})
 	}
 	sort.Slice(out, func(i, j int) bool {
 		a, b := out[i], out[j]

@@ -713,7 +713,8 @@ func (r *engagementRepo) Update(ctx context.Context, id string, req domain.Engag
 		return nil, err
 	}
 	for _, id := range closeLater {
-		if err := WithTx(ctx, r.travel, func(tx *sql.Tx) error { return withdrawTx(ctx, tx, id, req.UpdatedBy) }); err != nil {
+		if err := WithTx(ctx, r.travel,
+			func(tx *sql.Tx) error { return withdrawTx(ctx, tx, id, req.UpdatedBy) }); err != nil {
 			log.Printf("engagement cascade %s: budgets are off, the budget row was not closed: %v", id, err)
 		}
 	}
@@ -834,7 +835,8 @@ func (r *engagementRepo) Allocations(ctx context.Context, id string, activeOnly 
 			return nil, fmt.Errorf("travel.ForAllocations scan: %w", err)
 		}
 		k := key{allocID.String, strings.ToLower(email)}
-		refs[k] = append(refs[k], domain.EngagementTravelRef{JobNumber: job, Status: engagementStr(stat), ApprovalStatus: engagementStr(appro)})
+		refs[k] = append(refs[k],
+			domain.EngagementTravelRef{JobNumber: job, Status: engagementStr(stat), ApprovalStatus: engagementStr(appro)})
 	}
 	if err := rows.Err(); err != nil {
 		return nil, fmt.Errorf("travel.ForAllocations rows: %w", err)
@@ -844,16 +846,19 @@ func (r *engagementRepo) Allocations(ctx context.Context, id string, activeOnly 
 			allocs[i].TravelRequests = r
 		}
 	}
-	r.fillBudget(ctx, id, allocs)
+	if err := r.fillBudget(ctx, id, allocs); err != nil {
+		return nil, err
+	}
 	return allocs, nil
 }
 
 // fillBudget gives each roster row its budget decision, in one query for the whole roster (and the Preparing
-// state for rows that should have one). It is best effort while budgets are off: a failure is logged and the
-// roster is returned as it was.
-func (r *engagementRepo) fillBudget(ctx context.Context, engagementID string, allocs []domain.EngagementAllocation) {
+// state for rows that should have one). While budgets apply a failure fails the roster: a page without the hold
+// would show a held allocation as not raised. With budgets off it is logged and the roster is returned as it was.
+func (r *engagementRepo) fillBudget(ctx context.Context, engagementID string,
+	allocs []domain.EngagementAllocation) error {
 	if !HasAllocationBudget() {
-		return
+		return nil
 	}
 	ids := make([]string, len(allocs))
 	for i, a := range allocs {
@@ -868,7 +873,8 @@ func (r *engagementRepo) fillBudget(ctx context.Context, engagementID string, al
 			if a.StartDate != nil {
 				start = *a.StartDate
 			}
-			recs[i] = domain.AllocationRecord{ID: a.ID, Email: a.Email, StartDate: start, Status: a.Status, ClearanceStatus: a.ClearanceStatus,
+			recs[i] = domain.AllocationRecord{ID: a.ID, Email: a.Email, StartDate: start, Status: a.Status,
+				ClearanceStatus:  a.ClearanceStatus,
 				IsTravelRequired: a.IsTravelRequired, AddedBy: a.AddedBy, AddedDate: a.AddedDate,
 				Engagement: &domain.AllocationEngagementRef{ID: engagementID}}
 			if len(a.TravelRequests) > 0 {
@@ -884,13 +890,13 @@ func (r *engagementRepo) fillBudget(ctx context.Context, engagementID string, al
 	}
 	if err != nil {
 		if BudgetsApply() {
-			log.Printf("engagement roster %s: budget state not read: %v", engagementID, err)
-		} else {
-			log.Printf("engagement roster %s: budgets are off, the budget state is left out: %v", engagementID, err)
+			return fmt.Errorf("engagement roster %s: budget state: %w", engagementID, err)
 		}
-		return
+		log.Printf("engagement roster %s: budgets are off, the budget state is left out: %v", engagementID, err)
+		return nil
 	}
 	for i := range allocs {
 		allocs[i].Budget = refs[allocs[i].ID]
 	}
+	return nil
 }

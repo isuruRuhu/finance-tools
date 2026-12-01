@@ -86,15 +86,14 @@ func DetectBudgetTables(ctx context.Context, db *sql.DB) (bool, error) {
 	return n == 2, nil
 }
 
-// BudgetTablesMissingMarker is the stable code at the start of the 503 message that
-// means "the budget tables are not installed". Callers must not treat any other
-// 503 (an outage) as not installed.
-const BudgetTablesMissingMarker = "budget_tables_missing"
+// BudgetTablesMissingReason is the stable `reason` field of the 503 that means "the budget tables are not
+// installed". Callers must not treat any other 503 (an outage) as not installed.
+const BudgetTablesMissingReason = "budget_tables_missing"
 
 // ErrBudgetNoTables refuses a /budgets/* call before the DDL has run. The
 // budget handler answers 503 with this message.
 var ErrBudgetNoTables = &apierror.ServiceUnavailableError{
-	Msg: BudgetTablesMissingMarker + ": Travel budget tables do not exist yet: run Resources/travelapp_table_update_v1.2.0.sql",
+	Msg: "Travel budget tables do not exist yet: run Resources/travelapp_table_update_v1.2.0.sql",
 }
 
 // budgetApproval: whether the budget owner approval columns exist (v1.2.2,
@@ -119,11 +118,6 @@ func DetectBudgetApproval(ctx context.Context, db *sql.DB) (bool, error) {
 		return false, fmt.Errorf("detect budget approval columns: %w", err)
 	}
 	return n == 2, nil
-}
-
-// ErrBudgetNoApproval refuses an approval call before v1.2.2 has run.
-var ErrBudgetNoApproval = &apierror.ServiceUnavailableError{
-	Msg: "Budget approval columns do not exist yet: run Resources/travelapp_table_update_v1.2.2.sql",
 }
 
 // allocationBudget: whether the v1.2.3 tables exist (allocation_budget and
@@ -170,10 +164,10 @@ const allocationBudgetNeededColumnCount = 7
 
 // ErrBudgetNoAllocation refuses an allocation budget call before v1.2.3 has run.
 var ErrBudgetNoAllocation = &apierror.ServiceUnavailableError{
-	Msg: BudgetTablesMissingMarker + ": Allocation budget tables do not exist yet: run Resources/travelapp_table_update_v1.2.3.sql",
+	Msg: "Allocation budget tables do not exist yet: run Resources/travelapp_table_update_v1.2.3.sql",
 }
 
-// budgetsEnabled is the entity's own BUDGETS_ENABLED (default false). The
+// budgetsEnabled is the entity's own BUDGETS_ENABLED (default true; "false" is the off switch). The
 // entity decides whether a trip waits for its budget, so it needs the flag as
 // much as the backend does: both components must have it on. Off: no new
 // holds, existing rows keep holding.
@@ -193,14 +187,12 @@ func SetBudgetsEffectiveFrom(t *time.Time) { budgetsEffectiveFrom.Store(t) }
 // BudgetsEffectiveFrom returns the go-live instant, nil when not set.
 func BudgetsEffectiveFrom() *time.Time { return budgetsEffectiveFrom.Load() }
 
-// ParseBudgetsEffectiveFrom parses BUDGETS_EFFECTIVE_FROM (RFC 3339).
-func ParseBudgetsEffectiveFrom(v string) (*time.Time, error) {
-	t, err := time.Parse(time.RFC3339, v)
-	if err != nil {
-		return nil, fmt.Errorf("BUDGETS_EFFECTIVE_FROM %q is not an RFC 3339 instant: %w", v, err)
-	}
-	t = t.UTC()
-	return &t, nil
+// ConfigureBudgets sets the two settings of the budgets at start: the flag and the go-live instant (already
+// validated by config.Load).
+func ConfigureBudgets(enabled bool, effectiveFrom time.Time) {
+	budgetsEnabled.Store(enabled)
+	t := effectiveFrom.UTC()
+	budgetsEffectiveFrom.Store(&t)
 }
 
 // BudgetsFlag is BUDGETS_ENABLED as the entity runs it.

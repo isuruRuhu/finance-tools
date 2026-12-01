@@ -21,11 +21,11 @@ import (
 	"database/sql"
 	"errors"
 	"fmt"
-	"github.com/wso2-open-operations/finance-tools/entity/engagement-entity/internal/apierror"
 	"log"
 	"strings"
 	"time"
 
+	"github.com/wso2-open-operations/finance-tools/entity/engagement-entity/internal/apierror"
 	"github.com/wso2-open-operations/finance-tools/entity/engagement-entity/internal/audit"
 	"github.com/wso2-open-operations/finance-tools/entity/engagement-entity/internal/domain"
 	"github.com/wso2-open-operations/finance-tools/entity/engagement-entity/internal/textnorm"
@@ -254,21 +254,19 @@ func (r *travelRequestRepo) Update(ctx context.Context, jobNumber string, in dom
 			return err
 		}
 		if in.Status != nil && *in.Status != domain.TravelStatusCancelled && HasAllocationBudget() {
-			// A cancelled trip of a budgeted allocation spent its approval: it cannot be
-			// revived here, the allocation is confirmed again so approval is asked again.
 			// A Cancelled trip of an allocation that has ANY budget row is not revived here: its
 			// approval was spent, and the row no longer names the trip (a restart clears the job
 			// number), so the guard keys on the allocation. Only allocations the feature governs
 			// count: their row was created at or after BUDGETS_EFFECTIVE_FROM (a row is never
 			// created for an older allocation), so pre-feature trips reopen as before.
 			var cancelledBudgeted int
-			q, args := `SELECT COUNT(*) FROM travel AS t JOIN allocation_budget AS ab ON ab.allocation_id = t.allocation_id
+			guard, guardArgs := `SELECT COUNT(*) FROM travel AS t JOIN allocation_budget AS ab ON ab.allocation_id = t.allocation_id
 				WHERE t.job_number = ? AND t.status = ?`, []any{jobNumber, domain.TravelStatusCancelled}
 			if from := BudgetsEffectiveFrom(); from != nil {
-				q += ` AND ab.created_at >= ?`
-				args = append(args, from.Format("2006-01-02 15:04:05"))
+				guard += ` AND ab.created_at >= ?`
+				guardArgs = append(guardArgs, from.Format("2006-01-02 15:04:05"))
 			}
-			if err := tx.QueryRowContext(ctx, q, args...).Scan(&cancelledBudgeted); err != nil {
+			if err := tx.QueryRowContext(ctx, guard, guardArgs...).Scan(&cancelledBudgeted); err != nil {
 				if BudgetsApply() {
 					return fmt.Errorf("travel.Update budget check: %w", err)
 				}

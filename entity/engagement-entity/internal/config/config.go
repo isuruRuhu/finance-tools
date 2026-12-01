@@ -27,6 +27,7 @@ import (
 	"os"
 	"strconv"
 	"strings"
+	"time"
 
 	"github.com/go-sql-driver/mysql"
 	"github.com/wso2-open-operations/finance-tools/entity/engagement-entity/internal/auth"
@@ -68,7 +69,7 @@ type Config struct {
 	// BudgetsEffectiveFrom (BUDGETS_EFFECTIVE_FROM, RFC 3339 UTC) is the go-live instant:
 	// budgets apply only to allocations added at or after it. Unset means DefaultBudgetsEffectiveFrom; an
 	// explicit value overrides it; an unparsable explicit value switches the budgets off (logged as an error).
-	BudgetsEffectiveFrom string
+	BudgetsEffectiveFrom time.Time
 
 	// NonProduction (NON_PRODUCTION) allows the weaker settings above, for staging and local runs.
 	NonProduction bool
@@ -267,6 +268,10 @@ func Load() (*Config, error) {
 		ns.CreateMarketingEventDeployID = getEnvOrDefault("NETSUITE_CREATE_MARKETING_EVENT_DEPLOY_ID", "1")
 		ns.PurchaseOrderTaxCode = strings.TrimSpace(os.Getenv("NETSUITE_PURCHASE_ORDER_TAX_CODE"))
 	}
+	budgetsFrom, err := ParseBudgetsEffectiveFrom(os.Getenv("BUDGETS_EFFECTIVE_FROM"))
+	if err != nil {
+		return nil, err
+	}
 	return &Config{
 		DB: DBConfig{
 			Host:     strings.TrimSpace(os.Getenv("DB_HOST")),
@@ -281,7 +286,7 @@ func Load() (*Config, error) {
 		NetSuite:             ns,
 		AuditOptional:        auditOptional,
 		BudgetsEnabled:       budgetsEnabledFromEnv(),
-		BudgetsEffectiveFrom: strings.TrimSpace(os.Getenv("BUDGETS_EFFECTIVE_FROM")),
+		BudgetsEffectiveFrom: budgetsFrom,
 		NonProduction:        nonProduction,
 		Auth: AuthConfig{
 			Disabled:         authOff,
@@ -351,6 +356,20 @@ func (c *Config) Validate() error {
 		}
 	}
 	return errors.Join(errs...)
+}
+
+// ParseBudgetsEffectiveFrom parses BUDGETS_EFFECTIVE_FROM: an RFC 3339 instant, returned in UTC. An empty value is
+// the default instant.
+func ParseBudgetsEffectiveFrom(v string) (time.Time, error) {
+	if v = strings.TrimSpace(v); v == "" {
+		v = DefaultBudgetsEffectiveFrom
+	}
+	t, err := time.Parse(time.RFC3339, v)
+	if err != nil {
+		return time.Time{}, fmt.Errorf("BUDGETS_EFFECTIVE_FROM %q must be an RFC 3339 instant such as 2027-01-01T00:00:00Z",
+			v)
+	}
+	return t.UTC(), nil
 }
 
 // budgetsEnabledFromEnv is BUDGETS_ENABLED: on unless it is "false".

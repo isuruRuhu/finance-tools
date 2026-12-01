@@ -71,9 +71,10 @@ func itSetup(t *testing.T) *itEnv {
 	}
 	allocDSN, travelDSN := os.Getenv("ENTITY_IT_ALLOCATION_DSN"), os.Getenv("ENTITY_IT_TRAVEL_DSN")
 	for _, dsn := range []string{allocDSN, travelDSN} {
-		low := strings.ToLower(dsn)
-		if dsn == "" || strings.Contains(low, "prod") && !strings.Contains(low, "non-prod") && !strings.Contains(low, "nonprod") {
-			t.Fatalf("refusing to run: the DSN is empty or looks like production")
+		// Any "prod" in the DSN is refused, "nonprod" and "non-prod" included: such a name is exactly where a
+		// look-alike production host hides. ENTITY_IT_DENY_PATTERN below is the explicit list.
+		if dsn == "" || strings.Contains(strings.ToLower(dsn), "prod") {
+			t.Fatalf("refusing to run: the DSN is empty or contains \"prod\"")
 		}
 	}
 	deny := os.Getenv("ENTITY_IT_DENY_PATTERN")
@@ -105,6 +106,15 @@ func itSetup(t *testing.T) *itEnv {
 	e := &itEnv{alloc: open(allocDSN), travel: open(travelDSN), ids: ids, line: line}
 	e.repo = &allocationRepo{alloc: e.alloc, travel: e.travel}
 	e.budget = &allocationBudgetRepo{r: e.repo}
+	// The package flags are set for the test and put back in the cleanup, so one test never leaks into another.
+	wasTables, wasApproval, wasAlloc, wasEnabled, wasFrom := HasBudgetTables(), HasBudgetApproval(), HasAllocationBudget(), BudgetsFlag(), BudgetsEffectiveFrom()
+	t.Cleanup(func() {
+		SetBudgetTables(wasTables)
+		SetBudgetApproval(wasApproval)
+		SetAllocationBudget(wasAlloc)
+		SetBudgetsEnabled(wasEnabled)
+		SetBudgetsEffectiveFrom(wasFrom)
+	})
 	SetBudgetTables(true)
 	SetBudgetApproval(true)
 	SetAllocationBudget(true)
@@ -210,8 +220,9 @@ func TestIntegrationTwoConcurrentDecisionsOneWins(t *testing.T) {
 	var mu sync.Mutex
 	wins := 0
 	parallel(2, func(i int) {
-		_, err := e.budget.Decide(context.Background(), id, domain.AllocationBudgetDecisionRequest{Stage: "OWNER", Decision: "Approved",
-			BudgetLineID: e.line, DecidedBy: itActor})
+		_, err := e.budget.Decide(context.Background(), id,
+			domain.AllocationBudgetDecisionRequest{Stage: "OWNER", Decision: "Approved",
+				BudgetLineID: e.line, DecidedBy: itActor})
 		if err == nil {
 			mu.Lock()
 			wins++
@@ -237,8 +248,9 @@ func TestIntegrationEditBeforeDecisionIsRefused(t *testing.T) {
 	if _, err := e.alloc.Exec(`UPDATE allocation SET start_date = DATE_ADD(start_date, INTERVAL 1 DAY) WHERE id = ?`, id); err != nil {
 		t.Fatal(err)
 	}
-	out, err := e.budget.Decide(context.Background(), id, domain.AllocationBudgetDecisionRequest{Stage: "OWNER", Decision: "Approved",
-		BudgetLineID: e.line, DecidedBy: itActor})
+	out, err := e.budget.Decide(context.Background(), id,
+		domain.AllocationBudgetDecisionRequest{Stage: "OWNER", Decision: "Approved",
+			BudgetLineID: e.line, DecidedBy: itActor})
 	if err != nil || out.Refused == "" || e.liveTrips(t, id) != 0 {
 		t.Fatalf("out = %+v err = %v live trips = %d", out, err, e.liveTrips(t, id))
 	}
@@ -258,8 +270,9 @@ func TestIntegrationDecisionVersusEdit(t *testing.T) {
 	t.Cleanup(func() { _, _ = e.alloc.Exec(`UPDATE allocation SET start_date = ? WHERE id = ?`, start, id) })
 	parallel(2, func(i int) {
 		if i == 0 {
-			_, _ = e.budget.Decide(context.Background(), id, domain.AllocationBudgetDecisionRequest{Stage: "OWNER", Decision: "Approved",
-				BudgetLineID: e.line, DecidedBy: itActor})
+			_, _ = e.budget.Decide(context.Background(), id,
+				domain.AllocationBudgetDecisionRequest{Stage: "OWNER", Decision: "Approved",
+					BudgetLineID: e.line, DecidedBy: itActor})
 			return
 		}
 		_, _ = e.alloc.Exec(`UPDATE allocation SET start_date = DATE_ADD(start_date, INTERVAL 1 DAY) WHERE id = ?`, id)
@@ -270,7 +283,8 @@ func TestIntegrationDecisionVersusEdit(t *testing.T) {
 		WHERE allocation_id = ? AND COALESCE(status, '') != 'Cancelled'`, id).Scan(&tripStart, &tripEnd)
 	_ = e.travel.QueryRow(`SELECT DATE_FORMAT(start_date, '%Y-%m-%d'), DATE_FORMAT(end_date, '%Y-%m-%d') FROM allocation_budget WHERE allocation_id = ?`, id).Scan(&snapStart, &snapEnd)
 	if tripStart.Valid && (tripStart.String != snapStart.String || tripEnd.String != snapEnd.String) {
-		t.Fatalf("trip %s..%s differs from what the approvers saw %s..%s", tripStart.String, tripEnd.String, snapStart.String, snapEnd.String)
+		t.Fatalf("trip %s..%s differs from what the approvers saw %s..%s", tripStart.String, tripEnd.String,
+			snapStart.String, snapEnd.String)
 	}
 	if n, _ := e.rows(t, id); n != 1 {
 		t.Fatalf("rows = %d", n)
@@ -291,8 +305,9 @@ func TestIntegrationDecisionVersusCancel(t *testing.T) {
 	t.Cleanup(func() { _, _ = e.alloc.Exec(`UPDATE allocation SET clearance_status = ? WHERE id = ?`, clearance, id) })
 	parallel(2, func(i int) {
 		if i == 0 {
-			_, _ = e.budget.Decide(context.Background(), id, domain.AllocationBudgetDecisionRequest{Stage: "OWNER", Decision: "Approved",
-				BudgetLineID: e.line, DecidedBy: itActor})
+			_, _ = e.budget.Decide(context.Background(), id,
+				domain.AllocationBudgetDecisionRequest{Stage: "OWNER", Decision: "Approved",
+					BudgetLineID: e.line, DecidedBy: itActor})
 			return
 		}
 		_, _ = e.alloc.Exec(`UPDATE allocation SET clearance_status = 'Allocation Cancelled' WHERE id = ?`, id)
@@ -347,7 +362,8 @@ func TestIntegrationTwoSweepsAtOnce(t *testing.T) {
 
 func (e *itEnv) claim(t *testing.T, id, claimID, key string) bool {
 	t.Helper()
-	ok, err := e.budget.ClaimNotification(context.Background(), id, domain.BudgetNotificationClaim{ClaimID: claimID, StateKey: key})
+	ok, err := e.budget.ClaimNotification(context.Background(), id,
+		domain.BudgetNotificationClaim{ClaimID: claimID, StateKey: key})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -395,7 +411,8 @@ func TestIntegrationNotificationClaimHasOneWinner(t *testing.T) {
 		t.Fatalf("a foreign claim id changed the row: notified = %v claim = %v", notified, held)
 	}
 	// The holder's done records the state and frees the claim; the state cannot be claimed again.
-	if err := e.budget.NotificationDone(context.Background(), id, domain.BudgetNotificationClaim{ClaimID: claimID, StateKey: "Pending#1"}); err != nil {
+	if err := e.budget.NotificationDone(context.Background(), id,
+		domain.BudgetNotificationClaim{ClaimID: claimID, StateKey: "Pending#1"}); err != nil {
 		t.Fatal(err)
 	}
 	if e.claim(t, id, "again", "Pending#1") {
@@ -488,18 +505,21 @@ func TestIntegrationPhaseBWithdrawsOnlyOpenRowsOfNonQualifyingAllocations(t *tes
 	if _, status := e.rows(t, id); status != "Pending" {
 		t.Fatalf("a dry run changed the row: %s", status)
 	}
-	wasCap, wasAbove := reconcileWithdrawCap, reconcileOrphanAbove
-	t.Cleanup(func() { reconcileWithdrawCap, reconcileOrphanAbove = wasCap, wasAbove })
-	reconcileOrphanAbove = 0
+	lim := defaultReconcileLimits
+	e.budget.limitsOverride = &lim
+	t.Cleanup(func() { e.budget.limitsOverride = nil })
+	lim.orphanAbove = 0
 	if out, err := e.budget.Reconcile(context.Background(), e.scoped()); err != nil || !out.Aborted || out.Withdrawn != 0 {
 		t.Fatalf("abort: out = %+v err = %v", out, err)
 	}
-	reconcileOrphanAbove, reconcileWithdrawCap = wasAbove, 0
+	lim = defaultReconcileLimits
+	lim.withdrawCap = 0
 	if out, err := e.budget.Reconcile(context.Background(), e.scoped()); err != nil || !out.Capped || out.Withdrawn != 0 {
 		t.Fatalf("cap: out = %+v err = %v", out, err)
 	}
-	reconcileWithdrawCap = wasCap
-	if out, err := e.budget.Reconcile(context.Background(), e.scoped()); err != nil || out.Withdrawn != 1 || out.NeedsAttention != 0 {
+	lim = defaultReconcileLimits
+	if out, err := e.budget.Reconcile(context.Background(),
+		e.scoped()); err != nil || out.Withdrawn != 1 || out.NeedsAttention != 0 {
 		t.Fatalf("real run: out = %+v err = %v", out, err)
 	}
 	if _, status := e.rows(t, id); status != "Withdrawn" {

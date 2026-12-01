@@ -39,12 +39,13 @@ func NewAllocationBudgetHandler(svc service.AllocationBudgetService) *Allocation
 	return &AllocationBudgetHandler{svc: svc}
 }
 
+// reply writes v as JSON, or the error through the budget error mapping (the missing-tables 503 keeps its message).
 func (h *AllocationBudgetHandler) reply(w http.ResponseWriter, r *http.Request, v any, err error) {
 	switch {
 	case errors.Is(err, repository.ErrBudgetNoTables):
-		apierror.WriteJSON(w, http.StatusServiceUnavailable, repository.ErrBudgetNoTables.Msg)
+		writeBudgetTablesMissing(w, repository.ErrBudgetNoTables.Msg)
 	case errors.Is(err, repository.ErrBudgetNoAllocation):
-		apierror.WriteJSON(w, http.StatusServiceUnavailable, repository.ErrBudgetNoAllocation.Msg)
+		writeBudgetTablesMissing(w, repository.ErrBudgetNoAllocation.Msg)
 	case err != nil:
 		writeServiceError(w, r, err)
 	default:
@@ -52,6 +53,7 @@ func (h *AllocationBudgetHandler) reply(w http.ResponseWriter, r *http.Request, 
 	}
 }
 
+// allocationIDParam reads and validates the allocationId path value, writing the 400 itself.
 func allocationIDParam(w http.ResponseWriter, r *http.Request) (string, bool) {
 	v := strings.TrimSpace(r.PathValue("allocationId"))
 	if v == "" || len(v) > 255 {
@@ -144,20 +146,6 @@ func (h *AllocationBudgetHandler) ChangeLine(w http.ResponseWriter, r *http.Requ
 	h.reply(w, r, resp, err)
 }
 
-// Resolve handles POST /budgets/allocations/{allocationId}/resolve.
-func (h *AllocationBudgetHandler) Resolve(w http.ResponseWriter, r *http.Request) {
-	id, ok := allocationIDParam(w, r)
-	if !ok {
-		return
-	}
-	var req domain.AllocationBudgetLineRequest
-	if !decodeRequest(w, r, &req) {
-		return
-	}
-	resp, err := h.svc.Resolve(r.Context(), id, req)
-	h.reply(w, r, resp, err)
-}
-
 // LeadershipApprovers handles GET /budgets/leadership-approvers.
 func (h *AllocationBudgetHandler) LeadershipApprovers(w http.ResponseWriter, r *http.Request) {
 	resp, err := h.svc.LeadershipApprovers(r.Context())
@@ -189,44 +177,63 @@ func (h *AllocationBudgetHandler) State(w http.ResponseWriter, r *http.Request) 
 	writeJSON(w, h.svc.State())
 }
 
-// PendingNotifications handles GET /budgets/notifications/pending.
+// PendingNotifications handles GET /budgets/notifications/pending?limit=.
 func (h *AllocationBudgetHandler) PendingNotifications(w http.ResponseWriter, r *http.Request) {
-	limit, _ := strconv.Atoi(r.URL.Query().Get("limit"))
+	limit, _, ok := parsePagination(w, r)
+	if !ok {
+		return
+	}
 	resp, err := h.svc.PendingNotifications(r.Context(), limit)
 	h.reply(w, r, resp, err)
 }
 
-// notify decodes a claim body and runs one of the notification steps.
-func (h *AllocationBudgetHandler) notify(w http.ResponseWriter, r *http.Request, step func(string, domain.BudgetNotificationClaim) (any, error)) {
+// notifyBody decodes the body of a notification call and the allocation id it is for.
+func (h *AllocationBudgetHandler) notifyBody(w http.ResponseWriter, r *http.Request) (string,
+	domain.BudgetNotificationClaim, bool) {
 	id, ok := allocationIDParam(w, r)
 	if !ok {
-		return
+		return "", domain.BudgetNotificationClaim{}, false
 	}
 	var req domain.BudgetNotificationClaim
 	if !decodeRequest(w, r, &req) {
-		return
+		return "", req, false
 	}
-	resp, err := step(id, req)
-	h.reply(w, r, resp, err)
+	return id, req, true
 }
 
 // ClaimNotification handles POST /budgets/allocations/{allocationId}/notification/claim.
 func (h *AllocationBudgetHandler) ClaimNotification(w http.ResponseWriter, r *http.Request) {
-	h.notify(w, r, func(id string, in domain.BudgetNotificationClaim) (any, error) {
-		return h.svc.ClaimNotification(r.Context(), id, in)
-	})
+	id, req, ok := h.notifyBody(w, r)
+	if !ok {
+		return
+	}
+	resp, err := h.svc.ClaimNotification(r.Context(), id, req)
+	h.reply(w, r, resp, err)
 }
 
-// NotificationDone handles POST /budgets/allocations/{allocationId}/notification/done.
+// NotificationDone handles POST /budgets/allocations/{allocationId}/notification/done and answers 204.
 func (h *AllocationBudgetHandler) NotificationDone(w http.ResponseWriter, r *http.Request) {
-	h.notify(w, r, func(id string, in domain.BudgetNotificationClaim) (any, error) {
-		return map[string]bool{"ok": true}, h.svc.NotificationDone(r.Context(), id, in)
-	})
+	id, req, ok := h.notifyBody(w, r)
+	if !ok {
+		return
+	}
+	h.noContent(w, r, h.svc.NotificationDone(r.Context(), id, req))
 }
 
-// ReleaseNotification handles POST /budgets/allocations/{allocationId}/notification/release.
+// ReleaseNotification handles POST /budgets/allocations/{allocationId}/notification/release and answers 204.
 func (h *AllocationBudgetHandler) ReleaseNotification(w http.ResponseWriter, r *http.Request) {
-	h.notify(w, r, func(id string, in domain.BudgetNotificationClaim) (any, error) {
-		return map[string]bool{"ok": true}, h.svc.ReleaseNotification(r.Context(), id, in)
-	})
+	id, req, ok := h.notifyBody(w, r)
+	if !ok {
+		return
+	}
+	h.noContent(w, r, h.svc.ReleaseNotification(r.Context(), id, req))
+}
+
+// noContent answers 204 when err is nil and the usual error response otherwise.
+func (h *AllocationBudgetHandler) noContent(w http.ResponseWriter, r *http.Request, err error) {
+	if err != nil {
+		h.reply(w, r, nil, err)
+		return
+	}
+	w.WriteHeader(http.StatusNoContent)
 }

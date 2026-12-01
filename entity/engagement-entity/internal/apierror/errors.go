@@ -48,6 +48,17 @@ type ConflictError struct{ Msg string }
 
 func (e *ConflictError) Error() string { return e.Msg }
 
+// WriteReason writes an ErrorResponse plus a stable machine-readable reason (a callers' switch, never a substring of
+// the message).
+func WriteReason(w http.ResponseWriter, status int, msg, reason string) {
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(status)
+	_ = json.NewEncoder(w).Encode(struct {
+		ErrorResponse
+		Reason string `json:"reason"`
+	}{ErrorResponse{Code: status, Message: msg}, reason})
+}
+
 // WriteJSON writes an ErrorResponse JSON body with the given HTTP status code.
 func WriteJSON(w http.ResponseWriter, status int, msg string) {
 	w.Header().Set("Content-Type", "application/json")

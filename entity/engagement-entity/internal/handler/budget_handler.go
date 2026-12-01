@@ -18,7 +18,6 @@ package handler
 import (
 	"errors"
 	"net/http"
-	"strconv"
 	"strings"
 
 	"github.com/wso2-open-operations/finance-tools/entity/engagement-entity/internal/apierror"
@@ -37,12 +36,13 @@ func NewBudgetHandler(svc service.BudgetService) *BudgetHandler { return &Budget
 // message (run the DDL), unlike other 503s.
 func (h *BudgetHandler) fail(w http.ResponseWriter, r *http.Request, err error) {
 	if errors.Is(err, repository.ErrBudgetNoTables) {
-		apierror.WriteJSON(w, http.StatusServiceUnavailable, repository.ErrBudgetNoTables.Msg)
+		writeBudgetTablesMissing(w, repository.ErrBudgetNoTables.Msg)
 		return
 	}
 	writeServiceError(w, r, err)
 }
 
+// reply writes v as JSON, or the error through fail.
 func (h *BudgetHandler) reply(w http.ResponseWriter, r *http.Request, v any, err error) {
 	if err != nil {
 		h.fail(w, r, err)
@@ -51,46 +51,12 @@ func (h *BudgetHandler) reply(w http.ResponseWriter, r *http.Request, v any, err
 	writeJSON(w, v)
 }
 
-func budgetPathInt(w http.ResponseWriter, r *http.Request, name string) (int, bool) {
-	v, err := strconv.Atoi(r.PathValue(name))
-	if err != nil || v <= 0 {
-		writeServiceError(w, r, &apierror.ValidationError{Msg: name + " must be a positive integer"})
-		return 0, false
-	}
-	return v, true
-}
-
+// budgetPathText reads a non-empty path value of at most 255 characters, writing the 400 itself.
 func budgetPathText(w http.ResponseWriter, r *http.Request, name string) (string, bool) {
 	v := strings.TrimSpace(r.PathValue(name))
 	if v == "" || len(v) > 255 {
 		writeServiceError(w, r, &apierror.ValidationError{Msg: "invalid " + name})
 		return "", false
-	}
-	return v, true
-}
-
-func budgetQueryInt(w http.ResponseWriter, r *http.Request, name string) (int, bool) {
-	s := r.URL.Query().Get(name)
-	if s == "" {
-		return 0, true
-	}
-	v, err := strconv.Atoi(s)
-	if err != nil {
-		writeServiceError(w, r, &apierror.ValidationError{Msg: name + " must be an integer"})
-		return 0, false
-	}
-	return v, true
-}
-
-func budgetQueryBool(w http.ResponseWriter, r *http.Request, name string) (bool, bool) {
-	s := r.URL.Query().Get(name)
-	if s == "" {
-		return false, true
-	}
-	v, err := strconv.ParseBool(s)
-	if err != nil {
-		writeServiceError(w, r, &apierror.ValidationError{Msg: name + " must be true or false"})
-		return false, false
 	}
 	return v, true
 }
@@ -103,12 +69,14 @@ func (h *BudgetHandler) Years(w http.ResponseWriter, r *http.Request) {
 
 // Lines handles GET /budgets/lines?year=&includeRetired=.
 func (h *BudgetHandler) Lines(w http.ResponseWriter, r *http.Request) {
-	year, ok := budgetQueryInt(w, r, "year")
-	if !ok {
+	year, err := dashboardInt(r.URL.Query(), "year")
+	if err != nil {
+		writeServiceError(w, r, err)
 		return
 	}
-	retired, ok := budgetQueryBool(w, r, "includeRetired")
-	if !ok {
+	retired, err := dashboardBool(r.URL.Query(), "includeRetired")
+	if err != nil {
+		writeServiceError(w, r, err)
 		return
 	}
 	resp, err := h.svc.Lines(r.Context(), year, retired)
@@ -131,7 +99,7 @@ func (h *BudgetHandler) CreateLine(w http.ResponseWriter, r *http.Request) {
 
 // UpdateLine handles PUT /budgets/lines/{id}.
 func (h *BudgetHandler) UpdateLine(w http.ResponseWriter, r *http.Request) {
-	id, ok := budgetPathInt(w, r, "id")
+	id, ok := referencePathInt(w, r, "id")
 	if !ok {
 		return
 	}
@@ -145,7 +113,7 @@ func (h *BudgetHandler) UpdateLine(w http.ResponseWriter, r *http.Request) {
 
 // RetireLine handles DELETE /budgets/lines/{id}?updatedBy=.
 func (h *BudgetHandler) RetireLine(w http.ResponseWriter, r *http.Request) {
-	id, ok := budgetPathInt(w, r, "id")
+	id, ok := referencePathInt(w, r, "id")
 	if !ok {
 		return
 	}
@@ -164,7 +132,7 @@ func (h *BudgetHandler) AllocationTypeRules(w http.ResponseWriter, r *http.Reque
 
 // SaveAllocationTypeRule handles PUT /budgets/allocation-type-rules/{allocationTypeId}.
 func (h *BudgetHandler) SaveAllocationTypeRule(w http.ResponseWriter, r *http.Request) {
-	id, ok := budgetPathInt(w, r, "allocationTypeId")
+	id, ok := referencePathInt(w, r, "allocationTypeId")
 	if !ok {
 		return
 	}
@@ -173,42 +141,6 @@ func (h *BudgetHandler) SaveAllocationTypeRule(w http.ResponseWriter, r *http.Re
 		return
 	}
 	resp, err := h.svc.SaveAllocationTypeRule(r.Context(), id, req)
-	h.reply(w, r, resp, err)
-}
-
-// RegionRules handles GET /budgets/region-rules.
-func (h *BudgetHandler) RegionRules(w http.ResponseWriter, r *http.Request) {
-	resp, err := h.svc.RegionRules(r.Context())
-	h.reply(w, r, resp, err)
-}
-
-// TeamRules handles GET /budgets/team-rules.
-func (h *BudgetHandler) TeamRules(w http.ResponseWriter, r *http.Request) {
-	resp, err := h.svc.TeamRules(r.Context())
-	h.reply(w, r, resp, err)
-}
-
-// EngagementLine handles GET /budgets/engagements/{engagementId}/line.
-func (h *BudgetHandler) EngagementLine(w http.ResponseWriter, r *http.Request) {
-	id, ok := budgetPathText(w, r, "engagementId")
-	if !ok {
-		return
-	}
-	resp, err := h.svc.EngagementLine(r.Context(), id)
-	h.reply(w, r, resp, err)
-}
-
-// SetEngagementLine handles PUT /budgets/engagements/{engagementId}/line.
-func (h *BudgetHandler) SetEngagementLine(w http.ResponseWriter, r *http.Request) {
-	id, ok := budgetPathText(w, r, "engagementId")
-	if !ok {
-		return
-	}
-	var req domain.BudgetEngagementLineRequest
-	if !decodeRequest(w, r, &req) {
-		return
-	}
-	resp, err := h.svc.SetEngagementLine(r.Context(), id, req)
 	h.reply(w, r, resp, err)
 }
 
@@ -222,40 +154,11 @@ func (h *BudgetHandler) Trip(w http.ResponseWriter, r *http.Request) {
 	h.reply(w, r, resp, err)
 }
 
-// SetTripLine handles PUT /budgets/trips/{jobNumber}.
-func (h *BudgetHandler) SetTripLine(w http.ResponseWriter, r *http.Request) {
-	job, ok := budgetPathText(w, r, "jobNumber")
-	if !ok {
-		return
-	}
-	var req domain.BudgetTripRequest
-	if !decodeRequest(w, r, &req) {
-		return
-	}
-	resp, err := h.svc.SetTripLine(r.Context(), job, req)
-	h.reply(w, r, resp, err)
-}
-
-// NeedsLine handles GET /budgets/needs-line?year=&limit=&offset=.
-func (h *BudgetHandler) NeedsLine(w http.ResponseWriter, r *http.Request) {
-	year, ok := budgetQueryInt(w, r, "year")
-	if !ok {
-		return
-	}
-	limit, offset, ok := parsePagination(w, r)
-	if !ok {
-		return
-	}
-	q := r.URL.Query()
-	resp, err := h.svc.NeedsLine(r.Context(), year, limit, offset, domain.BudgetNeedsLineFilter{AllocationType: q.Get("allocationType"),
-		EngagementID: q.Get("engagementId"), Month: q.Get("month"), Search: q.Get("search")})
-	h.reply(w, r, resp, err)
-}
-
 // Ledger handles GET /budgets/ledger?from=&to=&unassigned=.
 func (h *BudgetHandler) Ledger(w http.ResponseWriter, r *http.Request) {
-	un, ok := budgetQueryBool(w, r, "unassigned")
-	if !ok {
+	un, err := dashboardBool(r.URL.Query(), "unassigned")
+	if err != nil {
+		writeServiceError(w, r, err)
 		return
 	}
 	q := r.URL.Query()
@@ -263,44 +166,7 @@ func (h *BudgetHandler) Ledger(w http.ResponseWriter, r *http.Request) {
 	h.reply(w, r, resp, err)
 }
 
-// Approvals handles GET /budgets/approvals?status=&lineIds=&limit=&offset=.
-// status is "decided" or (default) pending. lineIds, a comma list, limits the
-// lines; absent is every line.
-func (h *BudgetHandler) Approvals(w http.ResponseWriter, r *http.Request) {
-	limit, offset, ok := parsePagination(w, r)
-	if !ok {
-		return
-	}
-	q := r.URL.Query()
-	f := domain.BudgetApprovalFilter{Decided: strings.EqualFold(q.Get("status"), "decided"), Limit: limit, Offset: offset}
-	if raw, present := q["lineIds"]; present {
-		f.LineIDs = []int{}
-		for _, part := range strings.Split(strings.Join(raw, ","), ",") {
-			if part = strings.TrimSpace(part); part == "" {
-				continue
-			}
-			id, err := strconv.Atoi(part)
-			if err != nil || id <= 0 {
-				writeServiceError(w, r, &apierror.ValidationError{Msg: "lineIds must be positive integers"})
-				return
-			}
-			f.LineIDs = append(f.LineIDs, id)
-		}
-	}
-	resp, err := h.svc.Approvals(r.Context(), f)
-	h.reply(w, r, resp, err)
-}
-
-// DecideApproval handles POST /budgets/trips/{jobNumber}/approval.
-func (h *BudgetHandler) DecideApproval(w http.ResponseWriter, r *http.Request) {
-	job, ok := budgetPathText(w, r, "jobNumber")
-	if !ok {
-		return
-	}
-	var req domain.BudgetApprovalRequest
-	if !decodeRequest(w, r, &req) {
-		return
-	}
-	resp, err := h.svc.DecideApproval(r.Context(), job, req)
-	h.reply(w, r, resp, err)
+// writeBudgetTablesMissing answers the 503 "the budget tables are not installed", with the reason field callers switch on.
+func writeBudgetTablesMissing(w http.ResponseWriter, msg string) {
+	apierror.WriteReason(w, http.StatusServiceUnavailable, msg, repository.BudgetTablesMissingReason)
 }

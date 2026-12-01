@@ -39,19 +39,13 @@ type BudgetService interface {
 	UpdateLine(ctx context.Context, id int, in domain.BudgetLineUpdateRequest) (domain.BudgetLine, error)
 	RetireLine(ctx context.Context, id int, actor string) error
 	AllocationTypeRules(ctx context.Context) (domain.BudgetAllocationTypeRulesResponse, error)
-	SaveAllocationTypeRule(ctx context.Context, id int, in domain.BudgetAllocationTypeRuleRequest) (domain.BudgetAllocationTypeRule, error)
-	RegionRules(ctx context.Context) (domain.BudgetRegionRulesResponse, error)
-	TeamRules(ctx context.Context) (domain.BudgetTeamRulesResponse, error)
-	EngagementLine(ctx context.Context, engagementID string) (domain.BudgetEngagementLine, error)
-	SetEngagementLine(ctx context.Context, engagementID string, in domain.BudgetEngagementLineRequest) (domain.BudgetEngagementLine, error)
+	SaveAllocationTypeRule(ctx context.Context, id int,
+		in domain.BudgetAllocationTypeRuleRequest) (domain.BudgetAllocationTypeRule, error)
 	Trip(ctx context.Context, jobNumber string) (domain.BudgetTrip, error)
-	SetTripLine(ctx context.Context, jobNumber string, in domain.BudgetTripRequest) (domain.BudgetTrip, error)
-	NeedsLine(ctx context.Context, year, limit, offset int, f domain.BudgetNeedsLineFilter) (domain.BudgetNeedsLineResponse, error)
-	Approvals(ctx context.Context, f domain.BudgetApprovalFilter) (domain.BudgetNeedsLineResponse, error)
-	DecideApproval(ctx context.Context, jobNumber string, in domain.BudgetApprovalRequest) (domain.BudgetTrip, error)
 	Ledger(ctx context.Context, f domain.BudgetLedgerFilter) (domain.BudgetLedger, error)
 }
 
+// budgetService is the budget lines, years, rules, trip view and ledger, over the repository.
 type budgetService struct{ repo repository.BudgetRepository }
 
 // NewBudgetService constructs a BudgetService.
@@ -59,6 +53,7 @@ func NewBudgetService(repo repository.BudgetRepository) BudgetService {
 	return &budgetService{repo: repo}
 }
 
+// budgetBad is a 400 with msg.
 func budgetBad(msg string) error { return &apierror.ValidationError{Msg: msg} }
 
 // ready refuses a call before the DDL has run.
@@ -120,6 +115,7 @@ func budgetBlank(s *string) *string {
 	return &v
 }
 
+// budgetMoney rounds an amount to cents.
 func budgetMoney(v float64) (float64, error) {
 	if v < 0 || math.IsNaN(v) || math.IsInf(v, 0) {
 		return 0, budgetBad("amountUsd must be 0 or more.")
@@ -127,8 +123,10 @@ func budgetMoney(v float64) (float64, error) {
 	return math.Round(v*100) / 100, nil
 }
 
+// budgetNotFound is a 404 for what.
 func budgetNotFound(what string) error { return &apierror.NotFoundError{Msg: what + " not found."} }
 
+// Years lists the budget years.
 func (s *budgetService) Years(ctx context.Context) (domain.BudgetYearsResponse, error) {
 	if err := budgetReady(); err != nil {
 		return domain.BudgetYearsResponse{}, err
@@ -137,6 +135,7 @@ func (s *budgetService) Years(ctx context.Context) (domain.BudgetYearsResponse, 
 	return domain.BudgetYearsResponse{Years: y}, err
 }
 
+// Lines lists the lines of a year, retired ones only when asked.
 func (s *budgetService) Lines(ctx context.Context, year int, includeRetired bool) (domain.BudgetLinesResponse, error) {
 	if err := budgetReady(); err != nil {
 		return domain.BudgetLinesResponse{}, err
@@ -162,6 +161,7 @@ func budgetLineFields(function, sub *string, amount *float64) error {
 	return err
 }
 
+// CreateLine validates and creates a line in a year.
 func (s *budgetService) CreateLine(ctx context.Context, in domain.BudgetLineCreateRequest) (domain.BudgetLine, error) {
 	if err := budgetReady(); err != nil {
 		return domain.BudgetLine{}, err
@@ -203,6 +203,7 @@ func (s *budgetService) CreateLine(ctx context.Context, in domain.BudgetLineCrea
 	return s.repo.Line(ctx, id)
 }
 
+// line reads one line, mapping not found to a 404.
 func (s *budgetService) line(ctx context.Context, id int) (domain.BudgetLine, error) {
 	l, err := s.repo.Line(ctx, id)
 	if errors.Is(err, repository.ErrBudgetNotFound) {
@@ -211,7 +212,9 @@ func (s *budgetService) line(ctx context.Context, id int) (domain.BudgetLine, er
 	return l, err
 }
 
-func (s *budgetService) UpdateLine(ctx context.Context, id int, in domain.BudgetLineUpdateRequest) (domain.BudgetLine, error) {
+// UpdateLine validates and saves a line's amount, status, holders and approval switch.
+func (s *budgetService) UpdateLine(ctx context.Context, id int, in domain.BudgetLineUpdateRequest) (domain.BudgetLine,
+	error) {
 	if err := budgetReady(); err != nil {
 		return domain.BudgetLine{}, err
 	}
@@ -243,16 +246,13 @@ func (s *budgetService) UpdateLine(ctx context.Context, id int, in domain.Budget
 	if err := budgetApprovalOK(required, owners); err != nil {
 		return domain.BudgetLine{}, err
 	}
-	if in.ApprovalRequired == nil && cur.ApprovalRequired && owners == 0 {
-		off := false // unreachable through the checks above, kept as the rule's guard
-		in.ApprovalRequired = &off
-	}
 	if err := s.repo.UpdateLine(ctx, id, in); err != nil {
 		return domain.BudgetLine{}, err
 	}
 	return s.line(ctx, id)
 }
 
+// RetireLine retires a line.
 func (s *budgetService) RetireLine(ctx context.Context, id int, actor string) error {
 	if err := budgetReady(); err != nil {
 		return err
@@ -263,6 +263,7 @@ func (s *budgetService) RetireLine(ctx context.Context, id int, actor string) er
 	return s.repo.RetireLine(ctx, id, actor)
 }
 
+// AllocationTypeRules lists the allocation type to line rules.
 func (s *budgetService) AllocationTypeRules(ctx context.Context) (domain.BudgetAllocationTypeRulesResponse, error) {
 	if err := budgetReady(); err != nil {
 		return domain.BudgetAllocationTypeRulesResponse{}, err
@@ -287,14 +288,15 @@ func (s *budgetService) lineCode(ctx context.Context, code *string) (*string, er
 	return code, nil
 }
 
-func (s *budgetService) SaveAllocationTypeRule(ctx context.Context, id int, in domain.BudgetAllocationTypeRuleRequest) (domain.BudgetAllocationTypeRule, error) {
+// SaveAllocationTypeRule validates and saves the line rule of an allocation type (LINE with a known line code, or NONE).
+func (s *budgetService) SaveAllocationTypeRule(ctx context.Context, id int,
+	in domain.BudgetAllocationTypeRuleRequest) (domain.BudgetAllocationTypeRule, error) {
 	if err := budgetReady(); err != nil {
 		return domain.BudgetAllocationTypeRule{}, err
 	}
-	kind, ok := canonical(strings.TrimSpace(in.RuleKind), domain.BudgetRuleLine, domain.BudgetRuleRegion,
-		domain.BudgetRuleTeam, domain.BudgetRuleEngagement, domain.BudgetRuleNone)
+	kind, ok := canonical(strings.TrimSpace(in.RuleKind), domain.BudgetRuleLine, domain.BudgetRuleNone)
 	if !ok {
-		return domain.BudgetAllocationTypeRule{}, budgetBad("ruleKind must be LINE, REGION, TEAM, ENGAGEMENT or NONE.")
+		return domain.BudgetAllocationTypeRule{}, budgetBad("ruleKind must be LINE or NONE.")
 	}
 	code, err := s.lineCode(ctx, in.LineCode)
 	if err != nil {
@@ -313,44 +315,7 @@ func (s *budgetService) SaveAllocationTypeRule(ctx context.Context, id int, in d
 	return domain.BudgetAllocationTypeRule{AllocationTypeID: id, RuleKind: kind, LineCode: code}, nil
 }
 
-func (s *budgetService) RegionRules(ctx context.Context) (domain.BudgetRegionRulesResponse, error) {
-	if err := budgetReady(); err != nil {
-		return domain.BudgetRegionRulesResponse{}, err
-	}
-	r, err := s.repo.RegionRules(ctx)
-	return domain.BudgetRegionRulesResponse{Rules: r}, err
-}
-
-func (s *budgetService) TeamRules(ctx context.Context) (domain.BudgetTeamRulesResponse, error) {
-	if err := budgetReady(); err != nil {
-		return domain.BudgetTeamRulesResponse{}, err
-	}
-	r, err := s.repo.TeamRules(ctx)
-	return domain.BudgetTeamRulesResponse{Rules: r}, err
-}
-
-func (s *budgetService) EngagementLine(ctx context.Context, engagementID string) (domain.BudgetEngagementLine, error) {
-	if err := budgetReady(); err != nil {
-		return domain.BudgetEngagementLine{}, err
-	}
-	code, err := s.repo.EngagementLine(ctx, engagementID)
-	return domain.BudgetEngagementLine{EngagementID: engagementID, LineCode: code}, err
-}
-
-func (s *budgetService) SetEngagementLine(ctx context.Context, engagementID string, in domain.BudgetEngagementLineRequest) (domain.BudgetEngagementLine, error) {
-	if err := budgetReady(); err != nil {
-		return domain.BudgetEngagementLine{}, err
-	}
-	code, err := s.lineCode(ctx, in.LineCode)
-	if err != nil {
-		return domain.BudgetEngagementLine{}, err
-	}
-	if err := s.repo.SetEngagementLine(ctx, engagementID, code, in.UpdatedBy); err != nil {
-		return domain.BudgetEngagementLine{}, err
-	}
-	return domain.BudgetEngagementLine{EngagementID: engagementID, LineCode: code}, nil
-}
-
+// Trip returns a trip with its budget row, a 404 when there is no such trip.
 func (s *budgetService) Trip(ctx context.Context, jobNumber string) (domain.BudgetTrip, error) {
 	if err := budgetReady(); err != nil {
 		return domain.BudgetTrip{}, err
@@ -362,103 +327,10 @@ func (s *budgetService) Trip(ctx context.Context, jobNumber string) (domain.Budg
 	return t, err
 }
 
-// SetTripLine sets the line of a trip: it must be an Active line of the year
-// holding the trip's start date. nil clears it.
-func (s *budgetService) SetTripLine(ctx context.Context, jobNumber string, in domain.BudgetTripRequest) (domain.BudgetTrip, error) {
-	trip, err := s.Trip(ctx, jobNumber)
-	if err != nil {
-		return trip, err
-	}
-	if in.BudgetLineID != nil {
-		l, err := s.repo.Line(ctx, *in.BudgetLineID)
-		if errors.Is(err, repository.ErrBudgetNotFound) {
-			return trip, budgetBad("Unknown budget line.")
-		}
-		if err != nil {
-			return trip, err
-		}
-		if l.Status != domain.BudgetLineActive {
-			return trip, budgetBad("This budget line is retired.")
-		}
-		if trip.BudgetYear == nil || *trip.BudgetYear != l.Year {
-			return trip, budgetBad("Choose a budget line of the trip's year.")
-		}
-	}
-	if err := s.repo.SetTripLine(ctx, jobNumber, trip.BudgetYear, in.BudgetLineID, in.UpdatedBy); err != nil {
-		return trip, err
-	}
-	return s.repo.Trip(ctx, jobNumber)
-}
-
-func (s *budgetService) NeedsLine(ctx context.Context, year, limit, offset int, f domain.BudgetNeedsLineFilter) (domain.BudgetNeedsLineResponse, error) {
-	if err := budgetReady(); err != nil {
-		return domain.BudgetNeedsLineResponse{}, err
-	}
-	if year <= 0 {
-		return domain.BudgetNeedsLineResponse{}, budgetBad("year is required")
-	}
-	if limit <= 0 {
-		limit = 50
-	}
-	limit = min(limit, domain.BudgetNeedsLineMax)
-	if offset < 0 {
-		return domain.BudgetNeedsLineResponse{}, budgetBad("offset must be 0 or more")
-	}
-	f.AllocationType, f.EngagementID, f.Month, f.Search = strings.TrimSpace(f.AllocationType), strings.TrimSpace(f.EngagementID), strings.TrimSpace(f.Month), strings.TrimSpace(f.Search)
-	if f.Month != "" {
-		if _, err := time.Parse("2006-01", f.Month); err != nil {
-			return domain.BudgetNeedsLineResponse{}, budgetBad("month must be YYYY-MM")
-		}
-	}
-	items, total, err := s.repo.NeedsLine(ctx, year, limit, offset, f)
-	return domain.BudgetNeedsLineResponse{Items: items, Total: total}, err
-}
-
-func (s *budgetService) Approvals(ctx context.Context, f domain.BudgetApprovalFilter) (domain.BudgetNeedsLineResponse, error) {
-	if err := budgetReady(); err != nil {
-		return domain.BudgetNeedsLineResponse{}, err
-	}
-	if f.Limit <= 0 {
-		f.Limit = 50
-	}
-	f.Limit = min(f.Limit, domain.BudgetNeedsLineMax)
-	if f.Offset < 0 {
-		return domain.BudgetNeedsLineResponse{}, budgetBad("offset must be 0 or more")
-	}
-	items, total, err := s.repo.Approvals(ctx, f)
-	return domain.BudgetNeedsLineResponse{Items: items, Total: total}, err
-}
-
-// DecideApproval records one decision on a Pending trip. A second decision, or
-// one for a line the trip has left, is a conflict.
-func (s *budgetService) DecideApproval(ctx context.Context, jobNumber string, in domain.BudgetApprovalRequest) (domain.BudgetTrip, error) {
-	if _, err := s.Trip(ctx, jobNumber); err != nil {
-		return domain.BudgetTrip{}, err
-	}
-	d, ok := canonical(strings.TrimSpace(in.Decision), domain.BudgetApprovalApproved, domain.BudgetApprovalRejected)
-	if !ok {
-		return domain.BudgetTrip{}, budgetBad("decision must be Approved or Rejected.")
-	}
-	in.Decision, in.Reason = d, budgetBlank(in.Reason)
-	if in.Reason != nil && len([]rune(*in.Reason)) > 500 {
-		return domain.BudgetTrip{}, budgetBad("The reason can have at most 500 characters.")
-	}
-	if in.BudgetLineID <= 0 {
-		return domain.BudgetTrip{}, budgetBad("budgetLineId is required.")
-	}
-	done, err := s.repo.DecideApproval(ctx, jobNumber, in.BudgetLineID, in)
-	if err != nil {
-		return domain.BudgetTrip{}, err
-	}
-	if !done {
-		return domain.BudgetTrip{}, &apierror.ConflictError{Msg: "This trip is not waiting for approval on that budget line."}
-	}
-	return s.repo.Trip(ctx, jobNumber)
-}
-
 // budgetLedgerMaxDays bounds a ledger range (two years).
 const budgetLedgerMaxDays = 731
 
+// Ledger validates the range and returns the costs and awaiting approvals of a year's trips.
 func (s *budgetService) Ledger(ctx context.Context, f domain.BudgetLedgerFilter) (domain.BudgetLedger, error) {
 	if err := budgetReady(); err != nil {
 		return domain.BudgetLedger{}, err

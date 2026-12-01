@@ -30,12 +30,6 @@ const (
 	AllocationBudgetWithdrawn         = "Withdrawn"
 )
 
-// Holds a request can ask for instead of creating the trip at once.
-const (
-	BudgetHoldPending = "PENDING"
-	BudgetHoldNoLine  = "NO_LINE"
-)
-
 // Stages of a decision.
 const (
 	BudgetStageOwner      = "OWNER"
@@ -223,10 +217,10 @@ type BudgetReconcileRequest struct {
 // backend compares it with its own flag at start and on every sweep, so one
 // side switched on without the other is seen and logged.
 type BudgetsState struct {
-	// Enabled is BUDGETS_ENABLED as the entity runs it (false too when
-	// BUDGETS_EFFECTIVE_FROM was missing or unparsable). EffectiveFrom is the go-live
-	// instant (RFC 3339 UTC) or nil. TablesPresent is whether the budget tables and
-	// columns exist. Applying is Enabled and EffectiveFrom set and TablesPresent.
+	// Enabled is BUDGETS_ENABLED as the entity runs it. EffectiveFrom is the go-live
+	// instant (RFC 3339 UTC; BUDGETS_EFFECTIVE_FROM or its default). TablesPresent is
+	// whether the budget tables and columns exist. Applying is Enabled and TablesPresent
+	// (the instant itself is always set: an unusable setting stops the entity at start).
 	Enabled       bool    `json:"enabled"`
 	EffectiveFrom *string `json:"effectiveFrom"`
 	TablesPresent bool    `json:"tablesPresent"`
@@ -253,3 +247,14 @@ type BudgetNotificationClaimResult struct {
 type BudgetNotificationsPending struct {
 	Items []AllocationBudget `json:"items"`
 }
+
+// Page sizes and timings of the allocation budget lists and the notification pass.
+const (
+	// BudgetListDefault is the page size of GET /budgets/allocations when none is asked for.
+	BudgetListDefault = 50
+	// BudgetNotificationPageDefault and BudgetNotificationPageMax are the page size of the pending notification list.
+	BudgetNotificationPageDefault = 50
+	BudgetNotificationPageMax     = 200
+	// BudgetNotificationGraceSeconds is how long a state is left to the sender that moved it before the sweep lists it.
+	BudgetNotificationGraceSeconds = 60
+)
