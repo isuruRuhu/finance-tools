@@ -20,6 +20,7 @@ import (
 	"context"
 	"errors"
 	"github.com/wso2-open-operations/finance-tools/apps/engagement-app/backend/internal/apierror"
+	"github.com/wso2-open-operations/finance-tools/apps/engagement-app/backend/internal/clients/engagemententity"
 	"log/slog"
 	"math"
 	"net/http"
@@ -34,10 +35,17 @@ import (
 // remembered so a broken rate service is not called on every page load.
 const (
 	// A month-end rate of a past month does not change, so it is kept for as
-	// long as the pod is likely to live: asking again only risks a failure.
-	dashboardRatePastTTL    = 30 * 24 * time.Hour
-	dashboardRateCurrentTTL = time.Hour
-	dashboardRateFailedTTL  = 30 * time.Second
+	// long as the pod lives (and in the rate store, see dashboardRateStore):
+	// asking again only costs time and risks a failure.
+	dashboardRatePastTTL = 365 * 24 * time.Hour
+	// A rate date this recent may still be entered or corrected in NetSuite,
+	// so its rate is treated like the current month's: kept for an hour, not stored.
+	dashboardRateSettleDays = 3
+	// How long to wait before asking the rate store again after it could not be read.
+	dashboardRateStoreRetry  = time.Minute
+	dashboardRateStoreBudget = 10 * time.Second
+	dashboardRateCurrentTTL  = time.Hour
+	dashboardRateFailedTTL   = 30 * time.Second
 	// The rate service answers some currencies with an error every time (it
 	// has no rate for them). After this many such answers in a row, while it
 	// is answering other currencies, the pair is taken as having no rate and
@@ -80,6 +88,17 @@ func dashboardRateDate(month string, today time.Time) string {
 	return t.AddDate(0, 1, -1).Format(dashboardDateLayout)
 }
 
+// dashboardRateStore keeps the settled rates of past months outside the pod
+// (the Engagement Entity, travelapp.dashboard_fx_rate). With it a rate is asked
+// of NetSuite once, ever: a restarted pod reads the kept rates in one call
+// instead of looking hundreds up again over several minutes, and every pod
+// converts with exactly the same numbers. Without it (nil, an older entity, or
+// the table not created yet) the rates live in the pod's memory only.
+type dashboardRateStore interface {
+	DashboardFxRates(ctx context.Context) ([]engagemententity.DashboardFxRate, error)
+	SaveDashboardFxRates(ctx context.Context, rates []engagemententity.DashboardFxRate) error
+}
+
 // dashboardRates resolves and caches NetSuite's USD rate per (currency, rate
 // date). One instance lives for the process; it is safe for concurrent use.
 type dashboardRates struct {
@@ -94,9 +113,14 @@ type dashboardRates struct {
 	refusals map[string]int       // refusals in a row per pair
 	firstBad map[string]time.Time // when each pair was first refused
 	lastGood time.Time            // when the service last gave any rate
-	inflight map[string]chan struct{}
-	queued   map[string]chan struct{} // background lookups, closed when each ends
-	sem      chan struct{}            // bounds lookups running at once
+
+	store       dashboardRateStore
+	storeMu     sync.Mutex
+	storeLoaded bool      // the kept rates were read into past
+	storeTried  time.Time // when the store was last asked and failed
+	inflight    map[string]chan struct{}
+	queued      map[string]chan struct{} // background lookups, closed when each ends
+	sem         chan struct{}            // bounds lookups running at once
 }
 
 // newDashboardRates returns the rate cache over conv, which may be nil (then
@@ -149,10 +173,76 @@ func rateRefusal(err error) bool {
 
 // cacheFor is the cache for p: the short one for the current month.
 func (r *dashboardRates) cacheFor(p ratePair) *cache.Cache[string, float64] {
-	if len(p.Date) >= 7 && p.Date[:7] >= r.now().UTC().Format("2006-01") {
-		return r.current
+	if r.final(p) {
+		return r.past
 	}
-	return r.past
+	return r.current
+}
+
+// final is whether the rate of p can no longer change: its date is in a past
+// month and at least dashboardRateSettleDays old. Only such rates are kept for
+// good and stored.
+func (r *dashboardRates) final(p ratePair) bool {
+	now := r.now().UTC()
+	if len(p.Date) < 10 || p.Date[:7] >= now.Format("2006-01") {
+		return false
+	}
+	return p.Date <= now.AddDate(0, 0, -dashboardRateSettleDays).Format(dashboardDateLayout)
+}
+
+// loadStored reads the kept rates into the past cache, once. A failed read is
+// tried again after dashboardRateStoreRetry; until it succeeds the rates come
+// from NetSuite as before.
+func (r *dashboardRates) loadStored(ctx context.Context) {
+	if r.store == nil {
+		return
+	}
+	r.storeMu.Lock()
+	defer r.storeMu.Unlock()
+	if r.storeLoaded || (!r.storeTried.IsZero() && time.Since(r.storeTried) < dashboardRateStoreRetry) {
+		return
+	}
+	lctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), dashboardRateStoreBudget)
+	defer cancel()
+	kept, err := r.store.DashboardFxRates(lctx)
+	if err != nil {
+		r.storeTried = time.Now()
+		slog.WarnContext(ctx, "dashboard rates: the kept rates could not be read, asking NetSuite instead", "err", err)
+		return
+	}
+	n := 0
+	for _, k := range kept {
+		p := ratePair{strings.ToUpper(strings.TrimSpace(k.Currency)), k.RateDate}
+		if p.Currency == "" || !r.final(p) || k.Rate < 0 || math.IsNaN(k.Rate) || math.IsInf(k.Rate, 0) {
+			continue
+		}
+		if _, ok := r.past.Get(r.key(p)); !ok {
+			r.past.Set(r.key(p), k.Rate)
+			n++
+		}
+	}
+	r.storeLoaded = true
+	slog.InfoContext(ctx, "dashboard rates: kept rates loaded", "rates", n)
+}
+
+// keep stores one settled rate of a past month (v is 0 when NetSuite has none).
+// A failure only means the rate is asked of NetSuite again after a restart.
+func (r *dashboardRates) keep(ctx context.Context, p ratePair, v float64) {
+	if r.store == nil || !r.final(p) {
+		return
+	}
+	// While the store cannot be read (the table is not there yet), it cannot be written either.
+	r.storeMu.Lock()
+	ready := r.storeLoaded
+	r.storeMu.Unlock()
+	if !ready {
+		return
+	}
+	sctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), dashboardRateStoreBudget)
+	defer cancel()
+	if err := r.store.SaveDashboardFxRates(sctx, []engagemententity.DashboardFxRate{{Currency: p.Currency, RateDate: p.Date, Rate: v}}); err != nil {
+		slog.WarnContext(ctx, "dashboard rates: a rate could not be kept", "currency", p.Currency, "date", p.Date, "err", err)
+	}
 }
 
 // resolve returns the USD rate of every pair it can, and whether any pair is
@@ -178,6 +268,7 @@ func (r *dashboardRates) resolveWithin(ctx context.Context, pairs []ratePair, bu
 	if r == nil || r.conv == nil {
 		return out, false
 	}
+	r.loadStored(ctx)
 	var todo []ratePair
 	unsettled := false
 	seen := map[ratePair]bool{}
@@ -370,9 +461,11 @@ func (r *dashboardRates) fetch(ctx context.Context, p ratePair) (float64, bool) 
 		// is a settled answer, so it is kept as long as a rate would be
 		// (stored as 0) instead of being asked again every two minutes.
 		r.cacheFor(p).Set(k, 0)
+		r.keep(ctx, p, 0)
 		return 0, false
 	}
 	r.cacheFor(p).Set(k, v)
+	r.keep(ctx, p, v)
 	return v, true
 }
 

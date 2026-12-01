@@ -49,6 +49,10 @@ func registerDashboardRoutes(mux *http.ServeMux, d Deps) {
 	// Release 2 widgets: cost lines (travelapp, allocation_db, expense_app) and
 	// the role stats (travelapp, allocation_db).
 	mux.HandleFunc("GET /dashboard/cost-lines", h.CostLines)
+	// The exchange rates Travel Costs has already got from NetSuite (travelapp).
+	fx := handler.NewFxRateHandler(repository.NewFxRateRepository(d.Pools.Travel))
+	mux.HandleFunc("GET /dashboard/fx-rates", fx.List)
+	mux.HandleFunc("PUT /dashboard/fx-rates", fx.Save)
 	mux.HandleFunc("GET /dashboard/travel-team", h.TravelTeam)
 	mux.HandleFunc("GET /dashboard/manager", h.Manager)
 	mux.HandleFunc("GET /dashboard/account-manager", h.AccountManager)

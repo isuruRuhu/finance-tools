@@ -18,6 +18,7 @@ package engagemententity
 
 import (
 	"context"
+	"net/http"
 	"net/url"
 	"strconv"
 	"strings"
@@ -242,4 +243,32 @@ func (c *HTTPClient) DashboardMyVisas(ctx context.Context, email, today string) 
 		return nil, err
 	}
 	return &out, nil
+}
+
+// DashboardFxRate is one exchange rate kept for the Travel Costs dashboard:
+// units of Currency for 1 USD on RateDate (YYYY-MM-DD). Rate 0 means NetSuite
+// has no rate for that currency on that date.
+type DashboardFxRate struct {
+	Currency string  `json:"currency"`
+	RateDate string  `json:"rateDate"`
+	Rate     float64 `json:"rate"`
+}
+
+type dashboardFxRates struct {
+	Items []DashboardFxRate `json:"items"`
+}
+
+// DashboardFxRates calls GET /dashboard/fx-rates: every kept rate.
+func (c *HTTPClient) DashboardFxRates(ctx context.Context) ([]DashboardFxRate, error) {
+	var out dashboardFxRates
+	if err := c.rest.Get(ctx, "/dashboard/fx-rates", &out); err != nil {
+		return nil, err
+	}
+	return out.Items, nil
+}
+
+// SaveDashboardFxRates calls PUT /dashboard/fx-rates. A rate already kept for
+// a currency and date is not replaced.
+func (c *HTTPClient) SaveDashboardFxRates(ctx context.Context, rates []DashboardFxRate) error {
+	return c.rest.Do(ctx, http.MethodPut, "/dashboard/fx-rates", dashboardFxRates{Items: rates}, nil)
 }

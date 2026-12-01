@@ -20,6 +20,7 @@ import (
 	"context"
 	"errors"
 	"github.com/wso2-open-operations/finance-tools/apps/engagement-app/backend/internal/apierror"
+	"github.com/wso2-open-operations/finance-tools/apps/engagement-app/backend/internal/clients/engagemententity"
 	"sync"
 	"testing"
 	"time"
@@ -282,5 +283,85 @@ func TestDashboardRates_OutageIsNeverSettled(t *testing.T) {
 			}
 			r.failed.Flush()
 		}
+	}
+}
+
+type fakeRateStore struct {
+	mu    sync.Mutex
+	kept  []engagemententity.DashboardFxRate
+	saved []engagemententity.DashboardFxRate
+	err   error
+	reads int
+}
+
+func (f *fakeRateStore) DashboardFxRates(context.Context) ([]engagemententity.DashboardFxRate, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.reads++
+	return f.kept, f.err
+}
+
+func (f *fakeRateStore) SaveDashboardFxRates(_ context.Context, rates []engagemententity.DashboardFxRate) error {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if f.err != nil {
+		return f.err
+	}
+	f.saved = append(f.saved, rates...)
+	return nil
+}
+
+// A kept rate of a past month is used as it is: NetSuite is not asked again
+// after a restart, and every pod converts with the same number.
+func TestDashboardRates_KeptRatesAreUsedWithoutAskingNetSuite(t *testing.T) {
+	ns := &fakeRates{rates: map[string]float64{"LKR": 999, "EUR": 0.9}}
+	st := &fakeRateStore{kept: []engagemententity.DashboardFxRate{
+		{Currency: "LKR", RateDate: "2026-10-31", Rate: 300},
+		{Currency: "XXX", RateDate: "2026-10-31", Rate: 0},   // NetSuite had no rate: settled, not asked again
+		{Currency: "LKR", RateDate: "2026-11-05", Rate: 111}, // not final (this month): ignored
+	}}
+	r := newDashboardRates(ns, dashboardNow)
+	r.store = st
+	lkr, xxx, eur, today := ratePair{"LKR", "2026-10-31"}, ratePair{"XXX", "2026-10-31"}, ratePair{"EUR", "2026-09-30"}, ratePair{"LKR", "2026-11-05"}
+	got, unsettled := r.resolve(context.Background(), []ratePair{lkr, xxx})
+	if unsettled || got[lkr] != 300 || len(got) != 1 || ns.count() != 0 {
+		t.Fatalf("kept rates: %v unsettled=%v after %d NetSuite calls, want LKR 300 only and no calls", got, unsettled, ns.count())
+	}
+	// A rate not kept yet is asked once and then kept; this month's is asked but never kept.
+	got, unsettled = r.resolve(context.Background(), []ratePair{eur, today})
+	if unsettled || got[eur] != 0.9 || got[today] != 999 {
+		t.Fatalf("new rates: %v unsettled=%v", got, unsettled)
+	}
+	st.mu.Lock()
+	defer st.mu.Unlock()
+	if len(st.saved) != 1 || st.saved[0] != (engagemententity.DashboardFxRate{Currency: "EUR", RateDate: "2026-09-30", Rate: 0.9}) {
+		t.Errorf("saved = %+v, want only the past month-end EUR rate", st.saved)
+	}
+	if st.reads != 1 {
+		t.Errorf("store read %d times, want 1", st.reads)
+	}
+}
+
+// Without the table (or with an older entity) the rates come from NetSuite as before.
+func TestDashboardRates_StoreDownFallsBackToNetSuite(t *testing.T) {
+	ns := &fakeRates{rates: map[string]float64{"LKR": 300}}
+	r := newDashboardRates(ns, dashboardNow)
+	r.store = &fakeRateStore{err: errors.New("table missing")}
+	p := ratePair{"LKR", "2026-10-31"}
+	got, unsettled := r.resolve(context.Background(), []ratePair{p})
+	if unsettled || got[p] != 300 || ns.count() != 1 {
+		t.Fatalf("resolve = %v unsettled=%v calls=%d, want 300 from NetSuite", got, unsettled, ns.count())
+	}
+}
+
+// A month-end only a day or two old may still be corrected, so it is not kept for good.
+func TestDashboardRates_FreshMonthEndIsNotFinal(t *testing.T) {
+	now := func() time.Time { return time.Date(2026, 12, 1, 9, 0, 0, 0, time.UTC) }
+	r := newDashboardRates(nil, now)
+	if r.final(ratePair{"LKR", "2026-11-30"}) {
+		t.Error("30 Nov must not be final on 1 Dec")
+	}
+	if !r.final(ratePair{"LKR", "2026-10-31"}) {
+		t.Error("31 Oct must be final on 1 Dec")
 	}
 }

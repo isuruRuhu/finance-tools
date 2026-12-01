@@ -145,6 +145,10 @@ func NewDashboardService(entity engagemententity.DashboardAPI, hr hrentity.Clien
 	for _, o := range opts {
 		o(s)
 	}
+	// The entity keeps the settled rates of past months when it can.
+	if st, ok := entity.(dashboardRateStore); ok {
+		s.rates.store = st
+	}
 	s.costCache = newCostSetCache(costSetCacheSize, s.cacheTTL, nil)
 	s.aggCache = newLoadCache[any](dashboardAggCacheSize, s.cacheTTL, dashboardAggMaxLoads, nil)
 	if hr != nil {
