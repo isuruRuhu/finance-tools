@@ -24,6 +24,7 @@ import (
 	"net/mail"
 	"regexp"
 	"sort"
+	"strconv"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -286,6 +287,35 @@ func (s *BudgetService) typeRules(ctx context.Context) (map[int]budgetRule, erro
 		}
 		return m, nil
 	})
+}
+
+// yearToEnsure is the budget year of a start date for the preview of a trip about to be allocated: its calendar year
+// when that is not before the earliest year that has lines and not after the current UTC year plus 2 (the bounds of
+// the entity's roll-over, which creates the year when a trip needs it).
+func (s *BudgetService) yearToEnsure(years []engagemententity.BudgetYear, date string) (int, bool) {
+	y, err := strconv.Atoi(date[:min(4, len(date))])
+	if err != nil || len(years) == 0 || y > s.now().UTC().Year()+2 {
+		return 0, false
+	}
+	for _, x := range years {
+		if x.Year <= y {
+			return y, true
+		}
+	}
+	return 0, false
+}
+
+// ensureYear asks the entity to create a year that has no lines yet (a no-op for one that has), and forgets what
+// was cached about years and lines when it may have.
+func (s *BudgetService) ensureYear(ctx context.Context, year int) error {
+	if ls, err := s.lines(ctx, year); err != nil || len(ls) > 0 {
+		return err
+	}
+	if err := s.entity.EnsureBudgetYear(ctx, year); err != nil {
+		return err
+	}
+	s.dropCache()
+	return nil
 }
 
 // budgetYearFor is the active year whose bounds hold date.

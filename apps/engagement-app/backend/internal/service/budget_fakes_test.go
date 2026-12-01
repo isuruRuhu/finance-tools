@@ -154,6 +154,29 @@ func (f *budgetFake) BudgetLines(_ context.Context, year int, _ bool) ([]engagem
 	return out, nil
 }
 
+// EnsureBudgetYear rolls a year with no lines over from the previous year, as the entity does.
+func (f *budgetFake) EnsureBudgetYear(_ context.Context, year int) error {
+	f.count("EnsureBudgetYear")
+	for _, l := range f.lines {
+		if l.Year == year {
+			return nil
+		}
+	}
+	var add []engagemententity.BudgetLine
+	for _, l := range f.lines {
+		if l.Year == year-1 && l.Status == "Active" {
+			l.ID, l.Year = len(f.lines)+len(add)+1, year
+			add = append(add, l)
+		}
+	}
+	f.lines = append(f.lines, add...)
+	if len(add) > 0 {
+		f.years = append(f.years, engagemententity.BudgetYear{Year: year, StartDate: fmt.Sprintf("%d-01-01", year),
+			EndDate: fmt.Sprintf("%d-12-31", year), IsActive: true})
+	}
+	return nil
+}
+
 func (f *budgetFake) CreateBudgetLine(_ context.Context,
 	in engagemententity.BudgetLineCreate) (engagemententity.BudgetLine, error) {
 	l := engagemententity.BudgetLine{ID: len(f.lines) + 1, Year: in.Year, Code: in.Code, FunctionName: in.FunctionName,

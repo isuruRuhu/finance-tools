@@ -1131,8 +1131,16 @@ func (s *BudgetService) Preview(ctx context.Context, q BudgetPreviewQuery) (doma
 	if err != nil {
 		return none, err
 	}
-	y, ok := budgetYearFor(years, q.StartDate)
+	y, ok := s.yearToEnsure(years, q.StartDate)
 	if !ok {
+		return domain.BudgetPreview{InScope: false, BudgetGoLive: gl}, nil
+	}
+	if err := s.ensureYear(ctx, y); err != nil {
+		return none, err
+	}
+	if ls, err := s.lines(ctx, y); err != nil {
+		return none, err
+	} else if len(ls) == 0 {
 		return domain.BudgetPreview{InScope: false, BudgetGoLive: gl}, nil
 	}
 	eng, err := s.entity.AllocationEngagement(ctx, q.EngagementID)
@@ -1149,7 +1157,7 @@ func (s *BudgetService) Preview(ctx context.Context, q BudgetPreviewQuery) (doma
 	if country == "" {
 		country = allocStr(eng.Country)
 	}
-	lines, err := s.lines(ctx, y.Year)
+	lines, err := s.lines(ctx, y)
 	if err != nil {
 		return none, err
 	}
@@ -1161,7 +1169,7 @@ func (s *BudgetService) Preview(ctx context.Context, q BudgetPreviewQuery) (doma
 	if err != nil {
 		return none, err
 	}
-	out := domain.BudgetPreview{InScope: true, BudgetGoLive: gl, Year: y.Year, Country: country,
+	out := domain.BudgetPreview{InScope: true, BudgetGoLive: gl, Year: y, Country: country,
 		RatesPending: typ.pending}
 	line := budgetLineOf(rules[typeID], lines)
 	usd, basis, n := typ.forCountry(budgetCountry(&country))
@@ -1173,7 +1181,7 @@ func (s *BudgetService) Preview(ctx context.Context, q BudgetPreviewQuery) (doma
 		out.NoLine = true
 		return out, nil
 	}
-	sum, err := s.yearSummary(ctx, y.Year)
+	sum, err := s.yearSummary(ctx, y)
 	if err != nil {
 		return none, err
 	}

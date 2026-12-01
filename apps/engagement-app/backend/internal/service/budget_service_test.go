@@ -425,3 +425,31 @@ func TestRateSetUsdOn(t *testing.T) {
 		t.Error("no rate should fail")
 	}
 }
+
+// A year is created only for a trip that needs it: the preview of an allocation in a year with no lines asks the
+// entity to roll it over (within the bounds), a year that has lines and a year out of bounds never do, and looking
+// at the summary or the lines never creates anything.
+func TestBudgetPreview_CreatesAYearOnlyWhenATripNeedsIt(t *testing.T) {
+	ctx := context.Background()
+	f := summaryFake()
+	svc := newBudgetSvc(f, &budgetRates{rate: 300}, &allocFakeSender{}, time.Minute)
+	svc.now = func() time.Time { return time.Date(2026, 12, 1, 0, 0, 0, 0, time.UTC) }
+	q := BudgetPreviewQuery{EngagementID: "E07201", TravellerEmail: "jane@wso2.com", StartDate: "2027-02-01",
+		EndDate: "2027-02-05", Country: "Germany"}
+	if pv, err := svc.Preview(ctx, q); err != nil || !pv.InScope || f.calls["EnsureBudgetYear"] != 0 {
+		t.Fatalf("a year that has lines: %+v %v calls %d", pv, err, f.calls["EnsureBudgetYear"])
+	}
+	if _, err := svc.Summary(ctx, budgetAdminPerms(), 0); err != nil || f.calls["EnsureBudgetYear"] != 0 {
+		t.Fatalf("the summary must not create a year: %v", err)
+	}
+	q.StartDate, q.EndDate = "2028-03-01", "2028-03-05"
+	if pv, err := svc.Preview(ctx, q); err != nil || !pv.InScope || f.calls["EnsureBudgetYear"] != 1 {
+		t.Fatalf("a year that needs rolling over: %+v %v calls %d", pv, err, f.calls["EnsureBudgetYear"])
+	}
+	for _, d := range []string{"2026-03-01", "2030-03-01"} { // before the earliest year, past the current year plus 2
+		q.StartDate, q.EndDate = d, d
+		if pv, err := svc.Preview(ctx, q); err != nil || pv.InScope || f.calls["EnsureBudgetYear"] != 1 {
+			t.Fatalf("%s: %+v %v calls %d", d, pv, err, f.calls["EnsureBudgetYear"])
+		}
+	}
+}

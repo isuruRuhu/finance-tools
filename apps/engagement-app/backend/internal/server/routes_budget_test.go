@@ -73,6 +73,8 @@ func (budgetRouteEntity) BudgetLines(context.Context, int, bool) ([]engagementen
 	return nil, nil
 }
 
+func (budgetRouteEntity) EnsureBudgetYear(context.Context, int) error { return nil }
+
 func (budgetRouteEntity) BudgetLedger(context.Context, string, string, bool) (engagemententity.BudgetLedger, error) {
 	return engagemententity.BudgetLedger{}, nil
 }

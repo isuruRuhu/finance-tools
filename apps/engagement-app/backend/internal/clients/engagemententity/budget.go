@@ -29,6 +29,8 @@ import (
 type BudgetAPI interface {
 	BudgetYears(ctx context.Context) ([]BudgetYear, error)
 	BudgetLines(ctx context.Context, year int, includeRetired bool) ([]BudgetLine, error)
+	// EnsureBudgetYear makes the entity roll a year with no lines over from the latest earlier year.
+	EnsureBudgetYear(ctx context.Context, year int) error
 	CreateBudgetLine(ctx context.Context, in BudgetLineCreate) (BudgetLine, error)
 	UpdateBudgetLine(ctx context.Context, id int, in BudgetLineUpdate) (BudgetLine, error)
 	// RetireBudgetLine soft-retires a line: trips keep it.
@@ -227,6 +229,12 @@ func (c *HTTPClient) BudgetYears(ctx context.Context) ([]BudgetYear, error) {
 		return nil, err
 	}
 	return out.Years, nil
+}
+
+// EnsureBudgetYear calls GET /budgets/lines?year=&ensureYear=true and discards the lines.
+func (c *HTTPClient) EnsureBudgetYear(ctx context.Context, year int) error {
+	var out struct{}
+	return c.rest.Get(ctx, withQuery("/budgets/lines", url.Values{"year": {strconv.Itoa(year)}, "ensureYear": {"true"}}), &out)
 }
 
 // BudgetLines calls GET /budgets/lines.
