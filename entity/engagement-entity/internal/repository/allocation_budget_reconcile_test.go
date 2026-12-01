@@ -113,6 +113,32 @@ func TestReconcile_WithdrawalsAreCappedPerPass(t *testing.T) {
 	m.verify(t)
 }
 
+// The orphan scan stops at its cap, says so, and the next full pass continues after the last row it saw.
+func TestReconcile_TheOrphanScanResumesAfterItsCap(t *testing.T) {
+	withAllocationBudget(t, true)
+	withBudgetsEnabled(t, true)
+	a, m := newAllocationBudgetRepo(t)
+	lim := defaultReconcileLimits
+	lim.page, lim.max = 2, 2
+	a.limitsOverride = &lim
+	m.travel.ExpectQuery(re("FROM budget_year WHERE is_active = 1")).WillReturnRows(sqlmock.NewRows([]string{"s", "e"}))
+	orphanPage(m, [][]driver.Value{{"G1", "Pending", ""}, {"G2", "Pending", ""}}, "G1", "G2")
+	noOpenNoLine(m)
+	out, err := a.Reconcile(ctx(), domain.BudgetReconcileRequest{UpdatedBy: "budget-sweep"})
+	if err != nil || !out.Capped {
+		t.Fatalf("first pass: %+v err = %v", out, err)
+	}
+	m.travel.ExpectQuery(re("FROM budget_year WHERE is_active = 1")).WillReturnRows(sqlmock.NewRows([]string{"s", "e"}))
+	m.travel.ExpectQuery(re("FROM allocation_budget\n\t\t\tWHERE allocation_id > ?")).
+		WithArgs("G2", "NoLine", "Pending", "PendingLeadership", "Approved", 2).
+		WillReturnRows(sqlmock.NewRows([]string{"a", "s", "j"}))
+	noOpenNoLine(m)
+	if out, err = a.Reconcile(ctx(), domain.BudgetReconcileRequest{UpdatedBy: "budget-sweep"}); err != nil || out.Capped {
+		t.Fatalf("second pass: %+v err = %v", out, err)
+	}
+	m.verify(t)
+}
+
 func TestReconcile_TooManyOrphansAbortsTheWithdrawals(t *testing.T) {
 	withAllocationBudget(t, true)
 	withBudgetsEnabled(t, true)

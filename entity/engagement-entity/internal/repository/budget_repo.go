@@ -309,9 +309,28 @@ func (r *budgetRepo) UpdateLine(ctx context.Context, id int, in domain.BudgetLin
 				return err
 			}
 		}
+		if HasBudgetApproval() {
+			// The row is locked by the UPDATE above, so what is read here (locking reads, the latest committed
+			// state) is what this transaction leaves: a line that requires approval keeps an owner, whatever
+			// a concurrent update did. Clearing the last owner while turning approval off passes.
+			var required bool
+			var owners int
+			if err := tx.QueryRowContext(ctx, `SELECT approval_required FROM budget_line WHERE id = ? FOR UPDATE`, id).Scan(&required); err != nil {
+				return fmt.Errorf("budget.UpdateLine approval read: %w", err)
+			}
+			if err := tx.QueryRowContext(ctx, `SELECT COUNT(*) FROM budget_line_holder WHERE line_id = ? FOR UPDATE`, id).Scan(&owners); err != nil {
+				return fmt.Errorf("budget.UpdateLine owners read: %w", err)
+			}
+			if required && owners == 0 {
+				return &apierror.ValidationError{Msg: BudgetApprovalNeedsOwner}
+			}
+		}
 		return t.Record(ctx, tx, budgetAudit(audit.Update, "budget_line", in.UpdatedBy))
 	})
 }
+
+// BudgetApprovalNeedsOwner is the one rule of approval_required: a line that requires approval keeps an owner.
+const BudgetApprovalNeedsOwner = "Add an owner before turning approval on, or turn approval off."
 
 // RetireLine is the soft delete: status Retired. Trips keep the line.
 func (r *budgetRepo) RetireLine(ctx context.Context, id int, actor string) error {

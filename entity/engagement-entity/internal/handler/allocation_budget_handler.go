@@ -155,7 +155,7 @@ func (h *AllocationBudgetHandler) LeadershipApprovers(w http.ResponseWriter, r *
 // SaveLeadershipApprovers handles PUT /budgets/leadership-approvers.
 func (h *AllocationBudgetHandler) SaveLeadershipApprovers(w http.ResponseWriter, r *http.Request) {
 	var req domain.BudgetLeadershipRequest
-	if !decodeRequest(w, r, &req) {
+	if !decodeObject(w, r, &req) {
 		return
 	}
 	resp, err := h.svc.SaveLeadershipApprovers(r.Context(), req)
@@ -165,7 +165,7 @@ func (h *AllocationBudgetHandler) SaveLeadershipApprovers(w http.ResponseWriter,
 // Reconcile handles POST /budgets/reconcile.
 func (h *AllocationBudgetHandler) Reconcile(w http.ResponseWriter, r *http.Request) {
 	var req domain.BudgetReconcileRequest
-	if !decodeRequest(w, r, &req) {
+	if !decodeObject(w, r, &req) {
 		return
 	}
 	resp, err := h.svc.Reconcile(r.Context(), req)

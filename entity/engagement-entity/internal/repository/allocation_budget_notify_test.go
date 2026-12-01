@@ -47,7 +47,7 @@ func TestNotification_DoneAndRelease(t *testing.T) {
 	a, m := newAllocationBudgetRepo(t)
 	claim := domain.BudgetNotificationClaim{ClaimID: "c1", StateKey: "Pending#3"}
 	m.travel.ExpectExec(re("SET notified_key = ?, notified_at = NOW(), notify_claim = NULL")).WithArgs("Pending#3", "A1",
-		"c1").WillReturnResult(sqlmock.NewResult(0, 1))
+		"c1", "Pending#3").WillReturnResult(sqlmock.NewResult(0, 1))
 	m.travel.ExpectExec(re("SET notify_claim = NULL, notify_claim_at = NULL WHERE allocation_id = ? AND notify_claim = ?")).WithArgs("A1", "c1").WillReturnResult(sqlmock.NewResult(0, 1))
 	if err := a.NotificationDone(ctx(), "A1", claim); err != nil {
 		t.Fatal(err)
@@ -63,7 +63,7 @@ func TestNotification_PendingListsUnsentStates(t *testing.T) {
 	withBudgetsEnabled(t, true)
 	a, m := newAllocationBudgetRepo(t)
 	// Read-only: no write is expected, and sqlmock fails on one.
-	m.travel.ExpectQuery(re("COALESCE(notified_key, '') != CONCAT(status, '#', state_seq) OR (status = ? AND job_number IS NOT NULL AND COALESCE(confirm_notified_key, '') != CONCAT(status, '#', state_seq))")).
+	m.travel.ExpectQuery(re("COALESCE(notified_key, '') != CONCAT(status, '#', state_seq) OR (status = ? AND job_number IS NOT NULL AND COALESCE(confirm_notified_key, '') != CONCAT(status, '#', state_seq, ':confirm'))")).
 		WillReturnRows(sqlmock.NewRows(allocationBudgetTestCols).AddRow(abRow("Pending", nil)...))
 	items, err := a.PendingNotifications(ctx(), 50, 60)
 	if err != nil || len(items) != 1 || items[0].StateKey != "Pending#1" || items[0].NotifiedKey != "" {
@@ -91,7 +91,7 @@ func TestNotification_TheConfirmationHasItsOwnMarker(t *testing.T) {
 	m.travel.ExpectExec(re("COALESCE(confirm_notified_key, '') != ?")).
 		WithArgs("c1", "A1", "Approved#3", "Approved#3:confirm", notifyClaimMinutes).WillReturnResult(sqlmock.NewResult(0, 1))
 	m.travel.ExpectExec(re("SET confirm_notified_key = ?, notified_at = NOW(), notify_claim = NULL")).
-		WithArgs("Approved#3:confirm", "A1", "c1").WillReturnResult(sqlmock.NewResult(0, 1))
+		WithArgs("Approved#3:confirm", "A1", "c1", "Approved#3").WillReturnResult(sqlmock.NewResult(0, 1))
 	claim := domain.BudgetNotificationClaim{ClaimID: "c1", StateKey: "Approved#3:confirm"}
 	if ok, err := a.ClaimNotification(ctx(), "A1", claim); err != nil || !ok {
 		t.Fatalf("ok = %v err = %v", ok, err)

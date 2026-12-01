@@ -43,6 +43,9 @@ const notifyClaimMinutes = 10
 
 const stateKeySQL = `CONCAT(status, '#', state_seq)`
 
+// confirmKeySQL is the key the confirmation email of the current state is recorded under (see confirmSuffix).
+const confirmKeySQL = `CONCAT(status, '#', state_seq, ':confirm')`
+
 // confirmSuffix marks the second email of an Approved state, the allocation's confirmation. It is tracked
 // apart (its own notified column) so one failing never makes the other repeat.
 const confirmSuffix = ":confirm"
@@ -66,7 +69,7 @@ func (a *allocationBudgetRepo) markStaleNotified(ctx context.Context) {
 	if from == nil {
 		return
 	}
-	res, err := a.r.travel.ExecContext(ctx, `UPDATE allocation_budget SET notified_key = `+stateKeySQL+`, confirm_notified_key = IF(status = ?, `+stateKeySQL+`, confirm_notified_key), notified_at = NOW()
+	res, err := a.r.travel.ExecContext(ctx, `UPDATE allocation_budget SET notified_key = `+stateKeySQL+`, confirm_notified_key = IF(status = ?, `+confirmKeySQL+`, confirm_notified_key), notified_at = NOW()
 		WHERE notified_key IS NULL AND status IN (`+Placeholders(len(notifiableStatuses))+`) AND created_at < ?`,
 		append(append([]any{domain.AllocationBudgetApproved}, Args(notifiableStatuses)...),
 			from.Format("2006-01-02 15:04:05"))...)
@@ -91,7 +94,7 @@ func (a *allocationBudgetRepo) PendingNotifications(ctx context.Context, limit,
 	graceSeconds int) ([]domain.AllocationBudget, error) {
 	rows, err := a.r.travel.QueryContext(ctx, `SELECT `+allocationBudgetCols+` FROM allocation_budget
 		WHERE status IN (`+Placeholders(len(notifiableStatuses))+`)
-			AND (COALESCE(notified_key, '') != `+stateKeySQL+` OR (status = ? AND job_number IS NOT NULL AND COALESCE(confirm_notified_key, '') != `+stateKeySQL+`))
+			AND (COALESCE(notified_key, '') != `+stateKeySQL+` OR (status = ? AND job_number IS NOT NULL AND COALESCE(confirm_notified_key, '') != `+confirmKeySQL+`))
 			AND (notify_claim IS NULL OR notify_claim_at < DATE_SUB(NOW(), INTERVAL ? MINUTE))
 			AND updated_at < DATE_SUB(NOW(), INTERVAL ? SECOND) ORDER BY updated_at, allocation_id LIMIT ?`,
 		append(append(Args(notifiableStatuses), domain.AllocationBudgetApproved), notifyClaimMinutes, graceSeconds, limit)...)
@@ -131,9 +134,10 @@ func (a *allocationBudgetRepo) ClaimNotification(ctx context.Context, id string,
 // NotificationDone records that the claimed email was sent and frees the claim.
 func (a *allocationBudgetRepo) NotificationDone(ctx context.Context, id string,
 	in domain.BudgetNotificationClaim) error {
-	_, column := splitKey(in.StateKey)
+	state, column := splitKey(in.StateKey)
+	// The state must still be the one the claim was taken for: a claim on Pending#1 never marks Approved#2.
 	if _, err := a.r.travel.ExecContext(ctx, `UPDATE allocation_budget SET `+column+` = ?, notified_at = NOW(), notify_claim = NULL, notify_claim_at = NULL
-		WHERE allocation_id = ? AND notify_claim = ?`, in.StateKey, id, in.ClaimID); err != nil {
+		WHERE allocation_id = ? AND notify_claim = ? AND `+stateKeySQL+` = ?`, in.StateKey, id, in.ClaimID, state); err != nil {
 		return fmt.Errorf("allocationBudget.NotificationDone: %w", err)
 	}
 	return nil

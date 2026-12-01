@@ -301,3 +301,34 @@ func TestBudgetLedger_ExpenseFailureDegrades(t *testing.T) {
 		t.Fatalf("ledger = %+v, err = %v", l, err)
 	}
 }
+
+// A line that requires approval must keep an owner in the state the transaction leaves, read under the lock.
+func TestBudgetUpdateLine_ApprovalKeepsAnOwnerWhateverAConcurrentUpdateDid(t *testing.T) {
+	withBudgetApproval(t, true)
+	r, tm, _ := newBudgetRepo(t, false)
+	for _, c := range []struct {
+		required bool
+		owners   int
+		wantErr  bool
+	}{{true, 0, true}, {true, 1, false}, {false, 0, false}} {
+		tm.ExpectBegin()
+		tm.ExpectExec(re("UPDATE budget_line SET function_name = ?")).WillReturnResult(sqlmock.NewResult(0, 1))
+		tm.ExpectQuery(re("SELECT approval_required FROM budget_line WHERE id = ? FOR UPDATE")).WithArgs(7).
+			WillReturnRows(sqlmock.NewRows([]string{"a"}).AddRow(c.required))
+		tm.ExpectQuery(re("SELECT COUNT(*) FROM budget_line_holder WHERE line_id = ? FOR UPDATE")).WithArgs(7).
+			WillReturnRows(sqlmock.NewRows([]string{"n"}).AddRow(c.owners))
+		if c.wantErr {
+			tm.ExpectRollback()
+		} else {
+			tm.ExpectCommit()
+		}
+		err := r.UpdateLine(context.Background(), 7,
+			domain.BudgetLineUpdateRequest{FunctionName: "Sales", SubFunction: "EU", AmountUSD: 1, Status: "Active"})
+		if (err != nil) != c.wantErr {
+			t.Errorf("required=%v owners=%d: err = %v", c.required, c.owners, err)
+		}
+	}
+	if err := tm.ExpectationsWereMet(); err != nil {
+		t.Fatal(err)
+	}
+}

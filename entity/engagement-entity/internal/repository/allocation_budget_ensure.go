@@ -625,6 +625,15 @@ func (a *allocationBudgetRepo) Decide(ctx context.Context, id string,
 			}
 			out.JobNumber, out.TripCreated = &job, true
 		}
+		// Read in the same transaction, so the answer is the row this decision left (a cancellation that
+		// follows cannot change it, and a failed read cannot hide a trip that was created).
+		rec, err := a.getWith(ctx, tx, id, false)
+		if err != nil {
+			return fmt.Errorf("allocationBudget.Decide read back: %w", err)
+		} else if rec == nil {
+			return errors.New("allocationBudget.Decide read back: the row is gone")
+		}
+		out.Record = *rec
 		return nil
 	})
 	if err != nil {
@@ -640,13 +649,6 @@ func (a *allocationBudgetRepo) Decide(ctx context.Context, id string,
 		}
 		return none, after
 	}
-	rec, err := a.Get(ctx, id)
-	if err != nil {
-		return none, fmt.Errorf("allocationBudget.Decide read back: %w", err)
-	} else if rec == nil {
-		return none, errors.New("allocationBudget.Decide read back: the row is gone")
-	}
-	out.Record = *rec
 	return out, nil
 }
 

@@ -18,6 +18,7 @@
 package handler
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -49,6 +50,22 @@ func decodeRequest[T any](w http.ResponseWriter, r *http.Request, dst *T) bool {
 		return false
 	}
 	return true
+}
+
+// decodeObject is decodeRequest for a body that must be a JSON object: a top-level null would leave the request
+// at its zero value and a mutation would run as if everything were left out.
+func decodeObject[T any](w http.ResponseWriter, r *http.Request, dst *T) bool {
+	body, err := io.ReadAll(http.MaxBytesReader(w, r.Body, maxRequestBodySize))
+	if err != nil {
+		apierror.WriteJSON(w, http.StatusBadRequest, decodeErrMsg(err))
+		return false
+	}
+	if bytes.Equal(bytes.TrimSpace(body), []byte("null")) {
+		apierror.WriteJSON(w, http.StatusBadRequest, "request body must be a JSON object")
+		return false
+	}
+	r.Body = io.NopCloser(bytes.NewReader(body))
+	return decodeRequest(w, r, dst)
 }
 
 func decodeErrMsg(err error) string {

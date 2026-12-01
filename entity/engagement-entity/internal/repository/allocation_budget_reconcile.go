@@ -93,6 +93,7 @@ func (a *allocationBudgetRepo) Reconcile(ctx context.Context,
 			return out, err
 		}
 	}
+	p.attempts = 0 // (c) has its own attempt budget: rows (a) keeps failing on cannot starve the NoLine repairs
 	if err := p.noLine(ctx); err != nil {
 		return out, err
 	}
@@ -111,7 +112,7 @@ type reconcilePass struct {
 	out *domain.BudgetReconcile
 	// ensures is what is left of the cap on CHANGES (an ensure that wrote nothing costs none of it, so
 	// rows that stay as they are, such as NoLine rows whose type still has no line, never starve later
-	// ones); attempts counts every ensure tried, and its own cap bounds a pass's time.
+	// ones); attempts counts every ensure tried in the current phase, and its own cap bounds that phase's time.
 	ensures, attempts int
 	lim               reconcileLimits
 	cursors           *reconcileCursors
@@ -322,6 +323,10 @@ func (p *reconcilePass) orphans(ctx context.Context) error {
 	scope, scopeArgs := p.inScope("allocation_id")
 	var found []orphan
 	last := ""
+	if !p.scopedPass() {
+		last = p.cursors.get("b") // continue where the last full pass stopped
+	}
+	exhausted := false
 	for scanned := 0; scanned < p.lim.max; {
 		rows, err := a.r.travel.QueryContext(ctx, `SELECT allocation_id, status, COALESCE(job_number, '') FROM allocation_budget
 			WHERE allocation_id > ? AND status IN (`+Placeholders(len(statuses))+`)`+scope+` ORDER BY allocation_id LIMIT ?`,
@@ -346,6 +351,7 @@ func (p *reconcilePass) orphans(ctx context.Context) error {
 		}
 		scanned += len(page)
 		if len(page) == 0 {
+			exhausted = true
 			break
 		}
 		ids := make([]string, len(page))
@@ -378,7 +384,17 @@ func (p *reconcilePass) orphans(ctx context.Context) error {
 			}
 		}
 		if len(page) < p.lim.page {
+			exhausted = true
 			break
+		}
+	}
+	if !p.scopedPass() {
+		if exhausted {
+			p.cursors.set("b", "")
+		} else {
+			// The scan cap stopped it: say so, and the next pass continues after the last row seen.
+			p.cursors.set("b", last)
+			p.out.Capped = true
 		}
 	}
 	// An Approved row needs a person only while its trip is really live; one without a live trip is stale and said nothing.

@@ -93,7 +93,7 @@ func budgetHolders(in *[]string) (*[]string, error) {
 }
 
 // budgetApprovalNeedsOwner is the one rule of approval_required.
-const budgetApprovalNeedsOwner = "Add an owner before turning approval on, or turn approval off."
+const budgetApprovalNeedsOwner = repository.BudgetApprovalNeedsOwner
 
 // budgetApprovalOK checks that a line that requires approval keeps an owner.
 func budgetApprovalOK(required bool, owners int) error {

@@ -38,8 +38,8 @@ func TestAllocationBudgetDecide_OwnerApprovalWithinBudgetCreatesTheTrip(t *testi
 			"o@example.com", "A0000000001", "Pending", 7)...).
 		WillReturnResult(sqlmock.NewResult(0, 1))
 	expectTripInsert(m, "o@example.com")
-	m.travel.ExpectCommit()
 	expectAB(m, "Approved", "TRV-2027-02-0001")
+	m.travel.ExpectCommit()
 	out, err := a.Decide(ctx(), "A0000000001", domain.AllocationBudgetDecisionRequest{Stage: "OWNER", Decision: "Approved",
 		BudgetLineID: 7, DecidedBy: "o@example.com"})
 	if err != nil || !out.TripCreated || out.JobNumber == nil || *out.JobNumber != "TRV-2027-02-0001" || out.Record.Status != "Approved" {
@@ -56,8 +56,8 @@ func TestAllocationBudgetDecide_OverBudgetWaitsForLeadership(t *testing.T) {
 		WithArgs(append(append([]driver.Value{"PendingLeadership", true, sqlmock.AnyArg(), "o@example.com"},
 			anyArgs(snapshotArgCount)...), "o@example.com", "A0000000001", "Pending", 7)...).
 		WillReturnResult(sqlmock.NewResult(0, 1))
-	m.travel.ExpectCommit()
 	expectAB(m, "PendingLeadership", nil)
+	m.travel.ExpectCommit()
 	out, err := a.Decide(ctx(), "A0000000001", domain.AllocationBudgetDecisionRequest{Stage: "OWNER", Decision: "Approved",
 		BudgetLineID: 7, DecidedBy: "o@example.com", OverBudget: true, Breakdown: &domain.BudgetBreakdown{OverBudget: true}})
 	if err != nil || out.TripCreated || out.JobNumber != nil || out.Record.Status != "PendingLeadership" {
@@ -75,8 +75,8 @@ func TestAllocationBudgetDecide_LeadershipApprovalCreatesTheTrip(t *testing.T) {
 			"l@example.com", "A0000000001", "PendingLeadership", 7)...).
 		WillReturnResult(sqlmock.NewResult(0, 1))
 	expectTripInsert(m, "l@example.com")
-	m.travel.ExpectCommit()
 	expectAB(m, "Approved", "TRV-2027-02-0001")
+	m.travel.ExpectCommit()
 	out, err := a.Decide(ctx(), "A0000000001",
 		domain.AllocationBudgetDecisionRequest{Stage: "LEADERSHIP", Decision: "Approved",
 			BudgetLineID: 7, DecidedBy: "l@example.com"})
@@ -96,8 +96,8 @@ func TestAllocationBudgetDecide_RejectionCreatesNoTrip(t *testing.T) {
 		WithArgs("Rejected", false, nil, "l@example.com", "l@example.com", "LEADERSHIP", "Not now", "A0000000001",
 			"PendingLeadership", 7).
 		WillReturnResult(sqlmock.NewResult(0, 1))
-	m.travel.ExpectCommit()
 	expectAB(m, "Rejected", nil)
+	m.travel.ExpectCommit()
 	out, err := a.Decide(ctx(), "A0000000001",
 		domain.AllocationBudgetDecisionRequest{Stage: "LEADERSHIP", Decision: "Rejected",
 			BudgetLineID: 7, DecidedBy: "l@example.com", Reason: &why})
@@ -208,8 +208,8 @@ func TestAllocationBudgetDecide_RenamedDisplayFieldsDoNotBlockTheApproval(t *tes
 	expectApprovalChecks(m)
 	m.travel.ExpectExec(re("UPDATE allocation_budget SET status = ?, state_seq = state_seq + 1, over_budget = ?")).WillReturnResult(sqlmock.NewResult(0, 1))
 	expectTripInsert(m, "o@example.com")
-	m.travel.ExpectCommit()
 	expectAB(m, "Approved", "TRV-2027-02-0001")
+	m.travel.ExpectCommit()
 	out, err := a.Decide(ctx(), "A0000000001",
 		domain.AllocationBudgetDecisionRequest{Stage: "OWNER", Decision: "Approved", BudgetLineID: 7,
 			DecidedBy: "o@example.com"})
@@ -326,9 +326,9 @@ func TestAllocationBudgetDecide_TheTravellerAndTheSamePersonMayDecide(t *testing
 		expectApprovalChecks(m)
 		m.travel.ExpectExec(re("UPDATE allocation_budget SET status = ?, state_seq = state_seq + 1, over_budget = ?")).WillReturnResult(sqlmock.NewResult(0, 1))
 		expectTripInsert(m, c.by)
-		m.travel.ExpectCommit()
 		m.travel.ExpectQuery(re("FROM allocation_budget WHERE allocation_id = ?")).
 			WillReturnRows(sqlmock.NewRows(allocationBudgetTestCols).AddRow(abRow("Approved", "TRV-2027-02-0001")...))
+		m.travel.ExpectCommit()
 		out, err := a.Decide(ctx(), "A0000000001",
 			domain.AllocationBudgetDecisionRequest{Stage: c.stage, Decision: "Approved", BudgetLineID: 7, DecidedBy: c.by})
 		if err != nil || !out.TripCreated {
@@ -412,9 +412,9 @@ func TestAllocationBudgetDecide_TheEntityTrustsTheCallersOverBudgetFlagOnly(t *t
 		if c.wantTrip {
 			expectTripInsert(m, "o@example.com")
 		}
-		m.travel.ExpectCommit()
 		m.travel.ExpectQuery(re("FROM allocation_budget WHERE allocation_id = ?")).
 			WillReturnRows(sqlmock.NewRows(allocationBudgetTestCols).AddRow(abRow(c.wantStatus, nil)...))
+		m.travel.ExpectCommit()
 		out, err := a.Decide(ctx(), "A0000000001",
 			domain.AllocationBudgetDecisionRequest{Stage: "OWNER", Decision: "Approved", BudgetLineID: 7,
 				DecidedBy: "o@example.com", OverBudget: c.over, Breakdown: &domain.BudgetBreakdown{OverBudget: true}})
