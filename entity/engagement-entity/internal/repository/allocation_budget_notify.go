@@ -90,13 +90,15 @@ func (a *allocationBudgetRepo) markStaleNotified(ctx context.Context) {
 }
 
 // PendingNotifications lists the rows whose current state is unsent and unclaimed, without writing anything.
+// Oldest attempt first: a release after a failed send keeps the time of the attempt (notify_claim_at), so a row
+// that keeps failing goes behind the others instead of holding the front of every batch.
 func (a *allocationBudgetRepo) PendingNotifications(ctx context.Context, limit,
 	graceSeconds int) ([]domain.AllocationBudget, error) {
 	rows, err := a.r.travel.QueryContext(ctx, `SELECT `+allocationBudgetCols+` FROM allocation_budget
 		WHERE status IN (`+Placeholders(len(notifiableStatuses))+`)
 			AND (COALESCE(notified_key, '') != `+stateKeySQL+` OR (status = ? AND job_number IS NOT NULL AND COALESCE(confirm_notified_key, '') != `+confirmKeySQL+`))
 			AND (notify_claim IS NULL OR notify_claim_at < DATE_SUB(NOW(), INTERVAL ? MINUTE))
-			AND updated_at < DATE_SUB(NOW(), INTERVAL ? SECOND) ORDER BY updated_at, allocation_id LIMIT ?`,
+			AND updated_at < DATE_SUB(NOW(), INTERVAL ? SECOND) ORDER BY COALESCE(notify_claim_at, updated_at), allocation_id LIMIT ?`,
 		append(append(Args(notifiableStatuses), domain.AllocationBudgetApproved), notifyClaimMinutes, graceSeconds, limit)...)
 	if err != nil {
 		return nil, fmt.Errorf("allocationBudget.PendingNotifications: %w", err)
@@ -143,10 +145,11 @@ func (a *allocationBudgetRepo) NotificationDone(ctx context.Context, id string,
 	return nil
 }
 
-// ReleaseNotification gives a claim up after a failed send so a later pass retries.
+// ReleaseNotification gives a claim up after a failed send so a later pass retries. The attempt time stays, so the
+// row queues behind the others (see PendingNotifications).
 func (a *allocationBudgetRepo) ReleaseNotification(ctx context.Context, id string,
 	in domain.BudgetNotificationClaim) error {
-	if _, err := a.r.travel.ExecContext(ctx, `UPDATE allocation_budget SET notify_claim = NULL, notify_claim_at = NULL
+	if _, err := a.r.travel.ExecContext(ctx, `UPDATE allocation_budget SET notify_claim = NULL
 		WHERE allocation_id = ? AND notify_claim = ?`, id, in.ClaimID); err != nil {
 		return fmt.Errorf("allocationBudget.ReleaseNotification: %w", err)
 	}

@@ -48,7 +48,7 @@ func TestNotification_DoneAndRelease(t *testing.T) {
 	claim := domain.BudgetNotificationClaim{ClaimID: "c1", StateKey: "Pending#3"}
 	m.travel.ExpectExec(re("SET notified_key = ?, notified_at = NOW(), notify_claim = NULL")).WithArgs("Pending#3", "A1",
 		"c1", "Pending#3").WillReturnResult(sqlmock.NewResult(0, 1))
-	m.travel.ExpectExec(re("SET notify_claim = NULL, notify_claim_at = NULL WHERE allocation_id = ? AND notify_claim = ?")).WithArgs("A1", "c1").WillReturnResult(sqlmock.NewResult(0, 1))
+	m.travel.ExpectExec(re("SET notify_claim = NULL WHERE allocation_id = ? AND notify_claim = ?")).WithArgs("A1", "c1").WillReturnResult(sqlmock.NewResult(0, 1))
 	if err := a.NotificationDone(ctx(), "A1", claim); err != nil {
 		t.Fatal(err)
 	}
@@ -69,6 +69,25 @@ func TestNotification_PendingListsUnsentStates(t *testing.T) {
 	if err != nil || len(items) != 1 || items[0].StateKey != "Pending#1" || items[0].NotifiedKey != "" {
 		t.Fatalf("items = %+v err = %v", items, err)
 	}
+}
+
+// A row whose send keeps failing is released with its attempt time kept, and the list is oldest attempt first, so
+// it queues behind the others instead of holding the front of every batch.
+func TestNotification_AFailingRowQueuesBehindTheOthers(t *testing.T) {
+	withAllocationBudget(t, true)
+	withBudgetsEnabled(t, true)
+	a, m := newAllocationBudgetRepo(t)
+	m.travel.ExpectQuery(re("ORDER BY COALESCE(notify_claim_at, updated_at), allocation_id LIMIT ?")).
+		WillReturnRows(sqlmock.NewRows(allocationBudgetTestCols))
+	if _, err := a.PendingNotifications(ctx(), 50, 60); err != nil {
+		t.Fatal(err)
+	}
+	m.travel.ExpectExec(re("UPDATE allocation_budget SET notify_claim = NULL WHERE allocation_id = ? AND notify_claim = ?")).
+		WithArgs("A1", "c1").WillReturnResult(sqlmock.NewResult(0, 1))
+	if err := a.ReleaseNotification(ctx(), "A1", domain.BudgetNotificationClaim{ClaimID: "c1", StateKey: "Pending#1"}); err != nil {
+		t.Fatal(err)
+	}
+	m.verify(t)
 }
 
 func TestAllocationBudget_StateKeyAndNotifiedKey(t *testing.T) {

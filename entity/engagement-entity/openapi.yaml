@@ -3153,7 +3153,7 @@ paths:
       tags:
       - Budgets
       summary: States whose email nobody sent
-      description: Read-only. Rows whose current state is not the notified one, has no live claim (older than 10 minutes counts as none) and has been in that state for at least a minute.
+      description: 'Read-only. Rows whose current state is not the notified one, has no live claim (older than 10 minutes counts as none) and has been in that state for at least a minute. Oldest attempt first: a row whose send failed keeps the attempt time on release, so it queues behind the others.'
       operationId: budgetNotificationsPending
       parameters:
       - { name: limit, in: query, schema: { type: integer, default: 50, maximum: 200 } }
