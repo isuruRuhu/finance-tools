@@ -115,6 +115,8 @@ type BudgetConfig struct {
 	// LineRecipients (BUDGET_LINE_RECIPIENTS, comma separated) get the "needs
 	// a budget line" email. Empty sends none.
 	LineRecipients []string
+	// DocsURL (BUDGET_DOCS_URL, optional, https) is the guide the webapp links to from the budget screens.
+	DocsURL string
 	// CacheTTL (BUDGETS_CACHE_TTL, default 10m, 0 turns it off) is how long a
 	// pod keeps the budget summary and the budget reference data.
 	CacheTTL time.Duration
@@ -361,6 +363,7 @@ func Load() (*Config, error) {
 		AccessRequestEmail:  strings.TrimSpace(getEnvOrDefault("ACCESS_REQUEST_EMAIL", DefaultAccessRequestEmail)),
 		DashboardCacheTTL:   cacheTTL,
 		Budgets: BudgetConfig{Enabled: budgetsEnabled, LineRecipients: getList("BUDGET_LINE_RECIPIENTS"),
+			DocsURL:         strings.TrimSpace(os.Getenv("BUDGET_DOCS_URL")),
 			CacheTTL:        budgetsTTL,
 			ExpenseOptional: expenseOptional},
 	}, nil
@@ -452,6 +455,11 @@ func (c *Config) Validate() error {
 	for _, r := range c.Budgets.LineRecipients {
 		if !strings.Contains(r, "@") || strings.ContainsAny(r, " \t\r\n<>;") {
 			errs = append(errs, fmt.Errorf("BUDGET_LINE_RECIPIENTS: %q is not an email address", r))
+		}
+	}
+	if c.Budgets.DocsURL != "" {
+		if err := requireHTTPS("BUDGET_DOCS_URL", c.Budgets.DocsURL); err != nil {
+			errs = append(errs, err)
 		}
 	}
 	if c.AccessRequestEmail != "" {

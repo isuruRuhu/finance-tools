@@ -631,7 +631,7 @@ func (s *BudgetService) DecideAllocation(ctx context.Context, p domain.Perms, al
 			return none, lerr
 		}
 		if len(leaders) == 0 {
-			return none, budgetBad("This trip needs leadership approval because the line has nothing left, and no leadership approver is set. Ask a super admin to set them.")
+			return none, budgetBad("This trip needs leadership approval because the line has nothing left, and no leadership approver is set yet. Contact the Travel Team.")
 		}
 		d.OverBudget = true
 	}

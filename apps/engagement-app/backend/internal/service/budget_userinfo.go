@@ -43,7 +43,7 @@ func (s *BudgetService) UserInfoBudgets(ctx context.Context) *domain.BudgetsInfo
 		return nil
 	}
 	return &domain.BudgetsInfo{Enabled: true, Enforcing: !s.now().Before(*from),
-		EffectiveFrom: from.UTC().Format(time.RFC3339)}
+		EffectiveFrom: from.UTC().Format(time.RFC3339), DocsURL: s.opts.DocsURL}
 }
 
 // LinesRequired says whether an allocation type must have a line now: only while the entity is applying budgets,

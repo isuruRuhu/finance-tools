@@ -50,7 +50,9 @@ type BudgetEntityAPI interface {
 type BudgetOptions struct {
 	// LineRecipients get the "needs a budget line" email.
 	LineRecipients []string
-	AppBaseURL     string
+	// DocsURL is the budget guide the webapp links to. Empty shows no link.
+	DocsURL    string
+	AppBaseURL string
 	// TravelGroup and AllocationsGroup are the Travel Team and allocations team
 	// addresses copied on a budget decision (the allocation email's groups).
 	TravelGroup      string

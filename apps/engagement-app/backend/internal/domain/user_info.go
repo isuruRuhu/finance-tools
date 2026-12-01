@@ -92,4 +92,6 @@ type BudgetsInfo struct {
 	Enabled       bool   `json:"enabled"`
 	Enforcing     bool   `json:"enforcing"`
 	EffectiveFrom string `json:"effectiveFrom"`
+	// DocsURL is the budget guide (BUDGET_DOCS_URL), left out when not set.
+	DocsURL string `json:"docsUrl,omitempty"`
 }

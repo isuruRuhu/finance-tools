@@ -632,13 +632,13 @@ func TestUserInfoBudgets_FollowsTheEntityAndTheClock(t *testing.T) {
 	f.goLive = "2027-01-01T00:00:00Z"
 	now := beforeGoLive
 	bs := NewBudgetService(f, nil, &allocFakeSender{}, NewRateCache(nil, func() time.Time { return now }),
-		BudgetOptions{Now: func() time.Time { return now }})
+		BudgetOptions{DocsURL: "https://docs.example/budgets", Now: func() time.Time { return now }})
 	if bs.UserInfoBudgets(ctx) != nil {
 		t.Fatal("unknown state: the object must be left out")
 	}
 	bs.Sweep(ctx) // the first read of the entity's state
 	b := bs.UserInfoBudgets(ctx)
-	if b == nil || !b.Enabled || b.Enforcing || b.EffectiveFrom != "2027-01-01T00:00:00Z" {
+	if b == nil || !b.Enabled || b.Enforcing || b.EffectiveFrom != "2027-01-01T00:00:00Z" || b.DocsURL != "https://docs.example/budgets" {
 		t.Fatalf("before go-live: %+v", b)
 	}
 	now = afterGoLive // no new read: the clock alone flips it

@@ -99,7 +99,7 @@ func (s *BudgetService) readiness(ctx context.Context) (domain.BudgetReadiness, 
 		}
 		sort.Strings(noOwner)
 		add("lines_without_owner", len(noOwner), len(noOwner) == 0,
-			fmt.Sprintf("%d line(s) require approval but have no owner: only super admins of both apps can decide them.",
+			fmt.Sprintf("%d line(s) require approval but have no owner. Add an owner to each.",
 				len(noOwner)), firstN(noOwner))
 	}
 	leaders, err := s.entity.LeadershipApprovers(ctx)

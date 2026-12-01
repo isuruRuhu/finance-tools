@@ -42,7 +42,7 @@ func newBudgets(a *area) *service.BudgetService {
 		return nil
 	}
 	return service.NewBudgetService(entity, a.HR, a.Email, a.Rates, service.BudgetOptions{
-		LineRecipients: a.Budgets.LineRecipients, AppBaseURL: a.Recipients.AppBaseURL,
+		LineRecipients: a.Budgets.LineRecipients, DocsURL: a.Budgets.DocsURL, AppBaseURL: a.Recipients.AppBaseURL,
 		TravelGroup: a.Recipients.TravelGroup, AllocationsGroup: a.Recipients.AllocationsGroup, CacheTTL: a.Budgets.CacheTTL, ExpenseOptional: a.Budgets.ExpenseOptional, Now: a.Now})
 }
 

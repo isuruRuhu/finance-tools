@@ -234,7 +234,7 @@ func BudgetApprovalNeededMessage(s BudgetApprovalSettings, t BudgetApprovalTrip)
 	if t.AfterRejection {
 		subject = "[Engagement App] Budget Approval Needed: line changed after rejection " + tripName(t.TravellerName,
 			t.Country)
-		desc = "A super admin set the " + t.Line + " budget line after the budget of " + t.PreviousLine + " was rejected."
+		desc = "The budget line was changed to " + t.Line + " after the budget of " + t.PreviousLine + " was rejected."
 		if t.RejectionReason != "" {
 			desc += " The reason was: " + t.RejectionReason + "."
 		}

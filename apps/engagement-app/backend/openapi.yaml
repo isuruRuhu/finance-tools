@@ -3188,6 +3188,7 @@ components:
             enabled: { type: boolean, description: Always true when the object is present. }
             enforcing: { type: boolean, description: 'The clock is at or after effectiveFrom: allocations are now held for budget approval. Computed at each request, so it flips exactly at the instant.' }
             effectiveFrom: { type: string, format: date-time, description: 'The go-live instant (RFC 3339, the entity setting, 2027-01-01T00:00:00Z by default).' }
+            docsUrl: { type: string, format: uri, description: 'The budget guide to link to (BUDGET_DOCS_URL). Absent when not set.' }
         budgetOwner:
           type: boolean
           description: >-
