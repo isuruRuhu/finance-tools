@@ -207,24 +207,28 @@ type EngagementCreateRequest struct {
 // fields sent are changed. FundingSources replace the existing rows when
 // non-empty.
 type EngagementUpdateRequest struct {
-	AllocationTypeID *int                      `json:"allocationTypeId"`
-	EngagementCode   *string                   `json:"engagementCode"`
-	EngagementScope  *string                   `json:"engagementScope"`
-	EngagementNature *string                   `json:"engagementNature"`
-	Comment          *string                   `json:"comment"`
-	StartDate        *string                   `json:"startDate"`
-	EndDate          *string                   `json:"endDate"`
-	EngagementStatus *string                   `json:"engagementStatus"`
-	RequestStatus    *string                   `json:"requestStatus"`
-	Country          *string                   `json:"country"`
-	CustomerContact  *string                   `json:"customerContact"`
-	Address          *string                   `json:"address"`
-	Description      *string                   `json:"description"`
-	ProjectName      *string                   `json:"projectName"`
-	CampaignID       *string                   `json:"campaignId"`
-	TentativeDates   *bool                     `json:"tentativeDates"`
-	FundingSources   []EngagementFundingSource `json:"fundingSources"`
-	UpdatedBy        string                    `json:"updatedBy"`
+	AllocationTypeID *int    `json:"allocationTypeId"`
+	EngagementCode   *string `json:"engagementCode"`
+	EngagementScope  *string `json:"engagementScope"`
+	EngagementNature *string `json:"engagementNature"`
+	Comment          *string `json:"comment"`
+	StartDate        *string `json:"startDate"`
+	EndDate          *string `json:"endDate"`
+	EngagementStatus *string `json:"engagementStatus"`
+	RequestStatus    *string `json:"requestStatus"`
+	Country          *string `json:"country"`
+	CustomerContact  *string `json:"customerContact"`
+	Address          *string `json:"address"`
+	Description      *string `json:"description"`
+	ProjectName      *string `json:"projectName"`
+	CampaignID       *string `json:"campaignId"`
+	// CampaignIDWas, sent with CampaignID, is the campaign_id the caller read
+	// ("" for none). The campaign is written only while the stored one still
+	// is that, so two concurrent edits cannot both set it (409 otherwise).
+	CampaignIDWas  *string                   `json:"campaignIdWas"`
+	TentativeDates *bool                     `json:"tentativeDates"`
+	FundingSources []EngagementFundingSource `json:"fundingSources"`
+	UpdatedBy      string                    `json:"updatedBy"`
 }
 
 // EngagementUpdateResponse is returned by PATCH /engagements/{id}.

@@ -121,6 +121,13 @@ func TestEngagementGet_IDFormatAndNotFound(t *testing.T) {
 	if !errors.As(err, &nf) {
 		t.Fatalf("err = %v", err)
 	}
+	// The campaign was changed by someone else meanwhile: 409, not a silent overwrite.
+	_, err = NewEngagementService(&engagementFakeRepo{updateErr: repository.ErrEngagementCampaignChanged}, nil).
+		Update(context.Background(), "E1", domain.EngagementUpdateRequest{UpdatedBy: "me"})
+	var ce *apierror.ConflictError
+	if !errors.As(err, &ce) {
+		t.Fatalf("campaign changed: err = %v", err)
+	}
 }
 
 func engagementValidCreate() domain.EngagementCreateRequest {

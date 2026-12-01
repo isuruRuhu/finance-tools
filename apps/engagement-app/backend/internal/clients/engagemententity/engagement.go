@@ -267,24 +267,27 @@ type EngagementCreateInput struct {
 // EngagementUpdateInput is the body of PATCH /engagements/{id}: only the
 // fields set are changed.
 type EngagementUpdateInput struct {
-	AllocationTypeID *int                   `json:"allocationTypeId,omitempty"`
-	EngagementCode   *string                `json:"engagementCode,omitempty"`
-	EngagementScope  *string                `json:"engagementScope,omitempty"`
-	EngagementNature *string                `json:"engagementNature,omitempty"`
-	Comment          *string                `json:"comment,omitempty"`
-	StartDate        *string                `json:"startDate,omitempty"`
-	EndDate          *string                `json:"endDate,omitempty"`
-	EngagementStatus *string                `json:"engagementStatus,omitempty"`
-	RequestStatus    *string                `json:"requestStatus,omitempty"`
-	Country          *string                `json:"country,omitempty"`
-	CustomerContact  *string                `json:"customerContact,omitempty"`
-	Address          *string                `json:"address,omitempty"`
-	Description      *string                `json:"description,omitempty"`
-	ProjectName      *string                `json:"projectName,omitempty"`
-	CampaignID       *string                `json:"campaignId,omitempty"`
-	TentativeDates   *bool                  `json:"tentativeDates,omitempty"`
-	FundingSources   []EngagementFundingRow `json:"fundingSources,omitempty"`
-	UpdatedBy        string                 `json:"updatedBy"`
+	AllocationTypeID *int    `json:"allocationTypeId,omitempty"`
+	EngagementCode   *string `json:"engagementCode,omitempty"`
+	EngagementScope  *string `json:"engagementScope,omitempty"`
+	EngagementNature *string `json:"engagementNature,omitempty"`
+	Comment          *string `json:"comment,omitempty"`
+	StartDate        *string `json:"startDate,omitempty"`
+	EndDate          *string `json:"endDate,omitempty"`
+	EngagementStatus *string `json:"engagementStatus,omitempty"`
+	RequestStatus    *string `json:"requestStatus,omitempty"`
+	Country          *string `json:"country,omitempty"`
+	CustomerContact  *string `json:"customerContact,omitempty"`
+	Address          *string `json:"address,omitempty"`
+	Description      *string `json:"description,omitempty"`
+	ProjectName      *string `json:"projectName,omitempty"`
+	CampaignID       *string `json:"campaignId,omitempty"`
+	// CampaignIDWas is the campaign_id read before setting CampaignID ("" for
+	// none); the entity refuses (409) when the stored one has changed since.
+	CampaignIDWas  *string                `json:"campaignIdWas,omitempty"`
+	TentativeDates *bool                  `json:"tentativeDates,omitempty"`
+	FundingSources []EngagementFundingRow `json:"fundingSources,omitempty"`
+	UpdatedBy      string                 `json:"updatedBy"`
 }
 
 // EngagementUpdateResult is PATCH /engagements/{id}.

@@ -1284,7 +1284,8 @@ func (s *engagementService) Update(ctx context.Context, p domain.Perms, id strin
 				return domain.EngagementDetail{}, err
 			}
 			id := camp.ID
-			u.CampaignID, changed = &id, true
+			// The entity writes it only while the stored campaign is still cur, so a concurrent edit cannot be overwritten.
+			u.CampaignID, u.CampaignIDWas, changed = &id, &cur, true
 		}
 	}
 

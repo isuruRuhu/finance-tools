@@ -31,6 +31,10 @@ import (
 // ErrEngagementNotFound is returned when no engagement has the id.
 var ErrEngagementNotFound = errors.New("engagement not found")
 
+// ErrEngagementCampaignChanged is returned when an update guarded by
+// CampaignIDWas finds another campaign stored: someone else changed it.
+var ErrEngagementCampaignChanged = errors.New("engagement campaign changed")
+
 // ErrEngagementAllocationTypeNotFound is returned by EngagementTypeOf for an
 // unknown allocation type id.
 var ErrEngagementAllocationTypeNotFound = errors.New("allocation type not found")
@@ -614,17 +618,34 @@ func (r *engagementRepo) Update(ctx context.Context, id string, req domain.Engag
 		}
 	}
 	set, args := engagementSet(req)
+	where, whereArgs := `id = ?`, []any{id}
+	// The campaign is checked in the statement that writes it (compare-and-set).
+	guarded := req.CampaignID != nil && req.CampaignIDWas != nil && HasEngagementCampaignColumn()
+	if guarded {
+		where += ` AND COALESCE(campaign_id, '') = ?`
+		whereArgs = append(whereArgs, *req.CampaignIDWas)
+	}
 	err := WithTx(ctx, r.alloc, func(tx *sql.Tx) error {
 		t, err := audit.Track(ctx, tx, "engagement", "id", `id = ?`, id)
 		if err != nil {
 			return err
 		}
-		res, err := tx.ExecContext(ctx, `UPDATE engagement SET `+set+` WHERE id = ?`, append(args, id)...)
+		res, err := tx.ExecContext(ctx, `UPDATE engagement SET `+set+` WHERE `+where, append(args, whereArgs...)...)
 		if err != nil {
 			return fmt.Errorf("engagement.Update: %w", err)
 		}
 		if n, err := res.RowsAffected(); err == nil && n == 0 {
-			return ErrEngagementNotFound
+			if !guarded {
+				return ErrEngagementNotFound
+			}
+			var one int
+			switch err := tx.QueryRowContext(ctx, `SELECT 1 FROM engagement WHERE id = ?`, id).Scan(&one); {
+			case errors.Is(err, sql.ErrNoRows):
+				return ErrEngagementNotFound
+			case err != nil:
+				return fmt.Errorf("engagement.Update exists: %w", err)
+			}
+			return ErrEngagementCampaignChanged
 		}
 		if len(req.FundingSources) > 0 {
 			if _, err := tx.ExecContext(ctx, `DELETE FROM engagement_funding_source WHERE engagement_id = ?`, id); err != nil {

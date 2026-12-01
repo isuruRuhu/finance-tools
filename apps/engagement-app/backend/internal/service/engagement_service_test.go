@@ -740,8 +740,9 @@ func TestEngagementUpdate_CampaignAfterNotCampaignRelated(t *testing.T) {
 	if _, err := svc.Update(ctx, admin, "EV1", domain.EngagementUpdate{CampaignID: &campaign}); err != nil {
 		t.Fatal(err)
 	}
-	if u := entity.lastUpdate(); u.CampaignID == nil || *u.CampaignID != campaign {
-		t.Errorf("campaign after not campaign related = %+v", u.CampaignID)
+	// The entity writes it only while NON_CAMPAIGN is still stored (compare-and-set).
+	if u := entity.lastUpdate(); u.CampaignID == nil || *u.CampaignID != campaign || u.CampaignIDWas == nil || *u.CampaignIDWas != domain.CampaignNoneID {
+		t.Errorf("campaign after not campaign related = %v, was %v", u.CampaignID, u.CampaignIDWas)
 	}
 	none := domain.CampaignNoneID
 	var ve *apierror.ValidationError

@@ -244,6 +244,42 @@ func TestEngagementUpdate_NoRowIsNotFound(t *testing.T) {
 	}
 }
 
+// A campaign set with CampaignIDWas is written only while the stored one is still that one: no row
+// matched means someone else changed it (or, with no such engagement, not found).
+func TestEngagementUpdate_CampaignCompareAndSet(t *testing.T) {
+	update := re(`UPDATE engagement SET updated_by = ?, campaign_id = ? WHERE id = ? AND COALESCE(campaign_id, '') = ?`)
+	req := domain.EngagementUpdateRequest{UpdatedBy: "x", CampaignID: engagementPtr("701A"), CampaignIDWas: engagementPtr("NON_CAMPAIGN")}
+
+	mock, _, repo := engagementMocks(t)
+	mock.ExpectBegin()
+	mock.ExpectExec(update).WithArgs("x", "701A", "EV1", "NON_CAMPAIGN").WillReturnResult(sqlmock.NewResult(0, 1))
+	mock.ExpectCommit()
+	if _, err := repo.Update(context.Background(), "EV1", req); err != nil {
+		t.Fatalf("still NON_CAMPAIGN: %v", err)
+	}
+
+	mock, _, repo = engagementMocks(t)
+	mock.ExpectBegin()
+	mock.ExpectExec(update).WillReturnResult(sqlmock.NewResult(0, 0))
+	mock.ExpectQuery(re(`SELECT 1 FROM engagement WHERE id = ?`)).WithArgs("EV1").WillReturnRows(sqlmock.NewRows([]string{"1"}).AddRow(1))
+	mock.ExpectRollback()
+	if _, err := repo.Update(context.Background(), "EV1", req); !errors.Is(err, ErrEngagementCampaignChanged) {
+		t.Fatalf("changed meanwhile: err = %v", err)
+	}
+
+	mock, _, repo = engagementMocks(t)
+	mock.ExpectBegin()
+	mock.ExpectExec(update).WillReturnResult(sqlmock.NewResult(0, 0))
+	mock.ExpectQuery(re(`SELECT 1 FROM engagement WHERE id = ?`)).WithArgs("EV9").WillReturnRows(sqlmock.NewRows([]string{"1"}))
+	mock.ExpectRollback()
+	if _, err := repo.Update(context.Background(), "EV9", req); !errors.Is(err, ErrEngagementNotFound) {
+		t.Fatalf("no such engagement: err = %v", err)
+	}
+	if err := mock.ExpectationsWereMet(); err != nil {
+		t.Error(err)
+	}
+}
+
 var engagementAllocCols = []string{"id", "email", "allocation_type", "start", "end", "comment", "clearance", "travel",
 	"added_by", "added_date", "recurring", "start_time", "end_time", "tz", "status"}
 
