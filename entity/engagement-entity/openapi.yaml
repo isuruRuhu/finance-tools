@@ -707,7 +707,7 @@ paths:
               schema:
                 $ref: '#/components/schemas/AllocationSearchResponse'
         '400':
-          description: A bad parameter, or a Budget filter that matches more than 5000 allocations (narrow the search with another filter)
+          description: 'A bad parameter, or a Budget filter that matches more than 5000 allocations (choose fewer budget states; the look-up of budget ids is capped before the other filters apply, so they do not narrow it)'
           content:
             application/json:
               schema:
@@ -2783,6 +2783,12 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/ErrorResponse'
+        '409':
+          description: The line cannot be retired while requests (Pending or PendingLeadership) wait for a decision on it; the message says how many. Decide them first.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
         '503':
           description: The budget tables do not exist yet (run Resources/travelapp_table_update_v1.2.0.sql)
           content:
@@ -2811,6 +2817,12 @@ paths:
           $ref: '#/components/responses/BadRequest'
         '404':
           description: Not found
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '409':
+          description: The line cannot be retired while requests (Pending or PendingLeadership) wait for a decision on it; the message says how many. Decide them first.
           content:
             application/json:
               schema:
@@ -2954,7 +2966,7 @@ paths:
               schema:
                 $ref: '#/components/schemas/ErrorResponse'
         '503':
-          description: The allocation budget tables do not exist yet (run Resources/travelapp_table_update_v1.2.3.sql). The budget tables of v1.2.0 missing answer 503 with a message that starts with the stable code budget_tables_missing, the only 503 a caller may read as not installed.
+          description: The allocation budget tables do not exist yet (run Resources/travelapp_table_update_v1.2.3.sql). The budget tables of v1.2.0 missing answer 503 with a human message and the body field reason "budget_tables_missing", the only 503 a caller may read as not installed.
           content:
             application/json:
               schema:
@@ -3029,7 +3041,7 @@ paths:
               schema:
                 $ref: '#/components/schemas/ErrorResponse'
         '409':
-          description: The allocation is not waiting for that decision (decided already, line changed), it changed after the decision was asked for (fingerprint of traveller, dates, engagement, destination and allocation type differs), or it no longer qualifies for a trip and was Withdrawn
+          description: The allocation is not waiting for that decision (decided already, line changed), it changed after the decision was asked for (fingerprint of traveller, dates, engagement, destination and allocation type differs), or it no longer qualifies for a trip and was Withdrawn, or the request's stateKey is not the row's current one ("This allocation changed. Review it again.")
           content:
             application/json:
               schema:
@@ -6669,15 +6681,6 @@ components:
         budgetLineId:
           type: integer
           nullable: true
-        suggestedLineId:
-          type: integer
-          nullable: true
-        suggestionSource:
-          type: string
-          nullable: true
-        chosenBy:
-          type: string
-          nullable: true
         rateDate:
           type: string
           format: date
@@ -6867,6 +6870,9 @@ components:
         overBudget:
           type: boolean
           description: OWNER approval only. True sends the allocation to leadership instead of creating the trip.
+        stateKey:
+          type: string
+          description: Optional. The stateKey of the row the approver was shown (from the allocation budget record). When present and different from the row's current stateKey the decision is refused with 409 and nothing changes. Absent means no check.
         breakdown:
           nullable: true
           allOf:
@@ -6919,6 +6925,7 @@ components:
           type: integer
         allocationIds:
           type: array
+          description: Limits the pass to these allocations. Absent means every allocation; an empty list means none (nothing is done).
           items:
             type: string
         dryRun:

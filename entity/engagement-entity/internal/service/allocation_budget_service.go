@@ -23,6 +23,7 @@ import (
 	"net/mail"
 	"sort"
 	"strings"
+	"time"
 
 	"github.com/wso2-open-operations/finance-tools/entity/engagement-entity/internal/domain"
 	"github.com/wso2-open-operations/finance-tools/entity/engagement-entity/internal/repository"
@@ -219,6 +220,10 @@ func (s *allocationBudgetService) Reconcile(ctx context.Context,
 	if in.AllocationTypeID < 0 {
 		return domain.BudgetReconcile{}, budgetBad("allocationTypeId must be 0 or more.")
 	}
+	if in.AllocationIDs != nil && len(in.AllocationIDs) == 0 {
+		// An explicit empty list names nothing: it is not "everything".
+		return domain.BudgetReconcile{Results: []domain.AllocationBudgetDecision{}, DryRun: in.DryRun}, nil
+	}
 	return s.repo.Reconcile(ctx, in)
 }
 
@@ -229,7 +234,7 @@ func (s *allocationBudgetService) State() domain.BudgetsState {
 		TablesPresent: repository.HasBudgetTables() && repository.HasBudgetApproval() &&
 			repository.HasAllocationBudget(), Applying: repository.BudgetsApply()}
 	if t := repository.BudgetsEffectiveFrom(); t != nil {
-		v := t.Format("2006-01-02T15:04:05Z")
+		v := t.UTC().Format(time.RFC3339Nano) // keeps a fractional instant
 		st.EffectiveFrom = &v
 	}
 	return st

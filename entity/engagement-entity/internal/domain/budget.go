@@ -141,20 +141,17 @@ type BudgetAllocationTypeRuleRequest struct {
 
 // BudgetTrip is a trip with its budget line (TripBudget).
 type BudgetTrip struct {
-	JobNumber        string  `json:"jobNumber"`
-	TravellerEmail   *string `json:"travellerEmail"`
-	Country          *string `json:"country"`
-	StartDate        string  `json:"startDate"`
-	EndDate          string  `json:"endDate"`
-	Status           *string `json:"status"`
-	EngagementID     *string `json:"engagementId"`
-	EngagementType   *string `json:"engagementType"`
-	CustomerName     *string `json:"customerName"`
-	BudgetYear       *int    `json:"budgetYear"`
-	BudgetLineID     *int    `json:"budgetLineId"`
-	SuggestedLineID  *int    `json:"suggestedLineId"`
-	SuggestionSource *string `json:"suggestionSource"`
-	ChosenBy         *string `json:"chosenBy"`
+	JobNumber      string  `json:"jobNumber"`
+	TravellerEmail *string `json:"travellerEmail"`
+	Country        *string `json:"country"`
+	StartDate      string  `json:"startDate"`
+	EndDate        string  `json:"endDate"`
+	Status         *string `json:"status"`
+	EngagementID   *string `json:"engagementId"`
+	EngagementType *string `json:"engagementType"`
+	CustomerName   *string `json:"customerName"`
+	BudgetYear     *int    `json:"budgetYear"`
+	BudgetLineID   *int    `json:"budgetLineId"`
 	// RateDate is the day the trip row was created, or its start date when
 	// it has no budget row.
 	RateDate string `json:"rateDate"`

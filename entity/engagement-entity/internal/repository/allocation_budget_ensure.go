@@ -493,11 +493,18 @@ func (a *allocationBudgetRepo) Decide(ctx context.Context, id string,
 		next = domain.AllocationBudgetPendingLeadership
 	}
 	notWaiting := conflict("This allocation is not waiting for that budget decision.")
+	changed := conflict("This allocation changed. Review it again.")
 	waiting := func(r *domain.AllocationBudget) bool {
 		return r != nil && r.Status == expect && r.BudgetLineID != nil && *r.BudgetLineID == in.BudgetLineID
 	}
+	// The approver decides on what they were shown: another state of the row (an edit or a line change
+	// restarted it) is refused, whatever its status is now.
+	seen := func(r *domain.AllocationBudget) bool { return in.StateKey == "" || in.StateKey == r.StateKey }
 	if !waiting(row) {
 		return none, notWaiting
+	}
+	if !seen(row) {
+		return none, changed
 	}
 	breakdown, err := json.Marshal(in.Breakdown)
 	if err != nil {
@@ -513,6 +520,9 @@ func (a *allocationBudgetRepo) Decide(ctx context.Context, id string,
 		}
 		if !waiting(lock) {
 			return notWaiting
+		}
+		if !seen(lock) {
+			return changed
 		}
 		// No separation of duties: whoever the backend authorised may decide, the traveller included, and
 		// the same person may decide both stages.

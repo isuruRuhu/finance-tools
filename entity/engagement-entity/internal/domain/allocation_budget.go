@@ -134,6 +134,9 @@ type AllocationBudgetDecisionRequest struct {
 	DecidedBy    string           `json:"decidedBy"`
 	OverBudget   bool             `json:"overBudget"`
 	Breakdown    *BudgetBreakdown `json:"breakdown"`
+	// StateKey is the stateKey of the row the approver was shown. Optional: when present and different from
+	// the row's current key the decision is refused with a 409 and nothing changes.
+	StateKey string `json:"stateKey"`
 }
 
 // AllocationBudgetDecision is the result of a decision or a resolve.

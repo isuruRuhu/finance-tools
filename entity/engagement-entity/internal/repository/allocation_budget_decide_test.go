@@ -20,6 +20,7 @@ import (
 	"database/sql"
 	"database/sql/driver"
 	"errors"
+	"strings"
 	"testing"
 
 	sqlmock "github.com/DATA-DOG/go-sqlmock"
@@ -423,4 +424,32 @@ func TestAllocationBudgetDecide_TheEntityTrustsTheCallersOverBudgetFlagOnly(t *t
 		}
 		m.verify(t)
 	}
+}
+
+// A decision carrying the stateKey of what the approver saw is refused (409, nothing changes) when the row has
+// moved on, whether the read before the lock or the locked read shows it.
+func TestAllocationBudgetDecide_AStateKeyOfAnotherStateIsRefused(t *testing.T) {
+	withAllocationBudget(t, true)
+	in := domain.AllocationBudgetDecisionRequest{Stage: "OWNER", Decision: "Approved", BudgetLineID: 7,
+		DecidedBy: "o@example.com", StateKey: "Pending#1"}
+	// The row is already at Pending#1 here: the key matches, so only the locked read can refuse.
+	a, m := newAllocationBudgetRepo(t)
+	expectAB(m, "Pending", nil)
+	m.travel.ExpectBegin()
+	moved := abRow("Pending", nil)
+	moved[len(moved)-3] = 2 // state_seq moved between the two reads (an edit restarted the row)
+	expectLockedRow(m, moved)
+	m.travel.ExpectRollback()
+	if _, err := a.Decide(ctx(), "A0000000001", in); !isConflictErr(err) || !strings.Contains(err.Error(), "changed") {
+		t.Fatalf("locked read: err = %v, want the changed conflict", err)
+	}
+	m.verify(t)
+	// Seen at the first read already: no transaction is opened.
+	a, m = newAllocationBudgetRepo(t)
+	expectAB(m, "Pending", nil)
+	in.StateKey = "Pending#7"
+	if _, err := a.Decide(ctx(), "A0000000001", in); !isConflictErr(err) || !strings.Contains(err.Error(), "changed") {
+		t.Fatalf("first read: err = %v, want the changed conflict", err)
+	}
+	m.verify(t)
 }

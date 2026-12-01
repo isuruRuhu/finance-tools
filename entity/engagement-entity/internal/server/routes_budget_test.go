@@ -138,14 +138,14 @@ func TestBudgetRoutes_ReadsAndWrites(t *testing.T) {
 
 	// Trip: 404 when missing.
 	tripCols := []string{"job", "email", "country", "start", "end", "status", "eng", "type", "cust", "year", "line",
-		"sug", "src", "by", "rate", "has", "added", "ap", "reason", "by2", "at"}
+		"rate", "has", "added", "ap", "reason", "by2", "at"}
 	tm.ExpectQuery("WHERE t.job_number = ?").WillReturnRows(sqlmock.NewRows(tripCols))
 	if rec = engagementServe(h, "GET", "/budgets/trips/TRV-404", ""); rec.Code != http.StatusNotFound {
 		t.Errorf("missing trip: %d %s", rec.Code, rec.Body)
 	}
 	tm.ExpectQuery("WHERE t.job_number = ?").WillReturnRows(sqlmock.NewRows(tripCols).
 		AddRow("TRV-1", "a@wso2.com", "Germany", "2027-01-18", "2027-01-22", "New", "1234", "Pre-Sale", "Acme", 2027, nil,
-			nil, "NONE", nil, "2026-12-10", true, nil, nil, nil, nil, nil))
+			"2026-12-10", true, nil, nil, nil, nil, nil))
 	tm.ExpectQuery("travel_agent_employee").WillReturnRows(sqlmock.NewRows([]string{"e"}))
 	if rec = engagementServe(h, "GET", "/budgets/trips/TRV-1", ""); rec.Code != 200 || !strings.Contains(rec.Body.String(), `"hasRow":true`) {
 		t.Errorf("trip: %d %s", rec.Code, rec.Body)

@@ -275,8 +275,6 @@ func TestSearch_AnAllocationWithoutRowOrTripIsPreparing(t *testing.T) {
 	m.verify(t)
 }
 
-// --- legacy SetTripLine: a rejected allocation's line is final ---
-
 // --- the flag-state endpoint ---
 
 func TestBudgetedPath_FollowsTheClockAroundGoLive(t *testing.T) {
@@ -320,5 +318,26 @@ func TestAllocationSearch_ABudgetFilterOverTheCapIsAskedToNarrow(t *testing.T) {
 		WillReturnRows(sqlmock.NewRows([]string{"a"}).AddRow("A1"))
 	if ids, err := m.repo.budgetAllocationIDs(ctx(), "x"); err != nil || len(ids) != 1 {
 		t.Fatalf("ids = %v err = %v", ids, err)
+	}
+}
+
+// With budgets off a failed read of the budget rows is left out, but the cap is a 400 all the same.
+func TestAllocationSearch_TheCapIsA400EvenWithBudgetsOff(t *testing.T) {
+	withAllocationBudget(t, true)
+	withBudgetsEnabled(t, false)
+	m := newAllocationMocks(t)
+	m.travel.ExpectQuery(re("SELECT DISTINCT t.allocation_id FROM travel AS t")).WillReturnRows(sqlmock.NewRows([]string{"a"}).AddRow("A1"))
+	over := sqlmock.NewRows([]string{"a"})
+	for i := 0; i <= budgetAllocationIDsMax; i++ {
+		over.AddRow("A")
+	}
+	m.travel.ExpectQuery(re("FROM allocation_budget WHERE status IN (?)")).WillReturnRows(over)
+	if _, err := m.repo.budgetFilterIDs(ctx(), "x", []string{"notSet"}); !errors.As(err, new(*apierror.ValidationError)) {
+		t.Fatalf("err = %v, want a validation error", err)
+	}
+	m.travel.ExpectQuery(re("SELECT DISTINCT t.allocation_id FROM travel AS t")).WillReturnRows(sqlmock.NewRows([]string{"a"}).AddRow("A1"))
+	m.travel.ExpectQuery(re("FROM allocation_budget WHERE status IN (?)")).WillReturnError(errors.New("no table"))
+	if ids, err := m.repo.budgetFilterIDs(ctx(), "x", []string{"notSet"}); err != nil || len(ids) != 1 {
+		t.Fatalf("a failed read with budgets off is left out: %v %v", ids, err)
 	}
 }

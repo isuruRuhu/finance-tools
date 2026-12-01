@@ -460,19 +460,10 @@ func (r *allocationRepo) Search(ctx context.Context, req domain.AllocationSearch
 	if cond := BudgetStatesWhere(req.BudgetStates); cond != "" {
 		// The allocations whose trip is in one of the budget states. travelapp is
 		// another database, so the ids come first and the list is cut to them.
-		ids, err := r.budgetAllocationIDs(ctx, cond)
+		ids, err := r.budgetFilterIDs(ctx, cond, req.BudgetStates)
 		if err != nil {
 			return nil, 0, err
 		}
-		more, err := r.allocationBudgetIDs(ctx, req.BudgetStates)
-		if err != nil {
-			if BudgetsApply() {
-				return nil, 0, err
-			}
-			log.Printf("allocation.Search: budgets are off, the budget filter is left out: %v", err)
-			more = nil
-		}
-		ids = append(ids, more...)
 		if len(ids) == 0 {
 			return out, 0, nil
 		}
@@ -637,6 +628,25 @@ func (r *allocationRepo) allocationBudgetIDs(ctx context.Context, states []strin
 	return budgetIDsWithinCap(rows)
 }
 
+// budgetFilterIDs are the allocation ids the Budget filter matches: the trips' states and the budget rows'.
+// A failed read of the budget rows is logged and left out while budgets are off. Matching more than the cap is
+// a 400 whatever the flag says: the search cannot answer from a subset.
+func (r *allocationRepo) budgetFilterIDs(ctx context.Context, cond string, states []string) ([]string, error) {
+	ids, err := r.budgetAllocationIDs(ctx, cond)
+	if err != nil {
+		return nil, err
+	}
+	more, err := r.allocationBudgetIDs(ctx, states)
+	if err != nil {
+		if BudgetsApply() || errors.As(err, new(*apierror.ValidationError)) {
+			return nil, err
+		}
+		log.Printf("allocation.Search: budgets are off, the budget filter is left out: %v", err)
+		more = nil
+	}
+	return append(ids, more...), nil
+}
+
 // budgetIDsWithinCap reads the ids of a Budget filter look-up. The look-up asks for one more than the cap: when
 // it comes back, the filter matches more allocations than the search can take, and answering from a subset would
 // give a wrong list and a wrong total, so it is a 400 asking for a narrower filter.
@@ -654,7 +664,7 @@ func budgetIDsWithinCap(rows *sql.Rows) ([]string, error) {
 		return nil, err
 	}
 	if len(ids) > budgetAllocationIDsMax {
-		return nil, &apierror.ValidationError{Msg: fmt.Sprintf("The Budget filter matches more than %d allocations: narrow the search with another filter.", budgetAllocationIDsMax)}
+		return nil, &apierror.ValidationError{Msg: fmt.Sprintf("The Budget filter matches more than %d allocations: choose fewer budget states (the other filters do not narrow this look-up).", budgetAllocationIDsMax)}
 	}
 	return ids, nil
 }

@@ -606,20 +606,8 @@ func expectBudgetYearOn(m sqlmock.Sqlmock, year any) {
 
 // breakdown that says over budget with overBudget false creates the trip, and overBudget true waits for leadership.
 
-// The stale-row marking is a write, so it lives in the reconcile pass (a POST), and only in a full pass.
-
-// A Budget filter that matches more allocations than the search can take is a 400 that asks for a narrower filter, and
-
-// the look-ups are ordered: a silent subset would give a wrong list and a wrong total.
-
-// While budgets apply, a failed read of the roster's budget state fails the roster (a held allocation must not read as
-
-// not raised); with budgets off it is logged and the roster comes back without it.
-
 // expectCascadeOf expects the engagement cancel cascade over one Confirmed travel-required allocation up to the point where
-
 // the travel is cancelled, and returns the mocks.
-
 func expectCascadeOf(t *testing.T) (sqlmock.Sqlmock, sqlmock.Sqlmock, *engagementRepo) {
 	t.Helper()
 	allocMock, travelMock, repo := engagementMocks(t)

@@ -28,13 +28,11 @@ import (
 
 type fakeBudgetRepo struct {
 	repository.BudgetRepository
-	lines     map[int]domain.BudgetLine
-	trip      domain.BudgetTrip
-	tripErr   error
-	codes     map[string]bool
-	saved     *domain.BudgetAllocationTypeRuleRequest
-	tripLine  *int
-	tripSaved bool
+	lines   map[int]domain.BudgetLine
+	trip    domain.BudgetTrip
+	tripErr error
+	codes   map[string]bool
+	saved   *domain.BudgetAllocationTypeRuleRequest
 }
 
 func (f *fakeBudgetRepo) Years(context.Context) ([]domain.BudgetYear, error) {
@@ -55,11 +53,6 @@ func (f *fakeBudgetRepo) LineCodeExists(_ context.Context, c string) (bool, erro
 
 func (f *fakeBudgetRepo) Trip(context.Context, string) (domain.BudgetTrip, error) {
 	return f.trip, f.tripErr
-}
-
-func (f *fakeBudgetRepo) SetTripLine(_ context.Context, _ string, _, line *int, _ string) error {
-	f.tripLine, f.tripSaved = line, true
-	return nil
 }
 
 func (f *fakeBudgetRepo) SaveAllocationTypeRule(_ context.Context, _ int,

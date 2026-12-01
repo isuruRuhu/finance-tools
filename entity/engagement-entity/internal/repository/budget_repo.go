@@ -288,6 +288,11 @@ func nullableActor(s string) any {
 // UpdateLine saves a line's amount, status, holders and approval switch.
 func (r *budgetRepo) UpdateLine(ctx context.Context, id int, in domain.BudgetLineUpdateRequest) error {
 	return WithTx(ctx, r.travel, func(tx *sql.Tx) error {
+		if in.Status == domain.BudgetLineRetired {
+			if err := noOpenRequestsOnLine(ctx, tx, id); err != nil {
+				return err
+			}
+		}
 		t, err := audit.Track(ctx, tx, "budget_line", "id", `id = ?`, id)
 		if err != nil {
 			return err
@@ -332,9 +337,29 @@ func (r *budgetRepo) UpdateLine(ctx context.Context, id int, in domain.BudgetLin
 // BudgetApprovalNeedsOwner is the one rule of approval_required: a line that requires approval keeps an owner.
 const BudgetApprovalNeedsOwner = "Add an owner before turning approval on, or turn approval off."
 
+// noOpenRequestsOnLine refuses (409) to retire a line while allocations wait for a decision on it: their approval
+// would be blocked on a line that is no longer Active. They must be decided first.
+func noOpenRequestsOnLine(ctx context.Context, tx *sql.Tx, id int) error {
+	if !HasAllocationBudget() {
+		return nil
+	}
+	var n int
+	if err := tx.QueryRowContext(ctx, `SELECT COUNT(*) FROM allocation_budget WHERE budget_line_id = ? AND status IN (?, ?)`,
+		id, domain.AllocationBudgetPending, domain.AllocationBudgetPendingLeadership).Scan(&n); err != nil {
+		return fmt.Errorf("budget.retire open requests: %w", err)
+	}
+	if n > 0 {
+		return conflict(fmt.Sprintf("This line cannot be retired: %d request(s) are waiting for a decision on it. Decide them first.", n))
+	}
+	return nil
+}
+
 // RetireLine is the soft delete: status Retired. Trips keep the line.
 func (r *budgetRepo) RetireLine(ctx context.Context, id int, actor string) error {
 	return WithTx(ctx, r.travel, func(tx *sql.Tx) error {
+		if err := noOpenRequestsOnLine(ctx, tx, id); err != nil {
+			return err
+		}
 		t, err := audit.Track(ctx, tx, "budget_line", "id", `id = ?`, id)
 		if err != nil {
 			return err
@@ -365,6 +390,10 @@ func (r *budgetRepo) AllocationTypeRules(ctx context.Context) ([]domain.BudgetAl
 			return nil, fmt.Errorf("budget.AllocationTypeRules scan: %w", err)
 		}
 		ru.LineCode = nullStr(code)
+		if ru.RuleKind != domain.BudgetRuleLine {
+			// A leftover REGION, TEAM or ENGAGEMENT row reads as no line.
+			ru.RuleKind, ru.LineCode = domain.BudgetRuleNone, nil
+		}
 		out = append(out, ru)
 	}
 	return out, rows.Err()
@@ -437,7 +466,7 @@ const budgetTripBaseCols = `t.job_number, t.traveller_email, ` + dashboardTripCo
 	t.engagement_type, t.customer_name,
 	COALESCE(tb.budget_year, (SELECT y.budget_year FROM budget_year AS y
 		WHERE DATE(t.start_date) BETWEEN y.start_date AND y.end_date AND y.is_active = 1 LIMIT 1)),
-	tb.budget_line_id, tb.suggested_line_id, tb.suggestion_source, tb.chosen_by,
+	tb.budget_line_id,
 	DATE_FORMAT(COALESCE(tb.rate_date, DATE(t.start_date)), '%Y-%m-%d'), tb.job_number IS NOT NULL`
 
 const budgetTripFrom = ` FROM travel AS t LEFT JOIN travel_budget AS tb ON tb.job_number = t.job_number`
@@ -447,19 +476,18 @@ func scanBudgetTrip(sc interface{ Scan(...any) error }) (domain.BudgetTrip, erro
 	var (
 		b                                          domain.BudgetTrip
 		email, country, status, eng, engType, cust sql.NullString
-		src, by                                    sql.NullString
 		addedBy, apStatus, apReason, apBy, apAt    sql.NullString
-		year, line, sug                            sql.NullInt64
+		year, line                                 sql.NullInt64
 	)
 	if err := sc.Scan(&b.JobNumber, &email, &country, &b.StartDate, &b.EndDate, &status, &eng, &engType, &cust,
-		&year, &line, &sug, &src, &by, &b.RateDate, &b.HasRow, &addedBy, &apStatus, &apReason, &apBy, &apAt); err != nil {
+		&year, &line, &b.RateDate, &b.HasRow, &addedBy, &apStatus, &apReason, &apBy, &apAt); err != nil {
 		return b, err
 	}
 	b.AddedBy, b.ApprovalStatus, b.ApprovalReason = nullStr(addedBy), nullStr(apStatus), nullStr(apReason)
 	b.ApprovalDecidedBy, b.ApprovalDecidedAt = nullStr(apBy), nullStr(apAt)
 	b.TravellerEmail, b.Country, b.Status, b.EngagementID = nullStr(email), nullStr(country), nullStr(status), nullStr(eng)
-	b.EngagementType, b.CustomerName, b.SuggestionSource, b.ChosenBy = nullStr(engType), nullStr(cust), nullStr(src), nullStr(by)
-	b.BudgetYear, b.BudgetLineID, b.SuggestedLineID = nullInt(year), nullInt(line), nullInt(sug)
+	b.EngagementType, b.CustomerName = nullStr(engType), nullStr(cust)
+	b.BudgetYear, b.BudgetLineID = nullInt(year), nullInt(line)
 	return b, nil
 }
 

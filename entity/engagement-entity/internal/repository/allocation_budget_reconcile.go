@@ -216,10 +216,11 @@ func (p *reconcilePass) missing(ctx context.Context) error {
 	scope, scopeArgs := p.inScope("a.id")
 	for _, y := range years {
 		ckey := "a:" + y.from
-		last, done, attempted := "", 0, ""
+		last, done := "", 0
 		if !p.scopedPass() {
 			last = p.cursors.get(ckey)
 		}
+		attempted := last // a cap that stops before any attempt keeps where this pass began
 		for done < p.lim.max {
 			cand, err := a.r.alloc.QueryContext(ctx, `SELECT a.id, a.engagement_id, a.email FROM allocation AS a
 				WHERE a.id > ? AND a.status = 'Active' AND a.isTravelRequired = 'Yes' AND a.clearance_status IN (?, ?)
@@ -502,10 +503,11 @@ func contains(list []string, v string) bool {
 func (p *reconcilePass) noLine(ctx context.Context) error {
 	a := p.a
 	scope, scopeArgs := p.inScope("allocation_id")
-	last, attempted := "", ""
+	last := ""
 	if !p.scopedPass() {
 		last = p.cursors.get("c")
 	}
+	attempted := last // a cap that stops before any attempt keeps where this pass began
 	for done := 0; done < p.lim.max; {
 		q := `SELECT allocation_id FROM allocation_budget WHERE allocation_id > ? AND status = ?`
 		args := []any{last, domain.AllocationBudgetNoLine}

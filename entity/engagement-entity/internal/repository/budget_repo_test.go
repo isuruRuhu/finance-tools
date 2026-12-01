@@ -18,6 +18,7 @@ package repository
 import (
 	"context"
 	"errors"
+	"strings"
 	"testing"
 
 	"github.com/DATA-DOG/go-sqlmock"
@@ -174,13 +175,13 @@ func TestBudgetSaveAllocationTypeRule_InsertsThenUpdates(t *testing.T) {
 }
 
 var budgetTripTestCols = []string{"job", "email", "country", "start", "end", "status", "eng", "type", "cust",
-	"year", "line", "sug", "src", "by", "rate", "has", "added", "ap", "reason", "by2", "at"}
+	"year", "line", "rate", "has", "added", "ap", "reason", "by2", "at"}
 
 func TestBudgetTrip_ReadsAndNotFound(t *testing.T) {
 	r, tm, _ := newBudgetRepo(t, false)
 	tm.ExpectQuery(re("WHERE t.job_number = ?")).WithArgs("TRV-1").WillReturnRows(sqlmock.NewRows(budgetTripTestCols).
 		AddRow("TRV-1", "a@wso2.com", "Germany", "2027-01-18", "2027-01-22", "New", "1234", "Pre-Sale", "Acme",
-			2027, nil, nil, "NONE", nil, "2026-12-10", true, "mgr@wso2.com", nil, nil, nil, nil))
+			2027, nil, "2026-12-10", true, "mgr@wso2.com", nil, nil, nil, nil))
 	tm.ExpectQuery(re("FROM travel AS t JOIN travel_agent_employee")).WithArgs("TRV-1").
 		WillReturnRows(sqlmock.NewRows([]string{"e"}).AddRow("agent@wso2.com"))
 	b, err := r.Trip(context.Background(), "TRV-1")
@@ -327,6 +328,56 @@ func TestBudgetUpdateLine_ApprovalKeepsAnOwnerWhateverAConcurrentUpdateDid(t *te
 		if (err != nil) != c.wantErr {
 			t.Errorf("required=%v owners=%d: err = %v", c.required, c.owners, err)
 		}
+	}
+	if err := tm.ExpectationsWereMet(); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// A leftover REGION, TEAM or ENGAGEMENT rule reads as no line in the list, like everywhere else.
+func TestBudgetAllocationTypeRules_LegacyKindsReadAsNone(t *testing.T) {
+	r, tm, _ := newBudgetRepo(t, false)
+	tm.ExpectQuery(re("FROM budget_allocation_type_rule ORDER BY allocation_type_id")).
+		WillReturnRows(sqlmock.NewRows([]string{"a", "k", "c"}).AddRow(1, "LINE", "SALES").AddRow(2, "REGION", "X").
+			AddRow(3, "TEAM", nil).AddRow(4, "NONE", nil))
+	got, err := r.AllocationTypeRules(context.Background())
+	if err != nil || len(got) != 4 || got[0].RuleKind != "LINE" || *got[0].LineCode != "SALES" {
+		t.Fatalf("got %+v err %v", got, err)
+	}
+	for _, x := range got[1:] {
+		if x.RuleKind != "NONE" || x.LineCode != nil {
+			t.Errorf("type %d: %+v, want NONE without a line", x.AllocationTypeID, x)
+		}
+	}
+}
+
+// A line with requests waiting for a decision cannot be retired (by either way), and says how many wait.
+func TestBudgetRetireLine_RefusedWhileRequestsWait(t *testing.T) {
+	withAllocationBudget(t, true)
+	r, tm, _ := newBudgetRepo(t, false)
+	open := func(n int) {
+		tm.ExpectBegin()
+		tm.ExpectQuery(re("FROM allocation_budget WHERE budget_line_id = ? AND status IN (?, ?)")).
+			WithArgs(7, "Pending", "PendingLeadership").WillReturnRows(sqlmock.NewRows([]string{"n"}).AddRow(n))
+	}
+	open(3)
+	tm.ExpectRollback()
+	err := r.RetireLine(context.Background(), 7, "fin@example.com")
+	var c *apierror.ConflictError
+	if !errors.As(err, &c) || !strings.Contains(c.Msg, "3 request(s)") {
+		t.Fatalf("retire = %v, want a 409 naming 3 requests", err)
+	}
+	open(2)
+	tm.ExpectRollback()
+	err = r.UpdateLine(context.Background(), 7, domain.BudgetLineUpdateRequest{FunctionName: "Sales", Status: "Retired"})
+	if !errors.As(err, &c) {
+		t.Fatalf("update to Retired = %v, want a 409", err)
+	}
+	open(0)
+	tm.ExpectExec(re("UPDATE budget_line SET status = ?")).WillReturnResult(sqlmock.NewResult(0, 1))
+	tm.ExpectCommit()
+	if err := r.RetireLine(context.Background(), 7, "fin@example.com"); err != nil {
+		t.Fatalf("no waiting request: %v", err)
 	}
 	if err := tm.ExpectationsWereMet(); err != nil {
 		t.Fatal(err)

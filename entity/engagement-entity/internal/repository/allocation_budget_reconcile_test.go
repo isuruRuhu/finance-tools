@@ -139,6 +139,30 @@ func TestReconcile_TheOrphanScanResumesAfterItsCap(t *testing.T) {
 	m.verify(t)
 }
 
+// A cap that stops a phase before any ensure was tried must not erase the saved cursor, or the phase would
+// start over at the first rows on every pass.
+func TestReconcile_ACapBeforeAnyAttemptKeepsTheCursor(t *testing.T) {
+	withAllocationBudget(t, true)
+	withBudgetsEnabled(t, true)
+	a, m := newAllocationBudgetRepo(t)
+	lim := defaultReconcileLimits
+	lim.ensureCap = 0
+	a.limitsOverride = &lim
+	a.cursors().set("c", "S5")
+	m.travel.ExpectQuery(re("FROM budget_year WHERE is_active = 1")).WillReturnRows(sqlmock.NewRows([]string{"s", "e"}))
+	m.travel.ExpectQuery(re("FROM allocation_budget\n\t\t\tWHERE allocation_id > ?")).WillReturnRows(sqlmock.NewRows([]string{"a", "s", "j"}))
+	m.travel.ExpectQuery(re("SELECT allocation_id FROM allocation_budget WHERE allocation_id > ? AND status = ?")).
+		WithArgs("S5", "NoLine", lim.page).WillReturnRows(sqlmock.NewRows([]string{"a"}).AddRow("S6"))
+	out, err := a.Reconcile(ctx(), domain.BudgetReconcileRequest{UpdatedBy: "budget-sweep"})
+	if err != nil || !out.Capped {
+		t.Fatalf("out = %+v err = %v", out, err)
+	}
+	if got := a.cursors().get("c"); got != "S5" {
+		t.Errorf("cursor after a cap with no attempt = %q, want S5", got)
+	}
+	m.verify(t)
+}
+
 func TestReconcile_TooManyOrphansAbortsTheWithdrawals(t *testing.T) {
 	withAllocationBudget(t, true)
 	withBudgetsEnabled(t, true)
