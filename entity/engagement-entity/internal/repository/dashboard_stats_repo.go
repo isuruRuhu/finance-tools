@@ -441,14 +441,15 @@ func (r *dashboardRepo) EventsByBusinessUnit(ctx context.Context, from, to strin
 }
 
 // EventCampaignCoverage counts, per creator, the events starting on or after
-// from and how many carry a campaign id. Without the campaign_id column it
+// from and how many carry a Salesforce campaign id. Without the campaign_id column it
 // returns ok false.
 func (r *dashboardRepo) EventCampaignCoverage(ctx context.Context, from string) (creators []domain.DashboardCampaignCreator, ok bool, err error) {
 	if !HasEngagementCampaignColumn() {
 		return nil, false, nil
 	}
+	// "Not campaign related" (domain.CampaignNoneID) is a deliberate choice, not a campaign id.
 	rows, err := r.alloc.QueryContext(ctx, `SELECT LOWER(COALESCE(e.username, '')), COUNT(*),
-			COALESCE(SUM(COALESCE(e.campaign_id, '') != ''), 0)
+			COALESCE(SUM(COALESCE(e.campaign_id, '') NOT IN ('', '`+domain.CampaignNoneID+`')), 0)
 		FROM engagement AS e
 		JOIN allocation_type AS aT ON e.allocation_type = aT.id
 		WHERE aT.engagement_type = 5 AND e.status NOT IN ('Cancelled', 'Deleted') AND COALESCE(e.engagement_status, '') != 'Cancelled' AND e.start_date >= ?

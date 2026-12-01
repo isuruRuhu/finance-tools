@@ -331,6 +331,9 @@ func (s *engagementService) Update(ctx context.Context, id string, req domain.En
 	if errors.Is(err, repository.ErrEngagementNotFound) {
 		return domain.EngagementUpdateResponse{}, engagementNotFound(id)
 	}
+	if errors.Is(err, repository.ErrEngagementCampaignChanged) {
+		return domain.EngagementUpdateResponse{}, &apierror.ConflictError{Msg: "Someone else changed the campaign. Reload the engagement and try again."}
+	}
 	if err != nil {
 		return domain.EngagementUpdateResponse{}, err
 	}

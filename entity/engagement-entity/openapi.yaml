@@ -392,6 +392,8 @@ paths:
           $ref: '#/components/responses/BadRequest'
         '404':
           $ref: '#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/Conflict'
   /engagements/{id}/roster:
     get:
       tags:
@@ -3463,6 +3465,10 @@ components:
           type: string
         campaignId:
           type: string
+        campaignIdWas:
+          type: string
+          description: With campaignId, the campaign_id the caller read ('' for none). The campaign is written
+            only while the stored one is still this; otherwise 409, so two concurrent edits cannot both set it.
         fundingSources:
           type: array
           items:

@@ -305,7 +305,7 @@ func TestDashboardEventQueries(t *testing.T) {
 		WillReturnRows(sqlmock.NewRows([]string{"n", "c"}).AddRow("AMER", 5))
 	m.alloc.ExpectQuery(re(`JOIN business_unit AS bu ON efs.business_unit_id = bu.id`)).WithArgs("2025-12-01", "2026-12-01", 6).
 		WillReturnRows(sqlmock.NewRows([]string{"n", "c"}).AddRow("Choreo", 2))
-	m.alloc.ExpectQuery(re(`COALESCE(SUM(COALESCE(e.campaign_id, '') != ''), 0)`)).WithArgs("2026-08-07").
+	m.alloc.ExpectQuery(re(`COALESCE(SUM(COALESCE(e.campaign_id, '') NOT IN ('', 'NON_CAMPAIGN')), 0)`)).WithArgs("2026-08-07").
 		WillReturnRows(sqlmock.NewRows([]string{"u", "t", "c"}).AddRow("jane@example.com", 6, 5))
 
 	if got, err := m.repo.EventsByMonth(context.Background(), "2025-12-01", "2026-12-01"); err != nil || len(got) != 1 {

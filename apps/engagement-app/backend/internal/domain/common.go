@@ -33,6 +33,14 @@ type CampaignRef struct {
 	Name *string `json:"name"`
 }
 
+// A marketing event that belongs to no Salesforce campaign stores this id in
+// allocation_db.engagement.campaign_id (VARCHAR(18)), so "chose no campaign"
+// is told from "no campaign picked yet". It is never looked up in Salesforce.
+const (
+	CampaignNoneID   = "NON_CAMPAIGN"
+	CampaignNoneName = "Other / Not campaign related"
+)
+
 // Page is a list response: one page of items and the total number of matches.
 type Page[T any] struct {
 	Items []T `json:"items"`

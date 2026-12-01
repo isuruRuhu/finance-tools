@@ -907,6 +907,9 @@ func (s *engagementService) Create(ctx context.Context, p domain.Perms, in domai
 }
 
 func (s *engagementService) refsCampaign(ctx context.Context, id, name string) (*domain.ReferenceCampaign, error) {
+	if strings.TrimSpace(id) == domain.CampaignNoneID {
+		return &domain.ReferenceCampaign{ID: domain.CampaignNoneID, Name: domain.CampaignNoneName}, nil
+	}
 	camp, err := s.refs.Campaign(ctx, id, name)
 	if err != nil {
 		return nil, err
@@ -1268,8 +1271,9 @@ func (s *engagementService) Update(ctx context.Context, p domain.Perms, id strin
 		u.ProjectName = &t
 	}
 	if in.CampaignID != nil {
-		// Changeable while pending; an event without one may add it later.
-		editable := r.EngagementTypeID == domain.EngagementTypeMarketing && (st.pending() || engagementVal(r.CampaignID) == "")
+		// Changeable while pending; an event without one (or marked as not campaign related) may add it later.
+		cur := engagementVal(r.CampaignID)
+		editable := r.EngagementTypeID == domain.EngagementTypeMarketing && (st.pending() || cur == "" || cur == domain.CampaignNoneID)
 		if !editable {
 			if *in.CampaignID != engagementVal(r.CampaignID) {
 				return domain.EngagementDetail{}, engagementValidation("Campaign cannot be changed.")
@@ -1280,7 +1284,8 @@ func (s *engagementService) Update(ctx context.Context, p domain.Perms, id strin
 				return domain.EngagementDetail{}, err
 			}
 			id := camp.ID
-			u.CampaignID, changed = &id, true
+			// The entity writes it only while the stored campaign is still cur, so a concurrent edit cannot be overwritten.
+			u.CampaignID, u.CampaignIDWas, changed = &id, &cur, true
 		}
 	}
 
