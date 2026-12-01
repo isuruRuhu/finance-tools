@@ -49,6 +49,14 @@ func newBudgetRepo(t *testing.T, withExpense bool) (*budgetRepo, sqlmock.Sqlmock
 
 func str(s string) *string { return &s }
 
+// expectYearWithLines expects the roll-over check of a year that already has lines: nothing is copied.
+func expectYearWithLines(tm sqlmock.Sqlmock, year int) {
+	tm.ExpectBegin()
+	tm.ExpectQuery(re("SELECT COUNT(*) FROM budget_line WHERE budget_year = ?")).WithArgs(year).
+		WillReturnRows(sqlmock.NewRows([]string{"n"}).AddRow(3))
+	tm.ExpectCommit()
+}
+
 func TestDetectBudgetTables(t *testing.T) {
 	db, mock := mockDB(t)
 	mock.ExpectQuery(re("FROM information_schema.tables")).
@@ -75,6 +83,8 @@ func TestBudgetCreateLine_InsertsActiveAndDuplicateIsConflict(t *testing.T) {
 	in := domain.BudgetLineCreateRequest{Year: 2027, Code: "X", FunctionName: "Sales", SubFunction: "X", AmountUSD: 10,
 		SortOrder: 5, CreatedBy: "fin@example.com", HolderEmails: &[]string{"a@wso2.com", "b@wso2.com"}}
 	tm.ExpectBegin()
+	tm.ExpectQuery(re("SELECT COUNT(*) FROM budget_line WHERE budget_year = ?")).WithArgs(2027).
+		WillReturnRows(sqlmock.NewRows([]string{"n"}).AddRow(3))
 	tm.ExpectExec(re("INSERT INTO budget_line (")).
 		WithArgs(2027, "X", "Sales", "X", 10.0, "Active", 5, "fin@example.com").
 		WillReturnResult(sqlmock.NewResult(7, 1))
@@ -90,6 +100,7 @@ func TestBudgetCreateLine_InsertsActiveAndDuplicateIsConflict(t *testing.T) {
 	}
 
 	tm.ExpectBegin()
+	tm.ExpectQuery(re("SELECT COUNT(*) FROM budget_line WHERE budget_year = ?")).WillReturnRows(sqlmock.NewRows([]string{"n"}).AddRow(3))
 	tm.ExpectExec(re("INSERT INTO budget_line (")).WillReturnError(&mysql.MySQLError{Number: 1062,
 		Message: "Duplicate entry"})
 	tm.ExpectRollback()
@@ -137,6 +148,7 @@ func TestBudgetUpdateAndRetireLine(t *testing.T) {
 func TestBudgetLines_FilterRetiredAndYear(t *testing.T) {
 	r, tm, _ := newBudgetRepo(t, false)
 	cols := []string{"id", "y", "code", "f", "s", "amt", "st", "so", "ub", "ua", "ap"}
+	expectYearWithLines(tm, 2027)
 	tm.ExpectQuery(re("WHERE 1 = 1 AND l.budget_year = ? AND l.status = ? ORDER BY l.sort_order, l.id")).
 		WithArgs(2027, "Active").
 		WillReturnRows(sqlmock.NewRows(cols).AddRow(7, 2027, "SALES_EU", "Sales", "EU", 75000.0, "Active", 40, nil, nil, 0))

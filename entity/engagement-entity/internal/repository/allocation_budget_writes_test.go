@@ -59,6 +59,7 @@ func TestBulk_ABudgetedAllocationCommitsBeforeItsTripIsDecided(t *testing.T) {
 		m := newAllocationMocks(t)
 		bulkCommitted(m, true)
 		m.travel.ExpectQuery(re("SELECT COUNT(*) FROM allocation_budget AS ab WHERE ab.allocation_id = ?")).WillReturnRows(sqlmock.NewRows([]string{"n"}).AddRow(0))
+		expectYearHasLines(m)
 		expectBudgetYear(m, 2027)
 		m.alloc.ExpectCommit()
 		expectEnsure(m, ensureCase{Flag: true, Year: true, Rule: c.rule, Approval: c.approval, FPMatch: true})
@@ -76,12 +77,10 @@ func TestBulk_AFailureAfterTheCommitDoesNotFailTheAllocation(t *testing.T) {
 	m := newAllocationMocks(t)
 	bulkCommitted(m, true)
 	m.travel.ExpectQuery(re("SELECT COUNT(*) FROM allocation_budget AS ab WHERE ab.allocation_id = ?")).WillReturnRows(sqlmock.NewRows([]string{"n"}).AddRow(0))
+	expectYearHasLines(m)
 	expectBudgetYear(m, 2027)
 	m.alloc.ExpectCommit()
-	m.travel.ExpectBegin()
-	expectLockedRow(m, nil)
-	m.alloc.ExpectQuery(re("WHERE a.id = ?")).WillReturnError(errors.New("database unavailable"))
-	m.travel.ExpectRollback()
+	m.alloc.ExpectQuery(re("WHERE a.id = ?")).WillReturnError(errors.New("database unavailable")) // ensure's pre-read
 	resp, err := m.repo.Bulk(ctx(), budgetBulkRequest())
 	// Saved, without trip; the budget step is "Preparing" until the reconciliation has decided it.
 	if err != nil || resp.FirstAllocationID == nil || resp.Budget == nil || resp.Budget.Record.Status != "Preparing" || resp.TravelJobNumber != nil {
@@ -174,6 +173,7 @@ func TestAllocationUpdate_ConfirmingABudgetedAllocationDecidesAfterTheCommit(t *
 	m.alloc.ExpectBegin()
 	m.alloc.ExpectExec(re("UPDATE allocation SET updated_by = ?, clearance_status = ?")).WillReturnResult(sqlmock.NewResult(0, 1))
 	m.travel.ExpectQuery(re("SELECT COUNT(*) FROM allocation_budget AS ab WHERE ab.allocation_id = ?")).WillReturnRows(sqlmock.NewRows([]string{"n"}).AddRow(0))
+	expectYearHasLines(m)
 	expectBudgetYear(m, 2027)
 	m.alloc.ExpectCommit()
 	expectEnsure(m, ensureCase{Flag: true, Year: true, Rule: true, Approval: true, FPMatch: true})
@@ -197,7 +197,8 @@ func TestAllocationUpdate_CancellingClosesTheBudgetRowAfterTheCommit(t *testing.
 	m.travel.ExpectExec(re("UPDATE travel SET status = ?")).WillReturnResult(sqlmock.NewResult(0, 1))
 	m.travel.ExpectCommit()
 	m.alloc.ExpectCommit()
-	expectCloseRow(m, "Allocation Cancelled") // not qualifying: ensure closes the row
+	expectAllocationRead(m, "Allocation Cancelled", "Yes") // ensure's pre-read: no longer qualifies
+	expectCloseRow(m, "Allocation Cancelled")              // not qualifying: ensure closes the row
 	expectAllocationRead(m, "Allocation Cancelled", "Yes")
 	if _, err := m.repo.Update(ctx(), updatePre("Confirmed"),
 		domain.AllocationUpdateRequest{ClearanceStatus: &cancelled, UpdatedBy: "mgr@example.com"}); err != nil {
@@ -292,6 +293,7 @@ func TestBudgetedPath_FollowsTheClockAroundGoLive(t *testing.T) {
 		m := newAllocationMocks(t)
 		m.travel.ExpectQuery(re("SELECT COUNT(*) FROM allocation_budget AS ab")).WillReturnRows(sqlmock.NewRows([]string{"n"}).AddRow(0))
 		if c.want {
+			expectYearHasLines(m)
 			expectBudgetYear(m, 2027)
 		}
 		if ok, err := m.repo.budgetedPath(ctx(), "A1", "2027-02-01", nil); err != nil || ok != c.want {

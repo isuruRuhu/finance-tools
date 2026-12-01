@@ -2677,6 +2677,7 @@ paths:
       tags:
       - Budgets
       summary: Budget years
+      description: 'The calendar years that have budget lines, ascending, then the years up to the current UTC year plus 2 that would be rolled over from them (no table of years; nothing is created by this call). startDate and endDate are 1 January and 31 December, isActive is always true.'
       operationId: budgetYears
       responses:
         '200':
@@ -2696,6 +2697,7 @@ paths:
       tags:
       - Budgets
       summary: Budget lines of a year, by sort order
+      description: 'With a year that has no lines, the lines of the latest earlier year (Active ones, with owners and approval switch) are first copied into it, once, within the bounds of the earliest year and the current UTC year plus 2; so this read can write.'
       operationId: budgetLines
       parameters:
       - name: year

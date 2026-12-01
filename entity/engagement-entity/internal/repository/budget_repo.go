@@ -85,24 +85,33 @@ func budgetIsDuplicate(err error) bool {
 	return errors.As(err, &me) && me.Number == 1062
 }
 
-// Years lists the budget years, newest first.
+// Years lists the budget years, ascending: the years that have lines, then the years up to the current UTC year plus
+// BudgetYearMaxAhead that would be rolled over from them when needed (nothing is created here).
 func (r *budgetRepo) Years(ctx context.Context) ([]domain.BudgetYear, error) {
-	rows, err := r.travel.QueryContext(ctx, `SELECT budget_year, DATE_FORMAT(start_date, '%Y-%m-%d'),
-			DATE_FORMAT(end_date, '%Y-%m-%d'), is_active
-		FROM budget_year ORDER BY budget_year`)
+	rows, err := r.travel.QueryContext(ctx, `SELECT DISTINCT budget_year FROM budget_line ORDER BY budget_year`)
 	if err != nil {
 		return nil, fmt.Errorf("budget.Years: %w", err)
 	}
 	defer rows.Close()
 	out := []domain.BudgetYear{}
+	add := func(y int) {
+		out = append(out, domain.BudgetYear{Year: y, StartDate: fmt.Sprintf("%d-01-01", y), EndDate: fmt.Sprintf("%d-12-31", y),
+			IsActive: true})
+	}
 	for rows.Next() {
-		var y domain.BudgetYear
-		if err := rows.Scan(&y.Year, &y.StartDate, &y.EndDate, &y.IsActive); err != nil {
+		var y int
+		if err := rows.Scan(&y); err != nil {
 			return nil, fmt.Errorf("budget.Years scan: %w", err)
 		}
-		out = append(out, y)
+		add(y)
 	}
-	return out, rows.Err()
+	if err := rows.Err(); err != nil || len(out) == 0 {
+		return out, err
+	}
+	for y := out[len(out)-1].Year + 1; y <= budgetNow().UTC().Year()+BudgetYearMaxAhead; y++ {
+		add(y)
+	}
+	return out, nil
 }
 
 // budgetLineCols reads approval_required only once v1.2.2 has run.
@@ -183,6 +192,10 @@ func (r *budgetRepo) Lines(ctx context.Context, year int, includeRetired bool) (
 	q := `SELECT ` + budgetLineCols() + ` FROM budget_line AS l WHERE 1 = 1`
 	var args []any
 	if year > 0 {
+		// A year that has no lines yet is rolled over first, so every reader sees the same lines (a read that writes).
+		if err := rollOverYearIn(ctx, r.travel, year); err != nil {
+			return nil, err
+		}
 		q += ` AND l.budget_year = ?`
 		args = append(args, year)
 	}
@@ -247,6 +260,9 @@ func budgetAudit(action audit.Action, entity, actor string) audit.Event {
 func (r *budgetRepo) CreateLine(ctx context.Context, in domain.BudgetLineCreateRequest) (int, error) {
 	var id int64
 	err := WithTx(ctx, r.travel, func(tx *sql.Tx) error {
+		if err := rollOverYear(ctx, tx, in.Year); err != nil { // a new line never leaves its year half copied
+			return err
+		}
 		res, err := tx.ExecContext(ctx, `INSERT INTO budget_line (budget_year, code, function_name, sub_function,
 				amount_usd, status, sort_order, created_by)
 			VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
@@ -476,8 +492,7 @@ func budgetTripCols() string {
 const budgetTripBaseCols = `t.job_number, t.traveller_email, ` + dashboardTripCountry + `,
 	DATE_FORMAT(t.start_date, '%Y-%m-%d'), DATE_FORMAT(t.end_date, '%Y-%m-%d'), t.status, t.engagement_id,
 	t.engagement_type, t.customer_name,
-	COALESCE(tb.budget_year, (SELECT y.budget_year FROM budget_year AS y
-		WHERE DATE(t.start_date) BETWEEN y.start_date AND y.end_date AND y.is_active = 1 LIMIT 1)),
+	COALESCE(tb.budget_year, (SELECT l.budget_year FROM budget_line AS l WHERE l.budget_year = YEAR(t.start_date) LIMIT 1)),
 	tb.budget_line_id,
 	DATE_FORMAT(COALESCE(tb.rate_date, DATE(t.start_date)), '%Y-%m-%d'), tb.job_number IS NOT NULL`
 

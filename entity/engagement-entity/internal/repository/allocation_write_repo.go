@@ -153,7 +153,7 @@ func insertTravelBudget(ctx context.Context, tx *sql.Tx, job string, in allocati
 	if b == nil || !HasBudgetTables() {
 		return nil
 	}
-	const year = `(SELECT y.budget_year FROM budget_year AS y WHERE DATE(?) BETWEEN y.start_date AND y.end_date AND y.is_active = 1 LIMIT 1)`
+	const year = budgetYearOf
 	if _, err := tx.ExecContext(ctx, `INSERT INTO travel_budget (job_number, budget_year, budget_line_id, suggested_line_id,
 			suggestion_source, chosen_by, rate_date, updated_by)
 		VALUES (?, `+year+`, (SELECT l.id FROM budget_line AS l WHERE l.id = ? AND l.status = 'Active'

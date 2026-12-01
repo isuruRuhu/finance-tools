@@ -136,6 +136,11 @@ func (r *allocationRepo) budgetedPath(ctx context.Context, allocationID, startDa
 	} else if !allocatedAfterGoLive(added) {
 		return false, nil
 	}
+	if y, ok := calendarYear(startDate); ok {
+		if err := rollOverYearIn(ctx, r.travel, y); err != nil {
+			return fail(err)
+		}
+	}
 	year, err := budgetYearIn(ctx, r.travel, startDate)
 	if err != nil {
 		return fail(err)
@@ -213,6 +218,9 @@ func (r *allocationRepo) ensureAllocationBudget(ctx context.Context, id,
 		if n == 0 {
 			return nil, nil
 		}
+	}
+	if err := r.rollOverFor(ctx, id); err != nil {
+		return nil, err
 	}
 	a := &allocationBudgetRepo{r: r}
 	var out *domain.AllocationBudgetDecision

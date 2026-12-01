@@ -37,6 +37,7 @@ func TestBudgetLines_ApprovalWithoutOwnerReadsAsOff(t *testing.T) {
 	withBudgetApproval(t, true)
 	r, tm, _ := newBudgetRepo(t, false)
 	cols := []string{"id", "y", "code", "f", "s", "amt", "st", "so", "ub", "ua", "ap"}
+	expectYearWithLines(tm, 2027)
 	tm.ExpectQuery(re("l.approval_required")).WillReturnRows(sqlmock.NewRows(cols).
 		AddRow(7, 2027, "A", "Sales", "EU", 1.0, "Active", 1, nil, nil, 1).
 		AddRow(8, 2027, "B", "Sales", "NA", 1.0, "Active", 2, nil, nil, 1))

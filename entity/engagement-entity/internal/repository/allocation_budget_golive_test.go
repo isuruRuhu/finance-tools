@@ -17,7 +17,6 @@
 package repository
 
 import (
-	"strings"
 	"testing"
 	"time"
 )
@@ -85,10 +84,15 @@ func TestGoLive_AnAllocationAddedBeforeItIsNeverGoverned(t *testing.T) {
 	}
 }
 
-func TestBudgetYearLookupIsInclusiveOnBothEnds(t *testing.T) {
-	for _, want := range []string{"DATE(?) BETWEEN y.start_date AND y.end_date", "y.is_active = 1"} {
-		if !strings.Contains(budgetYearOf, want) {
-			t.Errorf("budgetYearOf lacks %q: %s", want, budgetYearOf)
+func TestCalendarYear(t *testing.T) {
+	for date, want := range map[string]int{"2027-01-01": 2027, "2027-12-31": 2027, "2028-01-01 00:00:00": 2028} {
+		if got, ok := calendarYear(date); !ok || got != want {
+			t.Errorf("%s = %d %v, want %d", date, got, ok, want)
+		}
+	}
+	for _, bad := range []string{"", "20", "abcd-01-01"} {
+		if _, ok := calendarYear(bad); ok {
+			t.Errorf("%q should not be a date", bad)
 		}
 	}
 }

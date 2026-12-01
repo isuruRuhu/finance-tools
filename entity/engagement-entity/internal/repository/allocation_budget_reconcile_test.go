@@ -29,7 +29,7 @@ func TestReconcile_ACommittedAllocationWithoutTripOrRowIsEnsured(t *testing.T) {
 	withAllocationBudget(t, true)
 	withBudgetsEnabled(t, true)
 	a, m := newAllocationBudgetRepo(t)
-	m.travel.ExpectQuery(re("FROM budget_year WHERE is_active = 1")).WillReturnRows(sqlmock.NewRows([]string{"s",
+	m.travel.ExpectQuery(re("FROM budget_line GROUP BY budget_year")).WillReturnRows(sqlmock.NewRows([]string{"s",
 		"e"}).AddRow("2027-01-01", "2027-12-31"))
 	m.alloc.ExpectQuery(re("SELECT a.id, a.engagement_id, a.email FROM allocation AS a")).
 		WillReturnRows(sqlmock.NewRows([]string{"id", "e", "m"}).AddRow("A0000000001", "E07201", "jane@example.com").
@@ -50,7 +50,7 @@ func TestReconcile_OrphanOpenRowsAreWithdrawnAndApprovedOnesOnlyReported(t *test
 	withAllocationBudget(t, true)
 	withBudgetsEnabled(t, true)
 	a, m := newAllocationBudgetRepo(t)
-	m.travel.ExpectQuery(re("FROM budget_year WHERE is_active = 1")).WillReturnRows(sqlmock.NewRows([]string{"s", "e"}))
+	m.travel.ExpectQuery(re("FROM budget_line GROUP BY budget_year")).WillReturnRows(sqlmock.NewRows([]string{"s", "e"}))
 	m.travel.ExpectQuery(re("FROM allocation_budget\n\t\t\tWHERE allocation_id > ?")).
 		WithArgs("", "NoLine", "Pending", "PendingLeadership", "Approved", defaultReconcileLimits.page).
 		WillReturnRows(sqlmock.NewRows([]string{"a", "s", "j"}).AddRow("G1", "Pending", "").AddRow("G2", "Approved",
@@ -70,7 +70,7 @@ func TestReconcile_AnOrphanThatQualifiesUnderTheLockIsLeftAlone(t *testing.T) {
 	withAllocationBudget(t, true)
 	withBudgetsEnabled(t, true)
 	a, m := newAllocationBudgetRepo(t)
-	m.travel.ExpectQuery(re("FROM budget_year WHERE is_active = 1")).WillReturnRows(sqlmock.NewRows([]string{"s", "e"}))
+	m.travel.ExpectQuery(re("FROM budget_line GROUP BY budget_year")).WillReturnRows(sqlmock.NewRows([]string{"s", "e"}))
 	orphanPage(m, [][]driver.Value{{"G1", "Pending", ""}})
 	expectWithdrawOrphan(m, "Pending", true, 0)
 	noOpenNoLine(m)
@@ -85,7 +85,7 @@ func TestReconcile_ARowAnotherPodClosedIsNotCounted(t *testing.T) {
 	withAllocationBudget(t, true)
 	withBudgetsEnabled(t, true)
 	a, m := newAllocationBudgetRepo(t)
-	m.travel.ExpectQuery(re("FROM budget_year WHERE is_active = 1")).WillReturnRows(sqlmock.NewRows([]string{"s", "e"}))
+	m.travel.ExpectQuery(re("FROM budget_line GROUP BY budget_year")).WillReturnRows(sqlmock.NewRows([]string{"s", "e"}))
 	orphanPage(m, [][]driver.Value{{"G1", "Pending", ""}})
 	expectWithdrawOrphan(m, "Pending", false, 0)
 	noOpenNoLine(m)
@@ -102,7 +102,7 @@ func TestReconcile_WithdrawalsAreCappedPerPass(t *testing.T) {
 	lim := defaultReconcileLimits
 	lim.withdrawCap = 1
 	a.limitsOverride = &lim
-	m.travel.ExpectQuery(re("FROM budget_year WHERE is_active = 1")).WillReturnRows(sqlmock.NewRows([]string{"s", "e"}))
+	m.travel.ExpectQuery(re("FROM budget_line GROUP BY budget_year")).WillReturnRows(sqlmock.NewRows([]string{"s", "e"}))
 	orphanPage(m, [][]driver.Value{{"G1", "Pending", ""}, {"G2", "NoLine", ""}})
 	expectWithdrawOrphan(m, "Pending", false, 1)
 	noOpenNoLine(m)
@@ -121,14 +121,14 @@ func TestReconcile_TheOrphanScanResumesAfterItsCap(t *testing.T) {
 	lim := defaultReconcileLimits
 	lim.page, lim.max = 2, 2
 	a.limitsOverride = &lim
-	m.travel.ExpectQuery(re("FROM budget_year WHERE is_active = 1")).WillReturnRows(sqlmock.NewRows([]string{"s", "e"}))
+	m.travel.ExpectQuery(re("FROM budget_line GROUP BY budget_year")).WillReturnRows(sqlmock.NewRows([]string{"s", "e"}))
 	orphanPage(m, [][]driver.Value{{"G1", "Pending", ""}, {"G2", "Pending", ""}}, "G1", "G2")
 	noOpenNoLine(m)
 	out, err := a.Reconcile(ctx(), domain.BudgetReconcileRequest{UpdatedBy: "budget-sweep"})
 	if err != nil || !out.Capped {
 		t.Fatalf("first pass: %+v err = %v", out, err)
 	}
-	m.travel.ExpectQuery(re("FROM budget_year WHERE is_active = 1")).WillReturnRows(sqlmock.NewRows([]string{"s", "e"}))
+	m.travel.ExpectQuery(re("FROM budget_line GROUP BY budget_year")).WillReturnRows(sqlmock.NewRows([]string{"s", "e"}))
 	m.travel.ExpectQuery(re("FROM allocation_budget\n\t\t\tWHERE allocation_id > ?")).
 		WithArgs("G2", "NoLine", "Pending", "PendingLeadership", "Approved", 2).
 		WillReturnRows(sqlmock.NewRows([]string{"a", "s", "j"}))
@@ -149,7 +149,7 @@ func TestReconcile_ACapBeforeAnyAttemptKeepsTheCursor(t *testing.T) {
 	lim.ensureCap = 0
 	a.limitsOverride = &lim
 	a.cursors().set("c", "S5")
-	m.travel.ExpectQuery(re("FROM budget_year WHERE is_active = 1")).WillReturnRows(sqlmock.NewRows([]string{"s", "e"}))
+	m.travel.ExpectQuery(re("FROM budget_line GROUP BY budget_year")).WillReturnRows(sqlmock.NewRows([]string{"s", "e"}))
 	m.travel.ExpectQuery(re("FROM allocation_budget\n\t\t\tWHERE allocation_id > ?")).WillReturnRows(sqlmock.NewRows([]string{"a", "s", "j"}))
 	m.travel.ExpectQuery(re("SELECT allocation_id FROM allocation_budget WHERE allocation_id > ? AND status = ?")).
 		WithArgs("S5", "NoLine", lim.page).WillReturnRows(sqlmock.NewRows([]string{"a"}).AddRow("S6"))
@@ -170,7 +170,7 @@ func TestReconcile_TooManyOrphansAbortsTheWithdrawals(t *testing.T) {
 	lim := defaultReconcileLimits
 	lim.orphanAbove = 1
 	a.limitsOverride = &lim
-	m.travel.ExpectQuery(re("FROM budget_year WHERE is_active = 1")).WillReturnRows(sqlmock.NewRows([]string{"s", "e"}))
+	m.travel.ExpectQuery(re("FROM budget_line GROUP BY budget_year")).WillReturnRows(sqlmock.NewRows([]string{"s", "e"}))
 	orphanPage(m, [][]driver.Value{{"G1", "Pending", ""}, {"G2", "NoLine", ""}})
 	noOpenNoLine(m)
 	out, err := a.Reconcile(ctx(), domain.BudgetReconcileRequest{UpdatedBy: "budget-sweep"})
@@ -184,7 +184,7 @@ func TestReconcile_DryRunWritesNothing(t *testing.T) {
 	withAllocationBudget(t, true)
 	withBudgetsEnabled(t, true)
 	a, m := newAllocationBudgetRepo(t)
-	m.travel.ExpectQuery(re("FROM budget_year WHERE is_active = 1")).WillReturnRows(sqlmock.NewRows([]string{"s",
+	m.travel.ExpectQuery(re("FROM budget_line GROUP BY budget_year")).WillReturnRows(sqlmock.NewRows([]string{"s",
 		"e"}).AddRow("2027-01-01", "2027-12-31"))
 	m.alloc.ExpectQuery(re("SELECT a.id, a.engagement_id, a.email FROM allocation AS a")).
 		WillReturnRows(sqlmock.NewRows([]string{"id", "e", "m"}).AddRow("A0000000001", "E07201", "jane@example.com"))
@@ -204,7 +204,7 @@ func TestReconcile_AScopeLimitsEveryPhase(t *testing.T) {
 	withAllocationBudget(t, true)
 	withBudgetsEnabled(t, true)
 	a, m := newAllocationBudgetRepo(t)
-	m.travel.ExpectQuery(re("FROM budget_year WHERE is_active = 1")).WillReturnRows(sqlmock.NewRows([]string{"s",
+	m.travel.ExpectQuery(re("FROM budget_line GROUP BY budget_year")).WillReturnRows(sqlmock.NewRows([]string{"s",
 		"e"}).AddRow("2027-01-01", "2027-12-31"))
 	m.alloc.ExpectQuery(re("AND a.id IN (?)")).WillReturnRows(sqlmock.NewRows([]string{"id", "e", "m"}))
 	m.travel.ExpectQuery(re("AND allocation_id IN (?) ORDER BY allocation_id LIMIT ?")).WillReturnRows(sqlmock.NewRows([]string{"a", "s", "j"}))
@@ -224,7 +224,7 @@ func TestReconcile_TheCapCountsChangesAndTheNextPassContinues(t *testing.T) {
 	lim.ensureCap = 1
 	a.limitsOverride = &lim
 	pass := func(afterID string, ids ...string) {
-		m.travel.ExpectQuery(re("FROM budget_year WHERE is_active = 1")).WillReturnRows(sqlmock.NewRows([]string{"s", "e"}))
+		m.travel.ExpectQuery(re("FROM budget_line GROUP BY budget_year")).WillReturnRows(sqlmock.NewRows([]string{"s", "e"}))
 		m.travel.ExpectQuery(re("FROM allocation_budget\n\t\t\tWHERE allocation_id > ?")).WillReturnRows(sqlmock.NewRows([]string{"a", "s", "j"}))
 		r := sqlmock.NewRows([]string{"a"})
 		for _, id := range ids {
@@ -262,7 +262,7 @@ func TestReconcile_PagesThroughEveryNoLineRow(t *testing.T) {
 	lim := defaultReconcileLimits
 	lim.page = 2
 	a.limitsOverride = &lim
-	m.travel.ExpectQuery(re("FROM budget_year WHERE is_active = 1")).WillReturnRows(sqlmock.NewRows([]string{"s", "e"}))
+	m.travel.ExpectQuery(re("FROM budget_line GROUP BY budget_year")).WillReturnRows(sqlmock.NewRows([]string{"s", "e"}))
 	m.travel.ExpectQuery(re("FROM allocation_budget\n\t\t\tWHERE allocation_id > ?")).WillReturnRows(sqlmock.NewRows([]string{"a", "s", "j"}))
 	// Page 1: two stuck rows (no line yet). Page 2: the resolvable one.
 	m.travel.ExpectQuery(re("SELECT allocation_id FROM allocation_budget WHERE allocation_id > ? AND status = ?")).WithArgs("", "NoLine", 2).
@@ -298,7 +298,7 @@ func TestReconcile_MarksStaleRowsOnlyInAFullPass(t *testing.T) {
 	withBudgetsEnabled(t, true)
 	a, m := newAllocationBudgetRepo(t)
 	m.travel.ExpectExec(re("UPDATE allocation_budget SET notified_key = CONCAT(status, '#', state_seq)")).WillReturnResult(sqlmock.NewResult(0, 1))
-	m.travel.ExpectQuery(re("FROM budget_year WHERE is_active = 1")).WillReturnRows(sqlmock.NewRows([]string{"s", "e"}))
+	m.travel.ExpectQuery(re("FROM budget_line GROUP BY budget_year")).WillReturnRows(sqlmock.NewRows([]string{"s", "e"}))
 	m.travel.ExpectQuery(re("FROM allocation_budget\n\t\t\tWHERE allocation_id > ?")).WillReturnRows(sqlmock.NewRows([]string{"a", "s", "j"}))
 	noOpenNoLine(m)
 	if _, err := a.Reconcile(ctx(), domain.BudgetReconcileRequest{UpdatedBy: "x"}); err != nil {
@@ -307,7 +307,7 @@ func TestReconcile_MarksStaleRowsOnlyInAFullPass(t *testing.T) {
 	m.verify(t)
 	// A dry run or a scoped pass writes nothing.
 	a, m = newAllocationBudgetRepo(t)
-	m.travel.ExpectQuery(re("FROM budget_year WHERE is_active = 1")).WillReturnRows(sqlmock.NewRows([]string{"s", "e"}))
+	m.travel.ExpectQuery(re("FROM budget_line GROUP BY budget_year")).WillReturnRows(sqlmock.NewRows([]string{"s", "e"}))
 	m.travel.ExpectQuery(re("FROM allocation_budget\n\t\t\tWHERE allocation_id > ?")).WillReturnRows(sqlmock.NewRows([]string{"a", "s", "j"}))
 	m.travel.ExpectQuery(re("SELECT allocation_id FROM allocation_budget WHERE allocation_id > ? AND status = ?")).WillReturnRows(sqlmock.NewRows([]string{"a"}))
 	if _, err := a.Reconcile(ctx(), domain.BudgetReconcileRequest{UpdatedBy: "x", DryRun: true}); err != nil {

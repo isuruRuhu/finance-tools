@@ -174,7 +174,7 @@ func withBudgetsEnabled(t *testing.T, on bool) {
 // expectBudgetYear expects the year read of a budgeted step (only while budgets apply).
 
 func expectBudgetYear(m allocationMocks, year any) {
-	m.travel.ExpectQuery(re("SELECT (SELECT y.budget_year FROM budget_year")).WillReturnRows(sqlmock.NewRows([]string{"y"}).AddRow(year))
+	m.travel.ExpectQuery(re("SELECT (SELECT l.budget_year FROM budget_line AS l WHERE l.budget_year = YEAR(DATE(?))")).WillReturnRows(sqlmock.NewRows([]string{"y"}).AddRow(year))
 }
 
 // expectLine expects the type's line of a year: none, or a line that needs approval or not.
@@ -230,6 +230,22 @@ func loadEnsureCases(t *testing.T) []ensureCase {
 	return cases
 }
 
+// expectRollOver expects what ensure does first: read the allocation and, when budgets govern it, make sure its
+// year has lines (here it already has, so nothing is copied).
+func expectRollOver(m allocationMocks, governed bool) {
+	expectAllocationRead(m, "Confirmed", "Yes")
+	if governed {
+		expectYearHasLines(m)
+	}
+}
+
+// expectYearHasLines expects the transaction of rollOverYearIn finding lines in the year.
+func expectYearHasLines(m allocationMocks) {
+	m.travel.ExpectBegin()
+	m.travel.ExpectQuery(re("SELECT COUNT(*) FROM budget_line WHERE budget_year = ?")).WillReturnRows(sqlmock.NewRows([]string{"n"}).AddRow(3))
+	m.travel.ExpectCommit()
+}
+
 // expectEnsure expects exactly the SQL ensure runs for a case.
 
 func expectEnsure(m allocationMocks, c ensureCase) {
@@ -243,6 +259,8 @@ func expectEnsure(m allocationMocks, c ensureCase) {
 		if n == 0 {
 			return
 		}
+	} else {
+		expectRollOver(m, !c.Old)
 	}
 	m.travel.ExpectBegin()
 	var row []driver.Value
@@ -595,7 +613,7 @@ func withdrawInOwnTx(r *allocationRepo, id, actor string) error {
 // a trip: the same view as the allocation search.
 
 func expectBudgetYearOn(m sqlmock.Sqlmock, year any) {
-	m.ExpectQuery(re("SELECT (SELECT y.budget_year FROM budget_year")).WillReturnRows(sqlmock.NewRows([]string{"y"}).AddRow(year))
+	m.ExpectQuery(re("SELECT (SELECT l.budget_year FROM budget_line AS l WHERE l.budget_year = YEAR(DATE(?))")).WillReturnRows(sqlmock.NewRows([]string{"y"}).AddRow(year))
 }
 
 // On an OWNER approval the entity takes one value from the caller: overBudget decides whether leadership must approve

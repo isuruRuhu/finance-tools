@@ -70,6 +70,7 @@ func TestEnsure_ACancelledAllocationClosesItsRow(t *testing.T) {
 	withAllocationBudget(t, true)
 	withBudgetsEnabled(t, true)
 	m := newAllocationMocks(t)
+	expectAllocationRead(m, "Tentative", "Yes") // the pre-read: it no longer qualifies, so no year is rolled over
 	m.travel.ExpectBegin()
 	expectLockedRow(m, abRow("Pending", nil))
 	expectAllocationRead(m, "Tentative", "Yes")
@@ -90,6 +91,7 @@ func TestEnsure_ThePlaceholderIsDroppedWhenTheAllocationIsNotGoverned(t *testing
 	withAllocationBudget(t, true)
 	withBudgetsEnabled(t, true)
 	m := newAllocationMocks(t)
+	expectRollOver(m, true)
 	m.travel.ExpectBegin()
 	expectLockedRow(m, nil)
 	expectAllocationRead(m, "Confirmed", "Yes") // pre-read: inside the go-live window

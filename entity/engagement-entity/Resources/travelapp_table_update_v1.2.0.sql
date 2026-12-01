@@ -13,17 +13,10 @@
 -- KIND, either express or implied. See the License for the
 -- specific language governing permissions and limitations
 
--- FY27 travel budgets: five new tables in travelapp. (An earlier version of this script also created three
+-- FY27 travel budgets: four new tables in travelapp. (An earlier version of this script also created three
 -- rule tables that nothing reads; see the README.) Nothing existing is changed. Every statement is CREATE TABLE IF NOT EXISTS, so a second run
--- changes nothing. No data is inserted: the year, lines and amounts are loaded separately.
-
--- Financial years. A trip belongs to the year containing its start date.
-CREATE TABLE IF NOT EXISTS travelapp.budget_year (
-  budget_year SMALLINT UNSIGNED NOT NULL PRIMARY KEY,
-  start_date DATE NOT NULL,
-  end_date DATE NOT NULL,
-  is_active TINYINT(1) NOT NULL DEFAULT 1
-) ENGINE = InnoDB DEFAULT CHARSET = utf8mb4;
+-- changes nothing. No data is inserted: the lines and amounts are loaded separately. There is no table of years: a budget year is
+-- the calendar year of a trip's start date and exists when it has lines.
 
 -- One budget line per year. code is stable across years.
 CREATE TABLE IF NOT EXISTS travelapp.budget_line (

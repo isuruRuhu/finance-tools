@@ -194,7 +194,7 @@ func (p *reconcilePass) missing(ctx context.Context) error {
 		return nil
 	}
 	a := p.a
-	rows, err := a.r.travel.QueryContext(ctx, `SELECT DATE_FORMAT(start_date, '%Y-%m-%d'), DATE_FORMAT(end_date, '%Y-%m-%d') FROM budget_year WHERE is_active = 1`)
+	rows, err := a.r.travel.QueryContext(ctx, `SELECT CONCAT(budget_year, '-01-01'), CONCAT(budget_year, '-12-31') FROM budget_line GROUP BY budget_year`)
 	if err != nil {
 		return fmt.Errorf("reconcile years: %w", err)
 	}

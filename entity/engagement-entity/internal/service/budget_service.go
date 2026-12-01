@@ -185,15 +185,7 @@ func (s *budgetService) CreateLine(ctx context.Context, in domain.BudgetLineCrea
 	if err := budgetApprovalOK(in.ApprovalRequired != nil && *in.ApprovalRequired, owners); err != nil {
 		return domain.BudgetLine{}, err
 	}
-	years, err := s.repo.Years(ctx)
-	if err != nil {
-		return domain.BudgetLine{}, err
-	}
-	known := false
-	for _, y := range years {
-		known = known || y.Year == in.Year
-	}
-	if !known {
+	if in.Year < 2000 || in.Year > time.Now().UTC().Year()+repository.BudgetYearMaxAhead {
 		return domain.BudgetLine{}, budgetBad("Unknown budget year.")
 	}
 	id, err := s.repo.CreateLine(ctx, in)

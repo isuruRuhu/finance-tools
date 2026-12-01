@@ -77,13 +77,15 @@ func TestBudgetRoutes_ReadsAndWrites(t *testing.T) {
 	h, _, tm := newTestRouter(t)
 	lineCols := []string{"id", "y", "code", "f", "s", "amt", "st", "so", "ub", "ua", "ap"}
 
-	tm.ExpectQuery("FROM budget_year").WillReturnRows(sqlmock.NewRows([]string{"y", "s", "e", "a"}).AddRow(2027,
-		"2027-01-01", "2027-12-31", true))
+	tm.ExpectQuery("SELECT DISTINCT budget_year FROM budget_line").WillReturnRows(sqlmock.NewRows([]string{"y"}).AddRow(2027))
 	rec := engagementServe(h, "GET", "/budgets/years", "")
-	if rec.Code != 200 || strings.TrimSpace(rec.Body.String()) != `{"years":[{"year":2027,"startDate":"2027-01-01","endDate":"2027-12-31","isActive":true}]}` {
+	if rec.Code != 200 || !strings.Contains(rec.Body.String(), `{"year":2027,"startDate":"2027-01-01","endDate":"2027-12-31","isActive":true}`) {
 		t.Errorf("years: %d %s", rec.Code, rec.Body)
 	}
 
+	tm.ExpectBegin() // the year has lines: nothing is copied
+	tm.ExpectQuery("SELECT COUNT").WillReturnRows(sqlmock.NewRows([]string{"n"}).AddRow(1))
+	tm.ExpectCommit()
 	tm.ExpectQuery("FROM budget_line AS l").WillReturnRows(sqlmock.NewRows(lineCols).
 		AddRow(7, 2027, "SALES_APAC", "Sales", "APAC", 60000.0, "Active", 30, nil, nil, 0))
 	tm.ExpectQuery("FROM budget_line_holder").WillReturnRows(sqlmock.NewRows([]string{"line_id", "email"}).AddRow(7,
@@ -93,10 +95,9 @@ func TestBudgetRoutes_ReadsAndWrites(t *testing.T) {
 		t.Errorf("lines: %d %s", rec.Code, rec.Body)
 	}
 
-	// POST: years check, insert, read back.
-	tm.ExpectQuery("FROM budget_year").WillReturnRows(sqlmock.NewRows([]string{"y", "s", "e", "a"}).AddRow(2027,
-		"2027-01-01", "2027-12-31", true))
+	// POST: roll-over check, insert, read back.
 	tm.ExpectBegin()
+	tm.ExpectQuery("SELECT COUNT").WillReturnRows(sqlmock.NewRows([]string{"n"}).AddRow(1))
 	tm.ExpectExec("INSERT INTO budget_line ").WillReturnResult(sqlmock.NewResult(8, 1))
 	tm.ExpectExec("DELETE FROM budget_line_holder").WillReturnResult(sqlmock.NewResult(0, 0))
 	tm.ExpectExec("INSERT INTO budget_line_holder").WithArgs(int64(8),

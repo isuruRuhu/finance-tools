@@ -222,9 +222,6 @@ func (a *allocationBudgetRepo) List(ctx context.Context, f domain.AllocationBudg
 	return out, total, rows.Err()
 }
 
-// budgetYearOf is the active budget year holding a date, as a sub select.
-const budgetYearOf = `(SELECT y.budget_year FROM budget_year AS y WHERE DATE(?) BETWEEN y.start_date AND y.end_date AND y.is_active = 1 LIMIT 1)`
-
 // lineApproval reports whether a trip on the line needs its approval. The line
 // must be Active and of the year, else the caller asked for something that
 // cannot be: a 400, never "no approval needed". A line that requires approval
