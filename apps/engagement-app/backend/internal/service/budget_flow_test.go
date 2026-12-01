@@ -702,3 +702,32 @@ func (f *settingsFake) SettingsUpdateAllocationType(_ context.Context, id int,
 	f.updated++
 	return engagemententity.AllocationType{ID: id}, nil
 }
+
+// The approvals list carries the stateKey of each row; a decision that sends it back is applied only while the row
+// is still in that state (an edit or a line change moves the key), and one without it works as before.
+func TestFlow_ADecisionIsBoundToTheStateTheApproverSaw(t *testing.T) {
+	f := newFlow(true, true)
+	f.bf.addAlloc(rec("Pending", 2))
+	ctx := context.Background()
+	owner := ownerPerms("owner1@wso2.com")
+	pg, err := f.bs.Approvals(ctx, owner, false, "", 50, 0)
+	if err != nil || len(pg.Items) != 1 || pg.Items[0].StateKey != "Pending#1" {
+		t.Fatalf("the item must carry the state key: %+v %v", pg, err)
+	}
+	// The row is started again (an edit): the old key is refused and nothing is decided.
+	moved := rec("Pending", 2)
+	f.bf.mu.Lock()
+	f.bf.put(&moved)
+	f.bf.mu.Unlock()
+	_, err = f.bs.DecideAllocation(ctx, owner, "A0000000099", domain.BudgetApprovalDecide{Decision: "approved", StateKey: "Pending#1"})
+	var c *apierror.ConflictError
+	if !errors.As(err, &c) || c.Msg != "This allocation changed. Review it again." || len(f.bf.alDecided) != 0 {
+		t.Fatalf("stale key: err = %v decided = %d", err, len(f.bf.alDecided))
+	}
+	// The current key, and no key at all, are decided.
+	if _, err = f.bs.DecideAllocation(ctx, owner, "A0000000099",
+		domain.BudgetApprovalDecide{Decision: "approved", StateKey: "Pending#2"}); err != nil || len(f.bf.alDecided) != 1 ||
+		f.bf.alDecided[0].StateKey != "Pending#2" {
+		t.Fatalf("current key: err = %v", err)
+	}
+}

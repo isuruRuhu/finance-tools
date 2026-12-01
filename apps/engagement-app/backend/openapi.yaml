@@ -2823,6 +2823,7 @@ paths:
               properties:
                 decision: { type: string, enum: [Approved, Rejected] }
                 reason: { type: string, maxLength: 500, description: Optional. }
+                stateKey: { type: string, description: 'Optional. The stateKey of the approval item the approver was shown (GET /budgets/approvals). When present and not the row''s current one the decision is refused with 409 "This allocation changed. Review it again." and nothing changes; absent means no check.' }
       responses:
         '200':
           description: The allocation's budget
@@ -2832,7 +2833,7 @@ paths:
         '400': { $ref: '#/components/responses/BadRequest' }
         '403': { $ref: '#/components/responses/Forbidden' }
         '404': { $ref: '#/components/responses/NotFound' }
-        '409': { description: 'The allocation is not waiting for a budget decision (decided already, rejected, withdrawn), it changed after the approver was asked (the row was started again and the owners are asked once more), or budgets are not active (switched off, or the tables missing).' }
+        '409': { description: 'The allocation is not waiting for a budget decision (decided already, rejected, withdrawn), it changed after the approver was asked (the row was started again and the owners are asked once more), budgets are not active (switched off, or the tables missing), or the stateKey sent is not the row''s current one ("This allocation changed. Review it again.").' }
         '503':
           description: 'Retryable, nothing changed: exchange rates are still being fetched or the cost ledger is too large to read in full, so the figures are not complete. The body is the usual error with reason "preparing" and the response carries Retry-After. A rejection never depends on the figures and is not refused for this.'
           headers:
@@ -4808,6 +4809,7 @@ components:
       type: object
       properties:
         allocationId: { type: string }
+        stateKey: { type: string, description: 'The state of the row this item shows. Send it back with the decision so it is applied only to what was shown.' }
         stage: { type: string, enum: [OWNER, LEADERSHIP] }
         jobNumber: { type: string, nullable: true, description: Null until the trip is created. }
         breakdown: { allOf: [{ $ref: '#/components/schemas/BudgetBreakdown' }], nullable: true }

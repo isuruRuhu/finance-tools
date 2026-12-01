@@ -376,6 +376,9 @@ func (f *budgetFake) DecideAllocationBudget(_ context.Context, id string,
 	if a.Status != expect || a.BudgetLineID == nil || *a.BudgetLineID != in.BudgetLineID {
 		return engagemententity.AllocationBudgetDecision{}, upstream(409)
 	}
+	if in.StateKey != "" && in.StateKey != a.StateKey {
+		return engagemententity.AllocationBudgetDecision{}, upstream(409) // the entity refuses a state the approver did not see
+	}
 	f.alDecided = append(f.alDecided, in)
 	by := in.DecidedBy
 	res := engagemententity.AllocationBudgetDecision{}

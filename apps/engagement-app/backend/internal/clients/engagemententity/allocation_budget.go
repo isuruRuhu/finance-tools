@@ -128,6 +128,8 @@ type AllocationBudgetDecisionRequest struct {
 	DecidedBy    string           `json:"decidedBy"`
 	OverBudget   bool             `json:"overBudget"`
 	Breakdown    *BudgetBreakdown `json:"breakdown,omitempty"`
+	// StateKey is the state the approver was shown: the entity refuses (409) a decision on another state.
+	StateKey string `json:"stateKey,omitempty"`
 }
 
 // AllocationBudgetDecision is the result of a decision or a resolve.

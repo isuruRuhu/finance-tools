@@ -326,7 +326,9 @@ type BudgetApprovalItem struct {
 	// AllocationID and Stage (OWNER or LEADERSHIP) key an item of the
 	// allocation based flow. JobNumber is null until the trip exists, and for
 	// an item of a pre-existing trip AllocationID is empty.
-	AllocationID   string             `json:"allocationId"`
+	AllocationID string `json:"allocationId"`
+	// StateKey identifies the state of the row this item shows; send it back with the decision.
+	StateKey       string             `json:"stateKey"`
 	Stage          string             `json:"stage"`
 	JobNumber      *string            `json:"jobNumber"`
 	TravellerEmail *string            `json:"travellerEmail"`
@@ -373,6 +375,9 @@ type BudgetApprovalDecide struct {
 	// Decision is Approved or Rejected.
 	Decision string `json:"decision"`
 	Reason   string `json:"reason"`
+	// StateKey is the stateKey of the approval item the approver was shown. Optional: when present and not the
+	// row's current one the decision is refused (409) and nothing changes.
+	StateKey string `json:"stateKey"`
 }
 
 // TripBudgetSet is the body of PUT /travel-requests/{jobNumber}/budget-line.

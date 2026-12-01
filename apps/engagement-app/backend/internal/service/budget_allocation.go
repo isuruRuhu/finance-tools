@@ -606,6 +606,11 @@ func (s *BudgetService) DecideAllocation(ctx context.Context, p domain.Perms, al
 			return none, engagementForbidden()
 		}
 	}
+	// The approver decides on what they were shown: a row that moved on (edited, another line) is refused.
+	changed := &apierror.ConflictError{Msg: "This allocation changed. Review it again."}
+	if in.StateKey != "" && in.StateKey != rec.StateKey {
+		return none, changed
+	}
 	// Figures as they are now. A rejection never depends on them: it is recorded
 	// with the breakdown when there is one and goes ahead without it otherwise.
 	bd, err := s.freshBreakdownWith(ctx, *rec.BudgetYear, lines, line.ID, rec.Country)
@@ -619,7 +624,7 @@ func (s *BudgetService) DecideAllocation(ctx context.Context, p domain.Perms, al
 		bd = nil
 	}
 	d := engagemententity.AllocationBudgetDecisionRequest{Stage: stage, Decision: decision, BudgetLineID: line.ID,
-		DecidedBy: p.Email,
+		DecidedBy: p.Email, StateKey: in.StateKey,
 		Breakdown: entityBreakdown(bd)}
 	if reason != "" {
 		d.Reason = &reason
@@ -1070,7 +1075,7 @@ func (s *BudgetService) Approvals(ctx context.Context, p domain.Perms, decided b
 			stage = domain.BudgetStageLeadership
 		}
 		tr, al := r.TravellerEmail, r.AddedBy
-		it := domain.BudgetApprovalItem{AllocationID: r.AllocationID, Stage: stage, JobNumber: r.JobNumber,
+		it := domain.BudgetApprovalItem{AllocationID: r.AllocationID, StateKey: r.StateKey, Stage: stage, JobNumber: r.JobNumber,
 			TravellerEmail: &tr,
 			TravellerName:  name(tr), Country: r.Country, StartDate: &r.StartDate, EndDate: &r.EndDate, AllocationType: r.AllocationType,
 			CustomerName: r.CustomerName, Line: &domain.BudgetLineRef{LineID: l.ID,
