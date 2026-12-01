@@ -215,9 +215,8 @@ Each script holds one statement, so it runs with Ctrl+Enter or as a script.
 | `Resources/travelapp_table_update_v1.2.1.sql` | Travel budgets: several owners per line (`budget_line_holder`). Needed only by a database that ran an older v1.2.0. |
 | `Resources/travelapp_table_update_v1.2.2.sql` | Travel budgets: owner approval columns (`approval_required` and the trip approval fields). Run once. |
 | `Resources/travelapp_table_update_v1.2.3.sql` | Travel budgets: `allocation_budget` (with the notification markers) and `budget_leadership_approver`. Safe to re-run; the entity treats a table of an older shape as not installed. |
-| `Resources/travelapp_budget_seed_fy27_v1.2.0.sql` | Travel budgets: the FY27 year, lines and allocation type rules. Idempotent; run after v1.2.2. |
 
-Budget scripts, in order: v1.2.0, v1.2.1 (only if an older v1.2.0 ran), v1.2.2, v1.2.3, then the seed. The v1.1.x scripts are independent of them, and there is no number clash.
+Budget scripts, in order: v1.2.0, v1.2.1 (only if an older v1.2.0 ran), v1.2.2, v1.2.3. They create tables only. The budget year, the lines and their amounts are data, kept outside the repo and loaded per environment after v1.2.3. The v1.1.x scripts are independent of them, and there is no number clash.
 
 **The budget rule is one rule: the allocation type decides the line.** `budget_allocation_type_rule` holds `LINE` (with a line code) or `NONE` per allocation type; a type with no rule, a `NONE` rule or a legacy REGION, TEAM or ENGAGEMENT row has **no line**, and from go-live every allocation of such a type is held `NoLine` until a super admin of both apps gives the type a line. The FY27 seed therefore only seeds `LINE` rows: the types that used to map by region, team or engagement show as "no line" in the backend's readiness check until a line is set. `budget_region_rule`, `budget_team_rule` and `engagement_budget_line` are unused leftovers on a database that ran an earlier v1.2.0 (nothing reads them, nothing was dropped); a new install no longer creates them.
 

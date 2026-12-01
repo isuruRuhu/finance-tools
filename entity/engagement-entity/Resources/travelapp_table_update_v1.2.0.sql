@@ -15,7 +15,7 @@
 
 -- FY27 travel budgets: five new tables in travelapp. (An earlier version of this script also created three
 -- rule tables that nothing reads; see the README.) Nothing existing is changed. Every statement is CREATE TABLE IF NOT EXISTS, so a second run
--- changes nothing. Run before travelapp_budget_seed_fy27_v1.2.0.sql.
+-- changes nothing. No data is inserted: the year, lines and amounts are loaded separately.
 
 -- Financial years. A trip belongs to the year containing its start date.
 CREATE TABLE IF NOT EXISTS travelapp.budget_year (
