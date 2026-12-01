@@ -67,13 +67,9 @@ func rollOverYear(ctx context.Context, tx *sql.Tx, year int) error {
 	if !from.Valid {
 		return nil
 	}
-	approval := ""
-	if HasBudgetApproval() {
-		approval = ", approval_required"
-	}
 	res, err := tx.ExecContext(ctx, `INSERT IGNORE INTO budget_line (budget_year, code, function_name, sub_function,
-			amount_usd, status, sort_order`+approval+`)
-		SELECT ?, code, function_name, sub_function, amount_usd, status, sort_order`+approval+`
+			amount_usd, status, sort_order, approval_required)
+		SELECT ?, code, function_name, sub_function, amount_usd, status, sort_order, approval_required
 		FROM budget_line WHERE budget_year = ? AND status = 'Active'`, year, from.Int64)
 	if err != nil {
 		return fmt.Errorf("budget year rollover lines: %w", err)

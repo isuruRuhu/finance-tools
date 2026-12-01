@@ -89,9 +89,6 @@ type allocationTravelInput struct {
 	// rateDate is the date whose NetSuite rate converts the trip's costs: the
 	// day the allocation was made. Nil means today (the trip is created now).
 	rateDate *string
-	// approvedBy, when set, marks the trip's budget Approved by that person
-	// (the trip is created after the owners approved it).
-	approvedBy string
 }
 
 // insertTravel ports the legacy insertTravel in its own travelapp
@@ -137,11 +134,7 @@ func insertTravelTx(ctx context.Context, tx *sql.Tx, in allocationTravelInput) (
 }
 
 // tripBudget is the line of a budgeted trip.
-type tripBudget struct {
-	lineID           *int
-	suggestionSource string
-	chosenBy         string
-}
+type tripBudget struct{ lineID *int }
 
 // insertTravelBudget writes the trip's budget row in the trip's transaction,
 // so the trip and its line are all-or-nothing. A line that is not Active or
@@ -154,24 +147,12 @@ func insertTravelBudget(ctx context.Context, tx *sql.Tx, job string, in allocati
 		return nil
 	}
 	const year = budgetYearOf
-	if _, err := tx.ExecContext(ctx, `INSERT INTO travel_budget (job_number, budget_year, budget_line_id, suggested_line_id,
-			suggestion_source, chosen_by, rate_date, updated_by)
+	if _, err := tx.ExecContext(ctx, `INSERT INTO travel_budget (job_number, budget_year, budget_line_id, rate_date, updated_by)
 		VALUES (?, `+year+`, (SELECT l.id FROM budget_line AS l WHERE l.id = ? AND l.status = 'Active'
-			AND l.budget_year = `+year+`), ?, ?, ?, CURDATE(), ?)`,
-		job, in.startDate, intPtr(b.lineID), in.startDate, intPtr(b.lineID), b.suggestionSource,
-		b.chosenBy, nullableActor(in.lastUpdatedBy)); err != nil {
+			AND l.budget_year = `+year+`), CURDATE(), ?)`,
+		job, in.startDate, intPtr(b.lineID), in.startDate, nullableActor(in.lastUpdatedBy)); err != nil {
 		return fmt.Errorf("allocation.insertTravel budget: %w", err)
 	}
-	if HasBudgetApproval() && in.approvedBy != "" {
-		// The trip is created after the budget was approved.
-		if _, err := tx.ExecContext(ctx, `UPDATE travel_budget SET approval_status = ?, approval_decided_by = ?,
-				approval_decided_at = NOW() WHERE job_number = ?`, domain.BudgetApprovalApproved, in.approvedBy, job); err != nil {
-			return fmt.Errorf("allocation.insertTravel budget approved: %w", err)
-		}
-	}
-	// Without an approval the trip stays with no approval status. A line that flips to approval-required cannot
-	// make it Pending: the decision to create the trip read the line with a shared lock in this transaction
-	// (lineApproval), and nothing decides a trip-keyed Pending status any more.
 	return audit.Inserted("travel_budget", "job_number", job).Record(ctx, tx,
 		audit.Event{Action: audit.Create, EntityType: "travel_budget", ParentType: "travel_request", ParentID: job,
 			Actor: in.lastUpdatedBy})
@@ -332,7 +313,7 @@ func (r *allocationRepo) Bulk(ctx context.Context, req domain.AllocationBulkRequ
 	}
 	// Changed dates restart an open decision (the fingerprint moved): decide each again. What
 	// they do is picked up by the notification sweep; a failure is logged.
-	if HasAllocationBudget() {
+	if HasBudgetTables() {
 		for _, u := range req.UpdateAllocations {
 			if u.ID == budgeted {
 				continue
@@ -520,7 +501,7 @@ func (r *allocationRepo) Update(ctx context.Context, pre domain.AllocationRecord
 	}
 	// After the commit, the allocation as committed decides its budget: a new trip is created, held,
 	// or left alone; an edit restarts an open decision; one that no longer qualifies closes it.
-	if HasAllocationBudget() && (budgeted || req.ClearanceStatus != nil || req.Status != nil || req.StartDate != nil || req.EndDate != nil) {
+	if HasBudgetTables() && (budgeted || req.ClearanceStatus != nil || req.Status != nil || req.StartDate != nil || req.EndDate != nil) {
 		r.ensureAfterCommit(ctx, pre.ID, req.UpdatedBy, &resp.Budget, &resp.TravelJobNumber)
 	}
 	post, err := r.Get(ctx, pre.ID)
@@ -618,7 +599,7 @@ func (r *allocationRepo) Delete(ctx context.Context, id string) error {
 		return err
 	}
 	// Committed: a deleted allocation closes its open budget row.
-	if HasAllocationBudget() {
+	if HasBudgetTables() {
 		if _, err := r.ensureAllocationBudget(ctx, id, ""); err != nil {
 			logReconcile("close the budget row of a deleted allocation", id, err)
 		}

@@ -17,7 +17,7 @@
 package domain
 
 // Budget decision of an allocation, kept in travelapp.allocation_budget until
-// the trip (and its job number) exists. See Resources/travelapp_table_update_v1.2.3.sql.
+// the trip (and its job number) exists. See Resources/travelapp_table_update_v1.2.0.sql.
 
 // Statuses of an allocation_budget row.
 const (
@@ -173,11 +173,10 @@ type BudgetLeadershipRequest struct {
 	UpdatedBy string   `json:"updatedBy"`
 }
 
-// BudgetLedgerAwaiting is an allocation (or a pre-existing trip) waiting for
+// BudgetLedgerAwaiting is an allocation waiting for
 // a budget approval, for the ledger's "awaiting approval" figure.
 type BudgetLedgerAwaiting struct {
 	AllocationID string  `json:"allocationId"`
-	JobNumber    *string `json:"jobNumber"`
 	BudgetLineID *int    `json:"budgetLineId"`
 	Country      *string `json:"country"`
 	StartDate    string  `json:"startDate"`

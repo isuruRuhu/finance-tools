@@ -30,13 +30,11 @@ import (
 func saveBudgetSettings(t *testing.T) {
 	t.Helper()
 	enabled, from := repository.BudgetsFlag(), repository.BudgetsEffectiveFrom()
-	tables, approval, allocation := repository.HasBudgetTables(), repository.HasBudgetApproval(), repository.HasAllocationBudget()
+	tables := repository.HasBudgetTables()
 	t.Cleanup(func() {
 		repository.SetBudgetsEnabled(enabled)
 		repository.SetBudgetsEffectiveFrom(from)
 		repository.SetBudgetTables(tables)
-		repository.SetBudgetApproval(approval)
-		repository.SetAllocationBudget(allocation)
 	})
 }
 
@@ -58,7 +56,7 @@ func TestBudgetsState_KeepsAFractionalInstant(t *testing.T) {
 func TestReconcile_AnEmptyAllocationIDsListDoesNothing(t *testing.T) {
 	saveBudgetSettings(t)
 	repository.SetBudgetTables(true)
-	repository.SetAllocationBudget(true)
+	repository.SetBudgetTables(true)
 	out, err := NewAllocationBudgetService(nil).Reconcile(context.Background(),
 		domain.BudgetReconcileRequest{UpdatedBy: "x", AllocationIDs: []string{}})
 	if err != nil || out.Capped || len(out.Results) != 0 {

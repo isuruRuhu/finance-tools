@@ -105,7 +105,7 @@ var budgetNow = time.Now
 // with budgets on it fails the call.
 func (r *allocationRepo) budgetedPath(ctx context.Context, allocationID, startDate string, added *string) (bool,
 	error) {
-	if !HasAllocationBudget() {
+	if !HasBudgetTables() {
 		return false, nil
 	}
 	fail := func(err error) (bool, error) {
@@ -204,7 +204,7 @@ func refreshSnapshotTx(ctx context.Context, tx *sql.Tx, id string, trip allocati
 // apply.
 func (r *allocationRepo) ensureAllocationBudget(ctx context.Context, id,
 	actor string) (*domain.AllocationBudgetDecision, error) {
-	if !HasAllocationBudget() {
+	if !HasBudgetTables() {
 		return nil, nil
 	}
 	if !BudgetsApply() {
@@ -375,7 +375,7 @@ func (a *allocationBudgetRepo) applyEnsure(ctx context.Context, tx *sql.Tx, old 
 	}
 	row := *old
 	row.BudgetLineID = line
-	job, err := a.createTrip(ctx, tx, row, trip, "")
+	job, err := a.createTrip(ctx, tx, row, trip)
 	if err != nil {
 		return nil, err
 	}
@@ -457,7 +457,7 @@ func (a *allocationBudgetRepo) ChangeLine(ctx context.Context, id string, lineID
 		if !needs {
 			row := *lock
 			row.BudgetLineID = &lineID
-			j, err := a.createTrip(ctx, tx, row, trip, "")
+			j, err := a.createTrip(ctx, tx, row, trip)
 			if err != nil {
 				return err
 			}
@@ -637,7 +637,7 @@ func (a *allocationBudgetRepo) Decide(ctx context.Context, id string,
 		}
 		if next == domain.AllocationBudgetApproved {
 			lock.BudgetLineID = &in.BudgetLineID
-			job, err := a.createTrip(ctx, tx, *lock, trip, in.DecidedBy)
+			job, err := a.createTrip(ctx, tx, *lock, trip)
 			if err != nil {
 				return err
 			}

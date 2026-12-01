@@ -59,16 +59,25 @@ func expectYearWithLines(tm sqlmock.Sqlmock, year int) {
 
 func TestDetectBudgetTables(t *testing.T) {
 	db, mock := mockDB(t)
-	mock.ExpectQuery(re("FROM information_schema.tables")).
-		WillReturnRows(sqlmock.NewRows([]string{"n"}).AddRow(2))
-	ok, err := DetectBudgetTables(context.Background(), db)
-	if err != nil || !ok {
-		t.Fatalf("both tables: %v, %v", ok, err)
+	count := func(n int) {
+		mock.ExpectQuery(re("FROM information_schema.tables")).WillReturnRows(sqlmock.NewRows([]string{"n"}).AddRow(n))
 	}
-	mock.ExpectQuery(re("FROM information_schema.tables")).
-		WillReturnRows(sqlmock.NewRows([]string{"n"}).AddRow(1))
+	columns := func(n int) {
+		mock.ExpectQuery(re("FROM information_schema.columns")).WillReturnRows(sqlmock.NewRows([]string{"n"}).AddRow(n))
+	}
+	count(6)
+	columns(budgetNeededColumnCount)
+	if ok, err := DetectBudgetTables(context.Background(), db); err != nil || !ok {
+		t.Fatalf("all tables and columns: %v, %v", ok, err)
+	}
+	count(5)
 	if ok, err := DetectBudgetTables(context.Background(), db); err != nil || ok {
-		t.Fatalf("one table: %v, %v", ok, err)
+		t.Fatalf("a table missing: %v, %v", ok, err)
+	}
+	count(6)
+	columns(budgetNeededColumnCount - 1)
+	if ok, err := DetectBudgetTables(context.Background(), db); err != nil || ok {
+		t.Fatalf("a column missing: %v, %v", ok, err)
 	}
 	wasTables := HasBudgetTables()
 	SetBudgetTables(false)
@@ -111,6 +120,14 @@ func TestBudgetCreateLine_InsertsActiveAndDuplicateIsConflict(t *testing.T) {
 	}
 }
 
+// expectLineGuard expects the locking reads that check, at the end of an update, that a line requiring approval has an owner.
+func expectLineGuard(tm sqlmock.Sqlmock, required bool, owners int) {
+	tm.ExpectQuery(re("SELECT approval_required FROM budget_line WHERE id = ? FOR UPDATE")).WithArgs(7).
+		WillReturnRows(sqlmock.NewRows([]string{"a"}).AddRow(required))
+	tm.ExpectQuery(re("SELECT COUNT(*) FROM budget_line_holder WHERE line_id = ? FOR UPDATE")).WithArgs(7).
+		WillReturnRows(sqlmock.NewRows([]string{"n"}).AddRow(owners))
+}
+
 func TestBudgetUpdateAndRetireLine(t *testing.T) {
 	r, tm, _ := newBudgetRepo(t, false)
 	tm.ExpectBegin()
@@ -120,6 +137,7 @@ func TestBudgetUpdateAndRetireLine(t *testing.T) {
 	tm.ExpectExec(re("DELETE FROM budget_line_holder WHERE line_id = ?")).WithArgs(int64(7)).WillReturnResult(sqlmock.NewResult(0, 1))
 	tm.ExpectExec(re("INSERT INTO budget_line_holder (line_id, email)")).WithArgs(int64(7),
 		"r@wso2.com").WillReturnResult(sqlmock.NewResult(0, 1))
+	expectLineGuard(tm, false, 1)
 	tm.ExpectCommit()
 	if err := r.UpdateLine(context.Background(), 7,
 		domain.BudgetLineUpdateRequest{FunctionName: "Sales", SubFunction: "EU",
@@ -129,6 +147,7 @@ func TestBudgetUpdateAndRetireLine(t *testing.T) {
 	// Without holderEmails the holders are left alone.
 	tm.ExpectBegin()
 	tm.ExpectExec(re("UPDATE budget_line SET function_name = ?")).WillReturnResult(sqlmock.NewResult(0, 1))
+	expectLineGuard(tm, false, 1)
 	tm.ExpectCommit()
 	if err := r.UpdateLine(context.Background(), 7,
 		domain.BudgetLineUpdateRequest{FunctionName: "Sales", SubFunction: "EU",
@@ -188,13 +207,13 @@ func TestBudgetSaveAllocationTypeRule_InsertsThenUpdates(t *testing.T) {
 }
 
 var budgetTripTestCols = []string{"job", "email", "country", "start", "end", "status", "eng", "type", "cust",
-	"year", "line", "rate", "has", "added", "ap", "reason", "by2", "at"}
+	"year", "line", "rate", "has", "added"}
 
 func TestBudgetTrip_ReadsAndNotFound(t *testing.T) {
 	r, tm, _ := newBudgetRepo(t, false)
 	tm.ExpectQuery(re("WHERE t.job_number = ?")).WithArgs("TRV-1").WillReturnRows(sqlmock.NewRows(budgetTripTestCols).
 		AddRow("TRV-1", "a@wso2.com", "Germany", "2027-01-18", "2027-01-22", "New", "1234", "Pre-Sale", "Acme",
-			2027, nil, "2026-12-10", true, "mgr@wso2.com", nil, nil, nil, nil))
+			2027, nil, "2026-12-10", true, "mgr@wso2.com"))
 	tm.ExpectQuery(re("FROM travel AS t JOIN travel_agent_employee")).WithArgs("TRV-1").
 		WillReturnRows(sqlmock.NewRows([]string{"e"}).AddRow("agent@wso2.com"))
 	b, err := r.Trip(context.Background(), "TRV-1")
@@ -211,9 +230,9 @@ func TestBudgetLedger_GroupsCostsPerTripSourceCurrency(t *testing.T) {
 	r, tm, em := newBudgetRepo(t, true)
 	tm.ExpectQuery(re("WHERE DATE(t.start_date) BETWEEN ? AND ? AND COALESCE(t.status, '') NOT IN ('Cancelled', 'On Hold') ORDER BY t.start_date, t.job_number LIMIT ?")).
 		WithArgs("2027-01-01", "2027-12-31", budgetLedgerTripMax+1).
-		WillReturnRows(sqlmock.NewRows([]string{"j", "l", "s", "c", "sd", "ed", "rd", "ap"}).
-			AddRow("TRV-1", 7, "Cancelled", "Germany", "2027-01-18", "2027-01-22", "2026-12-10", nil).
-			AddRow("TRV-2", nil, "New", "India", "2027-02-01", "2027-02-03", "2027-02-01", nil))
+		WillReturnRows(sqlmock.NewRows([]string{"j", "l", "s", "c", "sd", "ed", "rd"}).
+			AddRow("TRV-1", 7, "Cancelled", "Germany", "2027-01-18", "2027-01-22", "2026-12-10").
+			AddRow("TRV-2", nil, "New", "India", "2027-02-01", "2027-02-03", "2027-02-01"))
 	tm.ExpectQuery(re("FROM invoice AS i")).WithArgs("2027-01-01", "2027-12-31").
 		WillReturnRows(sqlmock.NewRows([]string{"j", "c", "a"}).AddRow("TRV-1", "LKR", 412000.0).AddRow("TRV-1", "USD", 10.5))
 	tm.ExpectQuery(re("FROM perdiem_payment AS pp")).
@@ -263,8 +282,8 @@ func TestBudgetLedger_GroupsCostsPerTripSourceCurrency(t *testing.T) {
 func TestBudgetLedger_KeysCardCostsByTripJobNumber(t *testing.T) {
 	r, tm, em := newBudgetRepo(t, true)
 	tm.ExpectQuery(re("FROM travel AS t")).
-		WillReturnRows(sqlmock.NewRows([]string{"j", "l", "s", "c", "sd", "ed", "rd", "ap"}).
-			AddRow("TRV-1", nil, "New", "India", "2027-02-01", "2027-02-03", "2027-02-01", nil))
+		WillReturnRows(sqlmock.NewRows([]string{"j", "l", "s", "c", "sd", "ed", "rd"}).
+			AddRow("TRV-1", nil, "New", "India", "2027-02-01", "2027-02-03", "2027-02-01"))
 	tm.ExpectQuery(re("FROM invoice AS i")).WillReturnRows(sqlmock.NewRows([]string{"j", "c", "a"}))
 	tm.ExpectQuery(re("FROM perdiem_payment AS pp")).WillReturnRows(sqlmock.NewRows([]string{"j", "c", "a"}))
 	// The expense row spells the job number in lower case; an unknown job is dropped.
@@ -286,8 +305,8 @@ func TestBudgetLedger_KeysCardCostsByTripJobNumber(t *testing.T) {
 func TestBudgetLedger_WithoutExpensePoolHasNoCardClaimOrUnassigned(t *testing.T) {
 	r, tm, _ := newBudgetRepo(t, false)
 	tm.ExpectQuery(re("FROM travel AS t LEFT JOIN travel_budget")).
-		WillReturnRows(sqlmock.NewRows([]string{"j", "l", "s", "c", "sd", "ed", "rd", "ap"}).
-			AddRow("TRV-1", nil, "New", "Germany", "2027-01-18", "2027-01-22", "2027-01-18", nil))
+		WillReturnRows(sqlmock.NewRows([]string{"j", "l", "s", "c", "sd", "ed", "rd"}).
+			AddRow("TRV-1", nil, "New", "Germany", "2027-01-18", "2027-01-22", "2027-01-18"))
 	tm.ExpectQuery(re("FROM invoice AS i")).WillReturnRows(sqlmock.NewRows([]string{"j", "c", "a"}).AddRow("TRV-1",
 		"USD", 5.0))
 	tm.ExpectQuery(re("FROM perdiem_payment AS pp")).WillReturnRows(sqlmock.NewRows([]string{"j", "c", "a"}))
@@ -303,8 +322,8 @@ func TestBudgetLedger_WithoutExpensePoolHasNoCardClaimOrUnassigned(t *testing.T)
 func TestBudgetLedger_ExpenseFailureDegrades(t *testing.T) {
 	r, tm, em := newBudgetRepo(t, true)
 	tm.ExpectQuery(re("FROM travel AS t LEFT JOIN travel_budget")).
-		WillReturnRows(sqlmock.NewRows([]string{"j", "l", "s", "c", "sd", "ed", "rd", "ap"}).
-			AddRow("TRV-1", nil, "New", "Germany", "2027-01-18", "2027-01-22", "2027-01-18", nil))
+		WillReturnRows(sqlmock.NewRows([]string{"j", "l", "s", "c", "sd", "ed", "rd"}).
+			AddRow("TRV-1", nil, "New", "Germany", "2027-01-18", "2027-01-22", "2027-01-18"))
 	tm.ExpectQuery(re("FROM invoice AS i")).WillReturnRows(sqlmock.NewRows([]string{"j", "c", "a"}).AddRow("TRV-1",
 		"USD", 5.0))
 	tm.ExpectQuery(re("FROM perdiem_payment AS pp")).WillReturnRows(sqlmock.NewRows([]string{"j", "c", "a"}))
@@ -318,7 +337,6 @@ func TestBudgetLedger_ExpenseFailureDegrades(t *testing.T) {
 
 // A line that requires approval must keep an owner in the state the transaction leaves, read under the lock.
 func TestBudgetUpdateLine_ApprovalKeepsAnOwnerWhateverAConcurrentUpdateDid(t *testing.T) {
-	withBudgetApproval(t, true)
 	r, tm, _ := newBudgetRepo(t, false)
 	for _, c := range []struct {
 		required bool

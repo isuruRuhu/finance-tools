@@ -244,8 +244,6 @@ type EngagementUpdateResponse struct {
 type EngagementTravelRef struct {
 	JobNumber string  `json:"jobNumber"`
 	Status    *string `json:"status"`
-	// ApprovalStatus is the trip's budget approval (Pending, Approved, Rejected), left out when none.
-	ApprovalStatus *string `json:"approvalStatus,omitempty"`
 }
 
 // EngagementAllocation is an allocation of an engagement with the travel

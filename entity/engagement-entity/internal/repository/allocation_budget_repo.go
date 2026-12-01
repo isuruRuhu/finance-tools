@@ -323,7 +323,7 @@ func withdrawStatusesTx(ctx context.Context, tx *sql.Tx, allocationID, actor str
 // allocation), so a re-created trip needs a new approval. liveTrip guards the
 // same case when a cancellation was missed.
 func closeApprovedOfTrip(ctx context.Context, tx *sql.Tx, jobNumber, actor string) error {
-	if !HasAllocationBudget() {
+	if !HasBudgetTables() {
 		return nil
 	}
 	t, err := audit.Track(ctx, tx, "allocation_budget", "allocation_id", `job_number = ? AND status = ?`, jobNumber, domain.AllocationBudgetApproved)
@@ -376,13 +376,10 @@ func (r *allocationRepo) allocationTrip(ctx context.Context, id string) (allocat
 func conflict(msg string) error { return &apierror.ConflictError{Msg: msg} }
 
 // createTrip inserts the trip of row in tx on its line (the same insert the
-// confirmation path makes) and links the job number. approvedBy is who approved
-// it ("" when no approval was needed).
+// confirmation path makes) and links the job number.
 func (a *allocationBudgetRepo) createTrip(ctx context.Context, tx *sql.Tx, row domain.AllocationBudget,
-	in allocationTravelInput, approvedBy string) (string, error) {
-	in.budget = &tripBudget{lineID: row.BudgetLineID, suggestionSource: domain.BudgetSourceAllocationType,
-		chosenBy: domain.BudgetChosenSystem}
-	in.approvedBy = approvedBy
+	in allocationTravelInput) (string, error) {
+	in.budget = &tripBudget{lineID: row.BudgetLineID}
 	// Never a second trip for the allocation, whatever led here.
 	live, err := liveTrip(ctx, tx, row.AllocationID)
 	if err != nil {

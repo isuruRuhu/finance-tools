@@ -25,16 +25,8 @@ import (
 	"github.com/wso2-open-operations/finance-tools/entity/engagement-entity/internal/domain"
 )
 
-func withBudgetApproval(t *testing.T, present bool) {
-	t.Helper()
-	was := HasBudgetApproval()
-	SetBudgetApproval(present)
-	t.Cleanup(func() { SetBudgetApproval(was) })
-}
-
 // A line that requires approval but has no owner reads as not requiring it.
 func TestBudgetLines_ApprovalWithoutOwnerReadsAsOff(t *testing.T) {
-	withBudgetApproval(t, true)
 	r, tm, _ := newBudgetRepo(t, false)
 	cols := []string{"id", "y", "code", "f", "s", "amt", "st", "so", "ub", "ua", "ap"}
 	tm.ExpectQuery(re("l.approval_required")).WillReturnRows(sqlmock.NewRows(cols).
@@ -48,35 +40,26 @@ func TestBudgetLines_ApprovalWithoutOwnerReadsAsOff(t *testing.T) {
 	}
 }
 
-// The Budget filter of the Travel Requests and Allocations lists.
+// The Budget filter of the Travel Requests and Allocations lists: a trip exists only once its budget is decided, so
+// the one trip state is notSet; the waiting states are the allocation's.
 func TestBudgetStatesWhere(t *testing.T) {
 	withBudgetTables(t, true)
-	withBudgetApproval(t, true)
-	if got := BudgetStatesWhere([]string{"bogus"}); got != "" {
-		t.Errorf("unknown state = %q", got)
-	}
-	got := BudgetStatesWhere([]string{"notSet", "pending", "approved", "rejected", "noApproval"})
-	for _, want := range []string{"NOT EXISTS (SELECT 1 FROM travel_budget AS b WHERE b.job_number = t.job_number AND b.budget_line_id IS NOT NULL)",
-		"b.approval_status = 'Pending'", "b.approval_status = 'Approved'", "b.approval_status = 'Rejected'", "b.approval_status IS NULL"} {
-		if !strings.Contains(got, want) {
-			t.Errorf("condition lacks %q: %s", want, got)
+	for _, states := range [][]string{{"bogus"}, {"pending", "rejected"}, {"approved", "noApproval"}} {
+		if got := BudgetStatesWhere(states); got != "" {
+			t.Errorf("%v = %q, want no trip condition", states, got)
 		}
 	}
-	// Without the approval columns nothing is pending, and a line set means no approval needed.
-	withBudgetApproval(t, false)
-	if got := BudgetStatesWhere([]string{"pending"}); got != "(1 = 0)" {
-		t.Errorf("pending without columns = %q", got)
-	}
-	if got := BudgetStatesWhere([]string{"noApproval"}); strings.Contains(got, "approval_status") {
-		t.Errorf("noApproval without columns = %q", got)
+	got := BudgetStatesWhere([]string{"pending", "notSet"})
+	if !strings.Contains(got, "NOT EXISTS (SELECT 1 FROM travel_budget AS b WHERE b.job_number = t.job_number AND b.budget_line_id IS NOT NULL)") ||
+		strings.Contains(got, "approval_status") {
+		t.Errorf("notSet = %s", got)
 	}
 }
 
 func TestTravelWhere_BudgetFilter(t *testing.T) {
 	withBudgetTables(t, true)
-	withBudgetApproval(t, true)
-	w, args := travelWhere(domain.TravelRequestSearch{BudgetStates: []string{"pending"}}, true)
-	if !strings.Contains(w, "b.approval_status = 'Pending'") || len(args) != 0 {
+	w, args := travelWhere(domain.TravelRequestSearch{BudgetStates: []string{"notSet"}}, true)
+	if !strings.Contains(w, "NOT EXISTS (SELECT 1 FROM travel_budget AS b") || len(args) != 0 {
 		t.Errorf("where = %s args = %v", w, args)
 	}
 	if w, _ := travelWhere(domain.TravelRequestSearch{}, true); strings.Contains(w, "travel_budget") {
@@ -86,11 +69,10 @@ func TestTravelWhere_BudgetFilter(t *testing.T) {
 
 func TestAllocationSearch_BudgetFilterCutsTheListToTheTripsAllocations(t *testing.T) {
 	withBudgetTables(t, true)
-	withBudgetApproval(t, true)
 	m := newAllocationMocks(t)
 	m.travel.ExpectQuery(re("SELECT DISTINCT t.allocation_id FROM travel AS t")).WillReturnRows(sqlmock.NewRows([]string{"id"}).AddRow("A1").AddRow("A2"))
 	m.alloc.ExpectQuery(re("SELECT COUNT(*)")).WillReturnRows(sqlmock.NewRows([]string{"n"}).AddRow(0))
-	req := domain.AllocationSearchRequest{EngagementTypeIDs: []int{2}, BudgetStates: []string{"pending"}, Limit: 10}
+	req := domain.AllocationSearchRequest{EngagementTypeIDs: []int{2}, BudgetStates: []string{"notSet"}, Limit: 10}
 	if _, total, err := m.repo.Search(context.Background(), req); err != nil || total != 0 {
 		t.Fatalf("total = %d, err = %v", total, err)
 	}
@@ -100,17 +82,4 @@ func TestAllocationSearch_BudgetFilterCutsTheListToTheTripsAllocations(t *testin
 		t.Fatalf("empty: %v %d %v", items, total, err)
 	}
 	m.verify(t)
-}
-
-// The allocation list carries each trip's budget approval once the columns exist.
-func TestAllocationTravelRows_CarryTheBudgetApproval(t *testing.T) {
-	withBudgetApproval(t, true)
-	m := newAllocationMocks(t)
-	m.travel.ExpectQuery(re("LEFT JOIN travel_budget AS b ON b.job_number = t.job_number")).
-		WillReturnRows(sqlmock.NewRows([]string{"j", "a", "e", "s", "ap"}).AddRow("TRV-1", "A1", "j@wso2.com", "New",
-			"Rejected"))
-	got, err := m.repo.travelRowsOf(context.Background(), []string{"A1"})
-	if err != nil || len(got["A1"]) != 1 || got["A1"][0].ApprovalStatus == nil || *got["A1"][0].ApprovalStatus != "Rejected" {
-		t.Fatalf("rows = %+v, err = %v", got, err)
-	}
 }

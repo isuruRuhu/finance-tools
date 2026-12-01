@@ -694,7 +694,7 @@ func (r *engagementRepo) Update(ctx context.Context, id string, req domain.Engag
 					return err
 				}
 				// The cancelled trip spends its budget approval.
-				if HasAllocationBudget() {
+				if HasBudgetTables() {
 					if BudgetsApply() {
 						if err := withdrawTx(ctx, ttx, a.ID, req.UpdatedBy); err != nil {
 							return err // atomic with the cancellation
@@ -810,11 +810,6 @@ func (r *engagementRepo) Allocations(ctx context.Context, id string, activeOnly 
 	}
 	q := `SELECT job_number, allocation_id, traveller_email, status
 		FROM travel WHERE allocation_id IN (` + Placeholders(len(ids)) + `) ORDER BY job_number`
-	if HasBudgetApproval() {
-		q = `SELECT t.job_number, t.allocation_id, t.traveller_email, t.status, b.approval_status
-		FROM travel AS t LEFT JOIN travel_budget AS b ON b.job_number = t.job_number
-		WHERE t.allocation_id IN (` + Placeholders(len(ids)) + `) ORDER BY t.job_number`
-	}
 	rows, err := r.travel.QueryContext(ctx, q, Args(ids)...)
 	if err != nil {
 		return nil, fmt.Errorf("travel.ForAllocations: %w", err)
@@ -824,19 +819,15 @@ func (r *engagementRepo) Allocations(ctx context.Context, id string, activeOnly 
 	refs := map[key][]domain.EngagementTravelRef{}
 	for rows.Next() {
 		var (
-			job, email           string
-			allocID, stat, appro sql.NullString
+			job, email    string
+			allocID, stat sql.NullString
 		)
-		dest := []any{&job, &allocID, &email, &stat}
-		if HasBudgetApproval() {
-			dest = append(dest, &appro)
-		}
-		if err := rows.Scan(dest...); err != nil {
+		if err := rows.Scan(&job, &allocID, &email, &stat); err != nil {
 			return nil, fmt.Errorf("travel.ForAllocations scan: %w", err)
 		}
 		k := key{allocID.String, strings.ToLower(email)}
 		refs[k] = append(refs[k],
-			domain.EngagementTravelRef{JobNumber: job, Status: engagementStr(stat), ApprovalStatus: engagementStr(appro)})
+			domain.EngagementTravelRef{JobNumber: job, Status: engagementStr(stat)})
 	}
 	if err := rows.Err(); err != nil {
 		return nil, fmt.Errorf("travel.ForAllocations rows: %w", err)
@@ -857,7 +848,7 @@ func (r *engagementRepo) Allocations(ctx context.Context, id string, activeOnly 
 // would show a held allocation as not raised. With budgets off it is logged and the roster is returned as it was.
 func (r *engagementRepo) fillBudget(ctx context.Context, engagementID string,
 	allocs []domain.EngagementAllocation) error {
-	if !HasAllocationBudget() {
+	if !HasBudgetTables() {
 		return nil
 	}
 	ids := make([]string, len(allocs))

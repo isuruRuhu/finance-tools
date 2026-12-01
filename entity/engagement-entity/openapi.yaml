@@ -2973,7 +2973,7 @@ paths:
               schema:
                 $ref: '#/components/schemas/ErrorResponse'
         '503':
-          description: The allocation budget tables do not exist yet (run Resources/travelapp_table_update_v1.2.3.sql). The budget tables of v1.2.0 missing answer 503 with a human message and the body field reason "budget_tables_missing", the only 503 a caller may read as not installed.
+          description: The budget tables do not exist yet (run Resources/travelapp_table_update_v1.2.0.sql). The budget tables of v1.2.0 missing answer 503 with a human message and the body field reason "budget_tables_missing", the only 503 a caller may read as not installed.
           content:
             application/json:
               schema:
@@ -3004,7 +3004,7 @@ paths:
               schema:
                 $ref: '#/components/schemas/ErrorResponse'
         '503':
-          description: The allocation budget tables do not exist yet (run Resources/travelapp_table_update_v1.2.3.sql)
+          description: The budget tables do not exist yet (run Resources/travelapp_table_update_v1.2.0.sql)
           content:
             application/json:
               schema:
@@ -3054,7 +3054,7 @@ paths:
               schema:
                 $ref: '#/components/schemas/ErrorResponse'
         '503':
-          description: The allocation budget tables do not exist yet (run Resources/travelapp_table_update_v1.2.3.sql)
+          description: The budget tables do not exist yet (run Resources/travelapp_table_update_v1.2.0.sql)
           content:
             application/json:
               schema:
@@ -3104,7 +3104,7 @@ paths:
               schema:
                 $ref: '#/components/schemas/ErrorResponse'
         '503':
-          description: The allocation budget tables do not exist yet (run Resources/travelapp_table_update_v1.2.3.sql)
+          description: The budget tables do not exist yet (run Resources/travelapp_table_update_v1.2.0.sql)
           content:
             application/json:
               schema:
@@ -3301,7 +3301,7 @@ paths:
               schema:
                 $ref: '#/components/schemas/BudgetLeadershipApprovers'
         '503':
-          description: The allocation budget tables do not exist yet (run Resources/travelapp_table_update_v1.2.3.sql)
+          description: The budget tables do not exist yet (run Resources/travelapp_table_update_v1.2.0.sql)
           content:
             application/json:
               schema:
@@ -3332,7 +3332,7 @@ paths:
               schema:
                 $ref: '#/components/schemas/ErrorResponse'
         '503':
-          description: The allocation budget tables do not exist yet (run Resources/travelapp_table_update_v1.2.3.sql)
+          description: The budget tables do not exist yet (run Resources/travelapp_table_update_v1.2.0.sql)
           content:
             application/json:
               schema:
@@ -4249,10 +4249,6 @@ components:
               status:
                 type: string
                 nullable: true
-              approvalStatus:
-                type: string
-                nullable: true
-                description: The trip budget approval (Pending, Approved, Rejected); left out when none.
         budget:
           $ref: '#/components/schemas/AllocationBudgetRef'
           description: The budget decision of the allocation, the same as on the allocation search, read for the whole roster in one query (Preparing included). Left out when none.
@@ -4513,10 +4509,6 @@ components:
         status:
           type: string
           nullable: true
-        approvalStatus:
-          type: string
-          nullable: true
-          description: The trip's budget approval (Pending, Approved, Rejected); left out when none.
     AllocationRecord:
       type: object
       required:
@@ -4632,15 +4624,13 @@ components:
       properties:
         budgetStates:
           type: array
-          description: Keep trips (travel requests) or allocations with a trip in any of these budget states.
+          description: Keep trips (travel requests) with no budget line (notSet), or allocations whose budget is notSet (no line), pending (waiting for a decision) or rejected. A trip exists only once its budget is decided, so pending and rejected match no trip.
           items:
             type: string
             enum:
             - notSet
             - pending
-            - approved
             - rejected
-            - noApproval
         engagementTypeIds:
           type: array
           items:
@@ -5034,15 +5024,13 @@ components:
       properties:
         budgetStates:
           type: array
-          description: Keep trips (travel requests) or allocations with a trip in any of these budget states.
+          description: Keep trips (travel requests) with no budget line (notSet), or allocations whose budget is notSet (no line), pending (waiting for a decision) or rejected. A trip exists only once its budget is decided, so pending and rejected match no trip.
           items:
             type: string
             enum:
             - notSet
             - pending
-            - approved
             - rejected
-            - noApproval
         statuses:
           type: array
           items:
@@ -6703,23 +6691,6 @@ components:
           description: Active employees of the trip's assigned travel agency. Filled by GET /budgets/trips/{jobNumber} only.
           items:
             type: string
-        approvalStatus:
-          type: string
-          nullable: true
-          enum:
-          - Pending
-          - Approved
-          - Rejected
-          description: Null when the trip needs no approval.
-        approvalReason:
-          type: string
-          nullable: true
-        approvalDecidedBy:
-          type: string
-          nullable: true
-        approvalDecidedAt:
-          type: string
-          nullable: true
     BudgetBreakdown:
       type: object
       description: The figures a deciding server computed about the line when a trip was decided.
@@ -7028,10 +6999,6 @@ components:
       properties:
         allocationId:
           type: string
-        jobNumber:
-          type: string
-          nullable: true
-          description: Set for a pre-existing trip that is Pending on a v1 row.
         budgetLineId:
           type: integer
           nullable: true
@@ -7069,10 +7036,6 @@ components:
         rateDate:
           type: string
           format: date
-        approvalStatus:
-          type: string
-          nullable: true
-          description: The v1 approval of the trip (Pending, Approved, Rejected), null when none.
     BudgetLedgerCost:
       type: object
       properties:

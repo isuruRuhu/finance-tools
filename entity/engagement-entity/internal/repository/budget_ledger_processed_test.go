@@ -28,11 +28,11 @@ import (
 // Spent counts processed costs only, and Cancelled and On Hold trips count nothing.
 func TestBudgetLedger_CountsProcessedCostsOfLiveTripsOnly(t *testing.T) {
 	withBudgetTables(t, true)
-	withBudgetApproval(t, false)
 	r, tm, em := newBudgetRepo(t, true)
 	const live = `COALESCE(t.status, '') NOT IN ('Cancelled', 'On Hold')`
-	tm.ExpectQuery(re(live)).WillReturnRows(sqlmock.NewRows([]string{"j", "l", "s", "c", "sd", "ed", "rd", "ap"}).
-		AddRow("TRV-1", 7, "New", "Germany", "2027-01-18", "2027-01-22", "2027-01-18", "Approved"))
+	tm.ExpectQuery(re(live)).WillReturnRows(sqlmock.NewRows([]string{"j", "l", "s", "c", "sd", "ed", "rd"}).
+		AddRow("TRV-1", 7, "New", "Germany", "2027-01-18", "2027-01-22", "2027-01-18"))
+	tm.ExpectQuery(re("FROM allocation_budget WHERE status IN (?, ?)")).WillReturnRows(sqlmock.NewRows([]string{"a", "l", "c", "sd", "s"}))
 	tm.ExpectQuery(re(live + ` AND COALESCE(i.status, '') = 'Complete'`)).WillReturnRows(sqlmock.NewRows([]string{"j", "c", "a"}).AddRow("TRV-1", "USD", 10.0))
 	tm.ExpectQuery(re(live + ` AND COALESCE(pp.ns_status, '') = 'Complete'`)).WillReturnRows(sqlmock.NewRows([]string{"j", "c", "a"}).AddRow("TRV-1", "USD", 5.0))
 	em.ExpectQuery(re(`WHERE TRIM(c.travel_job_number) IN (?) AND COALESCE(c.status, '') = 'submitted'`)).
@@ -40,7 +40,7 @@ func TestBudgetLedger_CountsProcessedCostsOfLiveTripsOnly(t *testing.T) {
 	em.ExpectQuery(re(`WHERE TRIM(c.travel_job_number) IN (?) AND COALESCE(c.status, '') = '3'`)).
 		WillReturnRows(sqlmock.NewRows([]string{"j", "c", "a", "cc", "cca"}).AddRow("TRV-1", "USD", 2.0, "", 0.0))
 	l, err := r.Ledger(context.Background(), domain.BudgetLedgerFilter{From: "2027-01-01", To: "2027-12-31"})
-	if err != nil || len(l.Costs) != 4 || l.Trips[0].ApprovalStatus == nil || *l.Trips[0].ApprovalStatus != "Approved" {
+	if err != nil || len(l.Costs) != 4 || len(l.Trips) != 1 {
 		t.Fatalf("ledger = %+v, err = %v", l, err)
 	}
 }
@@ -48,10 +48,9 @@ func TestBudgetLedger_CountsProcessedCostsOfLiveTripsOnly(t *testing.T) {
 // The travel spend with no job number counts processed card and claim rows only.
 func TestBudgetLedger_UnassignedSpendIsProcessedToo(t *testing.T) {
 	withBudgetTables(t, true)
-	withBudgetApproval(t, false)
 	r, tm, em := newBudgetRepo(t, true)
-	tm.ExpectQuery(re("FROM travel AS t")).WillReturnRows(sqlmock.NewRows([]string{"j", "l", "s", "c", "sd", "ed", "rd",
-		"ap"}))
+	tm.ExpectQuery(re("FROM travel AS t")).WillReturnRows(sqlmock.NewRows([]string{"j", "l", "s", "c", "sd", "ed", "rd"}))
+	tm.ExpectQuery(re("FROM allocation_budget WHERE status IN (?, ?)")).WillReturnRows(sqlmock.NewRows([]string{"a", "l", "c", "sd", "s"}))
 	tm.ExpectQuery(re("FROM invoice AS i")).WillReturnRows(sqlmock.NewRows([]string{"j", "c", "a"}))
 	tm.ExpectQuery(re("FROM perdiem_payment AS pp")).WillReturnRows(sqlmock.NewRows([]string{"j", "c", "a"}))
 	em.ExpectQuery(re(`AND COALESCE(c.status, '') = 'submitted' AND (c.travel_job_number IS NULL`)).
@@ -64,24 +63,20 @@ func TestBudgetLedger_UnassignedSpendIsProcessedToo(t *testing.T) {
 	}
 }
 
-// Allocations waiting for an owner or leadership, and pre-existing Pending
-// trips, are reported separately from the trips.
+// Allocations waiting for an owner or leadership are reported separately from the trips.
 func TestBudgetLedger_AwaitingApprovalIsSeparate(t *testing.T) {
 	withAllocationBudget(t, true)
 	r, tm, _ := newBudgetRepo(t, false)
-	tm.ExpectQuery(re("FROM travel AS t")).WillReturnRows(sqlmock.NewRows([]string{"j", "l", "s", "c", "sd", "ed", "rd",
-		"ap"}))
+	tm.ExpectQuery(re("FROM travel AS t")).WillReturnRows(sqlmock.NewRows([]string{"j", "l", "s", "c", "sd", "ed", "rd"}))
 	tm.ExpectQuery(re("FROM allocation_budget WHERE status IN (?, ?) AND start_date BETWEEN ? AND ?")).
 		WithArgs("Pending", "PendingLeadership", "2027-01-01", "2027-12-31", budgetLedgerTripMax+1).
 		WillReturnRows(sqlmock.NewRows([]string{"a", "l", "c", "sd", "s"}).
 			AddRow("A1", 7, "Germany", "2027-02-01", "Pending").AddRow("A2", 7, nil, "2027-03-01", "PendingLeadership"))
-	tm.ExpectQuery(re("WHERE tb.approval_status = ? AND DATE(t.start_date) BETWEEN ? AND ?")).
-		WillReturnRows(sqlmock.NewRows([]string{"j", "a", "l", "c", "sd"}).AddRow("TRV-9", "A9", 8, "India", "2027-04-01"))
 	tm.ExpectQuery(re("FROM invoice AS i")).WillReturnRows(sqlmock.NewRows([]string{"j", "c", "a"}))
 	tm.ExpectQuery(re("FROM perdiem_payment AS pp")).WillReturnRows(sqlmock.NewRows([]string{"j", "c", "a"}))
 	l, err := r.Ledger(context.Background(), domain.BudgetLedgerFilter{From: "2027-01-01", To: "2027-12-31"})
-	if err != nil || len(l.Awaiting) != 3 || l.Awaiting[0].AllocationID != "A1" || l.Awaiting[1].Status != "PendingLeadership" ||
-		l.Awaiting[2].JobNumber == nil || len(l.Trips) != 0 {
+	if err != nil || len(l.Awaiting) != 2 || l.Awaiting[0].AllocationID != "A1" || l.Awaiting[1].Status != "PendingLeadership" ||
+		len(l.Trips) != 0 {
 		t.Fatalf("awaiting = %+v, err = %v", l.Awaiting, err)
 	}
 }

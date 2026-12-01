@@ -29,14 +29,6 @@ const (
 	BudgetRuleNone = "NONE"
 )
 
-// Suggestion sources and who chose a trip's line.
-const (
-	BudgetSourceAllocationType = "ALLOCATION_TYPE"
-	BudgetSourceNone           = "NONE"
-	BudgetChosenUser           = "USER"
-	BudgetChosenSystem         = "SYSTEM"
-)
-
 // Approval statuses of a trip on a line that requires approval.
 const (
 	BudgetApprovalPending  = "Pending"
@@ -161,21 +153,13 @@ type BudgetTrip struct {
 	AgentEmails []string `json:"agentEmails"`
 	// AddedBy is the allocator who created the trip.
 	AddedBy *string `json:"addedBy"`
-	// ApprovalStatus is Pending, Approved or Rejected, nil when the trip
-	// needs no approval.
-	ApprovalStatus    *string `json:"approvalStatus"`
-	ApprovalReason    *string `json:"approvalReason"`
-	ApprovalDecidedBy *string `json:"approvalDecidedBy"`
-	ApprovalDecidedAt *string `json:"approvalDecidedAt"`
 }
 
 // Budget filter states of the Travel Requests and Allocations lists.
 const (
-	BudgetStateNotSet     = "notSet"
-	BudgetStatePending    = "pending"
-	BudgetStateApproved   = "approved"
-	BudgetStateRejected   = "rejected"
-	BudgetStateNoApproval = "noApproval"
+	BudgetStateNotSet   = "notSet"
+	BudgetStatePending  = "pending"
+	BudgetStateRejected = "rejected"
 )
 
 // BudgetLedgerFilter selects the ledger: trips whose start date is in From..To.
@@ -193,9 +177,6 @@ type BudgetLedgerTrip struct {
 	StartDate    string  `json:"startDate"`
 	EndDate      string  `json:"endDate"`
 	RateDate     string  `json:"rateDate"`
-	// ApprovalStatus is the v1 approval of the trip (Pending, Approved,
-	// Rejected), nil when none.
-	ApprovalStatus *string `json:"approvalStatus"`
 }
 
 // BudgetLedgerCost is the sum of one trip's cost in one source and currency.

@@ -42,8 +42,6 @@ func (h *AllocationBudgetHandler) reply(w http.ResponseWriter, r *http.Request, 
 	switch {
 	case errors.Is(err, repository.ErrBudgetNoTables):
 		writeBudgetTablesMissing(w, repository.ErrBudgetNoTables.Msg)
-	case errors.Is(err, repository.ErrBudgetNoAllocation):
-		writeBudgetTablesMissing(w, repository.ErrBudgetNoAllocation.Msg)
 	case err != nil:
 		writeServiceError(w, r, err)
 	default:

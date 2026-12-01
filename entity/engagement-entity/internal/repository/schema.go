@@ -75,15 +75,38 @@ func SetBudgetTables(present bool) { budgetTables.Store(present) }
 // HasBudgetTables reports whether the tables exist.
 func HasBudgetTables() bool { return budgetTables.Load() }
 
-// DetectBudgetTables reads information_schema for travel_budget and budget_line.
+// budgetNeededColumns are the columns a start-up check requires of the budget tables: a table of an older shape is
+// "not installed", never half used.
+const budgetNeededColumns = `('allocation_budget', 'fingerprint'), ('allocation_budget', 'state_seq'), ('allocation_budget', 'notified_key'),
+	('allocation_budget', 'notified_at'), ('allocation_budget', 'confirm_notified_key'), ('allocation_budget', 'notify_claim'),
+	('allocation_budget', 'notify_claim_at'), ('budget_line', 'approval_required')`
+
+const budgetNeededColumnCount = 8
+
+// DetectBudgetTables reads information_schema for the six budget tables of Resources/travelapp_table_update_v1.2.0.sql
+// and the columns the code needs.
 func DetectBudgetTables(ctx context.Context, db *sql.DB) (bool, error) {
 	var n int
 	err := db.QueryRowContext(ctx, `SELECT COUNT(*) FROM information_schema.tables
-		WHERE table_schema = DATABASE() AND table_name IN ('travel_budget', 'budget_line')`).Scan(&n)
+		WHERE table_schema = DATABASE() AND table_name IN ('budget_line', 'budget_line_holder', 'travel_budget',
+			'budget_allocation_type_rule', 'allocation_budget', 'budget_leadership_approver')`).Scan(&n)
 	if err != nil {
 		return false, fmt.Errorf("detect budget tables: %w", err)
 	}
-	return n == 2, nil
+	if n != 6 {
+		return false, nil
+	}
+	var cols int
+	err = db.QueryRowContext(ctx, `SELECT COUNT(*) FROM information_schema.columns
+		WHERE table_schema = DATABASE() AND (table_name, column_name) IN (`+budgetNeededColumns+`)`).Scan(&cols)
+	if err != nil {
+		return false, fmt.Errorf("detect budget columns: %w", err)
+	}
+	if cols != budgetNeededColumnCount {
+		log.Printf("ERROR: the budget tables exist but lack columns the code needs (%d of %d found): the budgets are treated as not installed", cols, budgetNeededColumnCount)
+		return false, nil
+	}
+	return true, nil
 }
 
 // BudgetTablesMissingReason is the stable `reason` field of the 503 that means "the budget tables are not
@@ -94,77 +117,6 @@ const BudgetTablesMissingReason = "budget_tables_missing"
 // budget handler answers 503 with this message.
 var ErrBudgetNoTables = &apierror.ServiceUnavailableError{
 	Msg: "Travel budget tables do not exist yet: run Resources/travelapp_table_update_v1.2.0.sql",
-}
-
-// budgetApproval: whether the budget owner approval columns exist (v1.2.2,
-// set at startup). Without them no trip needs approval and the approval
-// fields read as empty.
-var budgetApproval atomic.Bool
-
-// SetBudgetApproval records whether the columns exist.
-func SetBudgetApproval(present bool) { budgetApproval.Store(present) }
-
-// HasBudgetApproval reports whether the columns exist.
-func HasBudgetApproval() bool { return budgetApproval.Load() }
-
-// DetectBudgetApproval reads information_schema for budget_line.approval_required
-// and travel_budget.approval_status.
-func DetectBudgetApproval(ctx context.Context, db *sql.DB) (bool, error) {
-	var n int
-	err := db.QueryRowContext(ctx, `SELECT COUNT(*) FROM information_schema.columns
-		WHERE table_schema = DATABASE() AND ((table_name = 'budget_line' AND column_name = 'approval_required')
-			OR (table_name = 'travel_budget' AND column_name = 'approval_status'))`).Scan(&n)
-	if err != nil {
-		return false, fmt.Errorf("detect budget approval columns: %w", err)
-	}
-	return n == 2, nil
-}
-
-// allocationBudget: whether the v1.2.3 tables exist (allocation_budget and
-// budget_leadership_approver, set at startup). Without them a request's budget
-// hold is ignored (the trip is created at once, as before) and the allocation
-// budget endpoints answer 503.
-var allocationBudget atomic.Bool
-
-// SetAllocationBudget records whether the tables exist.
-func SetAllocationBudget(present bool) { allocationBudget.Store(present) }
-
-// HasAllocationBudget reports whether the tables exist.
-func HasAllocationBudget() bool { return allocationBudget.Load() }
-
-// DetectAllocationBudget reads information_schema for the v1.2.3 tables.
-func DetectAllocationBudget(ctx context.Context, db *sql.DB) (bool, error) {
-	var n int
-	err := db.QueryRowContext(ctx, `SELECT COUNT(*) FROM information_schema.tables
-		WHERE table_schema = DATABASE() AND table_name IN ('allocation_budget', 'budget_leadership_approver')`).Scan(&n)
-	if err != nil {
-		return false, fmt.Errorf("detect allocation budget tables: %w", err)
-	}
-	if n != 2 {
-		return false, nil
-	}
-	// The columns the code reads and writes: a table of an older shape is "not installed", never half used.
-	var cols int
-	err = db.QueryRowContext(ctx, `SELECT COUNT(*) FROM information_schema.columns
-		WHERE table_schema = DATABASE() AND table_name = 'allocation_budget' AND column_name IN (`+allocationBudgetNeededColumns+`)`).Scan(&cols)
-	if err != nil {
-		return false, fmt.Errorf("detect allocation budget columns: %w", err)
-	}
-	if cols != allocationBudgetNeededColumnCount {
-		log.Printf("ERROR: travelapp.allocation_budget exists but lacks columns the code needs (%d of %d found): run the current Resources/travelapp_table_update_v1.2.3.sql on a database that never had it; the allocation budget is treated as not installed", cols, allocationBudgetNeededColumnCount)
-		return false, nil
-	}
-	return true, nil
-}
-
-// allocationBudgetNeededColumns are the columns of allocation_budget a start-up check requires.
-const allocationBudgetNeededColumns = `'fingerprint', 'state_seq', 'notified_key', 'notified_at', 'confirm_notified_key', 'notify_claim', 'notify_claim_at'`
-
-const allocationBudgetNeededColumnCount = 7
-
-// ErrBudgetNoAllocation refuses an allocation budget call before v1.2.3 has run.
-var ErrBudgetNoAllocation = &apierror.ServiceUnavailableError{
-	Msg: "Allocation budget tables do not exist yet: run Resources/travelapp_table_update_v1.2.3.sql",
 }
 
 // budgetsEnabled is the entity's own BUDGETS_ENABLED (default true; "false" is the off switch). The
@@ -201,7 +153,7 @@ func BudgetsFlag() bool { return budgetsEnabled.Load() }
 // BudgetsApply reports whether new budget decisions are made: the flag is on,
 // the go-live instant is set and every budget table and column exists.
 func BudgetsApply() bool {
-	return budgetsEnabled.Load() && budgetsEffectiveFrom.Load() != nil && HasBudgetTables() && HasBudgetApproval() && HasAllocationBudget()
+	return budgetsEnabled.Load() && budgetsEffectiveFrom.Load() != nil && HasBudgetTables()
 }
 
 // allocatedAfterGoLive reports whether an allocation added at the given time

@@ -107,17 +107,13 @@ func itSetup(t *testing.T) *itEnv {
 	e.repo = &allocationRepo{alloc: e.alloc, travel: e.travel}
 	e.budget = &allocationBudgetRepo{r: e.repo}
 	// The package flags are set for the test and put back in the cleanup, so one test never leaks into another.
-	wasTables, wasApproval, wasAlloc, wasEnabled, wasFrom := HasBudgetTables(), HasBudgetApproval(), HasAllocationBudget(), BudgetsFlag(), BudgetsEffectiveFrom()
+	wasTables, wasEnabled, wasFrom := HasBudgetTables(), BudgetsFlag(), BudgetsEffectiveFrom()
 	t.Cleanup(func() {
 		SetBudgetTables(wasTables)
-		SetBudgetApproval(wasApproval)
-		SetAllocationBudget(wasAlloc)
 		SetBudgetsEnabled(wasEnabled)
 		SetBudgetsEffectiveFrom(wasFrom)
 	})
 	SetBudgetTables(true)
-	SetBudgetApproval(true)
-	SetAllocationBudget(true)
 	SetBudgetsEnabled(true)
 	from := time.Date(2000, 1, 1, 0, 0, 0, 0, time.UTC)
 	SetBudgetsEffectiveFrom(&from) // the named allocations are inside the feature whatever their added date

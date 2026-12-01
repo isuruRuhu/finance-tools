@@ -567,7 +567,7 @@ func preparingRefsOf(ctx context.Context, travel budgetQueryer, rows []domain.Al
 }
 
 // allocationBudgetRefs reads the budget state of allocations that have one
-// (their trip waits for its budget, or has none yet). Empty before v1.2.3.
+// (their trip waits for its budget, or has none yet). Empty before the budget tables exist.
 func (r *allocationRepo) allocationBudgetRefs(ctx context.Context,
 	ids []string) (map[string]*domain.AllocationBudgetRef, error) {
 	return budgetRefsOf(ctx, r.travel, ids)
@@ -576,7 +576,7 @@ func (r *allocationRepo) allocationBudgetRefs(ctx context.Context,
 // budgetRefsOf is allocationBudgetRefs over a travelapp pool, one query for all the ids.
 func budgetRefsOf(ctx context.Context, travel *sql.DB, ids []string) (map[string]*domain.AllocationBudgetRef, error) {
 	out := map[string]*domain.AllocationBudgetRef{}
-	if !HasAllocationBudget() || len(ids) == 0 {
+	if !HasBudgetTables() || len(ids) == 0 {
 		return out, nil
 	}
 	rows, err := travel.QueryContext(ctx, `SELECT allocation_id, status, budget_line_id, budget_year, decision_reason, added_by FROM allocation_budget
@@ -603,7 +603,7 @@ func budgetRefsOf(ctx context.Context, travel *sql.DB, ids []string) (map[string
 // allocationBudgetIDs are the allocations whose budget decision is in one of
 // the Budget filter states (they have no trip yet, so the travel query misses them).
 func (r *allocationRepo) allocationBudgetIDs(ctx context.Context, states []string) ([]string, error) {
-	if !HasAllocationBudget() {
+	if !HasBudgetTables() {
 		return nil, nil
 	}
 	var statuses []string
@@ -690,11 +690,6 @@ func (r *allocationRepo) travelRowsOf(ctx context.Context, allocationIDs []strin
 	}
 	q := `SELECT job_number, allocation_id, traveller_email, status
 		FROM travel WHERE allocation_id IN (` + Placeholders(len(allocationIDs)) + `) ORDER BY job_number`
-	if HasBudgetApproval() {
-		q = `SELECT t.job_number, t.allocation_id, t.traveller_email, t.status, b.approval_status
-		FROM travel AS t LEFT JOIN travel_budget AS b ON b.job_number = t.job_number
-		WHERE t.allocation_id IN (` + Placeholders(len(allocationIDs)) + `) ORDER BY t.job_number`
-	}
 	rows, err := r.travel.QueryContext(ctx, q, Args(allocationIDs)...)
 	if err != nil {
 		return nil, fmt.Errorf("allocation.travelRows: %w", err)
@@ -702,11 +697,7 @@ func (r *allocationRepo) travelRowsOf(ctx context.Context, allocationIDs []strin
 	defer rows.Close()
 	for rows.Next() {
 		var t domain.AllocationTravelRef
-		dest := []any{&t.JobNumber, &t.AllocationID, &t.TravellerEmail, &t.Status}
-		if HasBudgetApproval() {
-			dest = append(dest, &t.ApprovalStatus)
-		}
-		if err := rows.Scan(dest...); err != nil {
+		if err := rows.Scan(&t.JobNumber, &t.AllocationID, &t.TravellerEmail, &t.Status); err != nil {
 			return nil, fmt.Errorf("allocation.travelRows scan: %w", err)
 		}
 		out[t.AllocationID] = append(out[t.AllocationID], t)

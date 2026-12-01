@@ -30,7 +30,7 @@ import (
 )
 
 // AllocationBudgetService is the budget decision of an allocation and the
-// leadership approvers. Every method answers 503 until v1.2.3 has run.
+// leadership approvers. Every method answers 503 until the budget tables exist.
 type AllocationBudgetService interface {
 	List(ctx context.Context, f domain.AllocationBudgetFilter) (domain.AllocationBudgetsResponse, error)
 	Get(ctx context.Context, allocationID string) (domain.AllocationBudget, error)
@@ -60,16 +60,8 @@ func NewAllocationBudgetService(repo repository.AllocationBudgetRepository) Allo
 	return &allocationBudgetService{repo: repo}
 }
 
-// allocationBudgetReady refuses with a 503 until the budget tables and the allocation budget tables exist.
-func allocationBudgetReady() error {
-	if err := budgetReady(); err != nil {
-		return err
-	}
-	if !repository.HasAllocationBudget() {
-		return repository.ErrBudgetNoAllocation
-	}
-	return nil
-}
+// allocationBudgetReady refuses with a 503 until the budget tables exist.
+func allocationBudgetReady() error { return budgetReady() }
 
 var allocationBudgetStatuses = []string{domain.AllocationBudgetNoLine, domain.AllocationBudgetPending,
 	domain.AllocationBudgetPendingLeadership, domain.AllocationBudgetApproved, domain.AllocationBudgetRejected,
@@ -231,8 +223,7 @@ func (s *allocationBudgetService) Reconcile(ctx context.Context,
 // way to see that the tables are missing or the setting is wrong.
 func (s *allocationBudgetService) State() domain.BudgetsState {
 	st := domain.BudgetsState{Enabled: repository.BudgetsFlag(),
-		TablesPresent: repository.HasBudgetTables() && repository.HasBudgetApproval() &&
-			repository.HasAllocationBudget(), Applying: repository.BudgetsApply()}
+		TablesPresent: repository.HasBudgetTables(), Applying: repository.BudgetsApply()}
 	if t := repository.BudgetsEffectiveFrom(); t != nil {
 		v := t.UTC().Format(time.RFC3339Nano) // keeps a fractional instant
 		st.EffectiveFrom = &v

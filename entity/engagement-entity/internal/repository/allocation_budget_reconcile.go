@@ -72,8 +72,8 @@ var qualifyingClearance = []string{domain.AllocationClearanceConfirmed, domain.A
 func (a *allocationBudgetRepo) Reconcile(ctx context.Context,
 	in domain.BudgetReconcileRequest) (domain.BudgetReconcile, error) {
 	out := domain.BudgetReconcile{Results: []domain.AllocationBudgetDecision{}, DryRun: in.DryRun}
-	if !HasAllocationBudget() {
-		return out, ErrBudgetNoAllocation
+	if !HasBudgetTables() {
+		return out, ErrBudgetNoTables
 	}
 	if !BudgetsApply() {
 		return out, nil

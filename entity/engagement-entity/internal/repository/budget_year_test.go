@@ -44,7 +44,6 @@ func expectSource(tm sqlmock.Sqlmock, year int, from any) {
 // A year with no lines gets the Active lines of the latest earlier year (Retired ones are not copied) and their
 // owners, in one transaction.
 func TestRollOverYear_CopiesTheActiveLinesAndTheirOwners(t *testing.T) {
-	withBudgetApproval(t, true)
 	inYear(t, 2026)
 	r, tm, _ := newBudgetRepo(t, false)
 	tm.ExpectBegin()

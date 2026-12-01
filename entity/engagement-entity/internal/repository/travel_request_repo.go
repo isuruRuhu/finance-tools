@@ -253,7 +253,7 @@ func (r *travelRequestRepo) Update(ctx context.Context, jobNumber string, in dom
 		if err != nil {
 			return err
 		}
-		if in.Status != nil && *in.Status != domain.TravelStatusCancelled && HasAllocationBudget() {
+		if in.Status != nil && *in.Status != domain.TravelStatusCancelled && HasBudgetTables() {
 			// A Cancelled trip of an allocation that has ANY budget row is not revived here: its
 			// approval was spent, and the row no longer names the trip (a restart clears the job
 			// number), so the guard keys on the allocation. Only allocations the feature governs

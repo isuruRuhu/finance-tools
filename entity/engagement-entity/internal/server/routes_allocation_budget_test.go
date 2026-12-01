@@ -22,19 +22,11 @@ import (
 	"testing"
 
 	sqlmock "github.com/DATA-DOG/go-sqlmock"
-
-	"github.com/wso2-open-operations/finance-tools/entity/engagement-entity/internal/repository"
 )
 
-func withAllocationBudgetTables(t *testing.T, present bool) {
-	t.Helper()
-	was := repository.HasAllocationBudget()
-	repository.SetAllocationBudget(present)
-	t.Cleanup(func() { repository.SetAllocationBudget(was) })
-	withBudgetTables(t, true)
-}
+func withAllocationBudgetTables(t *testing.T, present bool) { withBudgetTables(t, present) }
 
-// Before v1.2.3 every allocation budget endpoint answers 503 with the script to run.
+// Before the budget script has run every allocation budget endpoint answers 503 with the script to run.
 func TestAllocationBudgetRoutes_WithoutTablesAnswer503(t *testing.T) {
 	withAllocationBudgetTables(t, false)
 	h, _, _ := newTestRouter(t)
@@ -53,7 +45,7 @@ func TestAllocationBudgetRoutes_WithoutTablesAnswer503(t *testing.T) {
 	} {
 		rec := engagementServe(h, c.method, c.target, c.body)
 		if rec.Code != http.StatusServiceUnavailable || !strings.Contains(rec.Body.String(),
-			"travelapp_table_update_v1.2.3.sql") {
+			"travelapp_table_update_v1.2.0.sql") {
 			t.Errorf("%s %s: status %d, body %s", c.method, c.target, rec.Code, rec.Body)
 		}
 	}

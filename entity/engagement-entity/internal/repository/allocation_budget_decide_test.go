@@ -283,7 +283,7 @@ func TestAllocationBudgetCreateTrip_NeverASecondLiveTrip(t *testing.T) {
 	expectLive(m, 1)
 	m.travel.ExpectRollback()
 	err := WithTx(ctx(), m.repo.travel, func(tx *sql.Tx) error {
-		_, err := a.createTrip(ctx(), tx, domain.AllocationBudget{AllocationID: "A0000000001"}, testTrip(), "")
+		_, err := a.createTrip(ctx(), tx, domain.AllocationBudget{AllocationID: "A0000000001"}, testTrip())
 		return err
 	})
 	if !isConflictErr(err) {

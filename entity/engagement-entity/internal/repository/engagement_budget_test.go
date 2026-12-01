@@ -39,9 +39,9 @@ func TestEngagementRoster_CarriesTheBudgetState(t *testing.T) {
 	}
 	allocMock.ExpectQuery(re(`FROM allocation AS a WHERE a.engagement_id = ? AND a.status = 'Active' ORDER BY a.id`)).WithArgs("E1").
 		WillReturnRows(sqlmock.NewRows(engagementAllocCols).AddRow(row("A1")...).AddRow(row("A2")...).AddRow(row("A3")...))
-	travelMock.ExpectQuery(re(`FROM travel AS t LEFT JOIN travel_budget AS b ON b.job_number = t.job_number WHERE t.allocation_id IN (?, ?, ?)`)).
-		WillReturnRows(sqlmock.NewRows([]string{"job", "alloc", "email", "status", "approval"}).AddRow("TRV-1", "A1",
-			"A1@example.com", "New", "Pending"))
+	travelMock.ExpectQuery(re(`FROM travel WHERE allocation_id IN (?, ?, ?)`)).
+		WillReturnRows(sqlmock.NewRows([]string{"job", "alloc", "email", "status"}).AddRow("TRV-1", "A1",
+			"A1@example.com", "New"))
 	travelMock.ExpectQuery(re(`FROM allocation_budget WHERE allocation_id IN (?, ?, ?) AND status != ?`)).
 		WillReturnRows(sqlmock.NewRows([]string{"id", "status", "line", "year", "reason", "by"}).AddRow("A2", "Pending", 7,
 			2027, nil, "mgr@example.com"))
@@ -50,7 +50,7 @@ func TestEngagementRoster_CarriesTheBudgetState(t *testing.T) {
 	if err != nil || len(allocs) != 3 {
 		t.Fatalf("allocs %v err %v", allocs, err)
 	}
-	if a := allocs[0]; a.TravelRequests[0].ApprovalStatus == nil || *a.TravelRequests[0].ApprovalStatus != "Pending" || a.Budget != nil {
+	if a := allocs[0]; len(a.TravelRequests) != 1 || a.Budget != nil {
 		t.Errorf("A1 = %+v", a)
 	}
 	if allocs[1].Budget == nil || allocs[1].Budget.Status != "Pending" || *allocs[1].Budget.BudgetLineID != 7 {

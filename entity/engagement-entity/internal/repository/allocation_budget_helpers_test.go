@@ -89,11 +89,10 @@ func anyArgs(n int) []driver.Value {
 
 func withAllocationBudget(t *testing.T, present bool) {
 	t.Helper()
-	was := HasAllocationBudget()
-	SetAllocationBudget(present)
-	t.Cleanup(func() { SetAllocationBudget(was) })
+	was := HasBudgetTables()
+	SetBudgetTables(present)
+	t.Cleanup(func() { SetBudgetTables(was) })
 	withBudgetTables(t, true)
-	withBudgetApproval(t, true)
 }
 
 func newAllocationBudgetRepo(t *testing.T) (*allocationBudgetRepo, allocationMocks) {
@@ -137,12 +136,7 @@ func expectTripInsert(m allocationMocks, approvedBy any) {
 	m.travel.ExpectExec(re("INSERT INTO travel (")).WillReturnResult(sqlmock.NewResult(0, 1))
 	m.travel.ExpectQuery(re("SELECT job_number FROM travel")).WillReturnRows(sqlmock.NewRows([]string{"j"}).AddRow("TRV-2027-02-0001"))
 	m.travel.ExpectExec(re("INSERT INTO travel_budget (job_number")).WithArgs("TRV-2027-02-0001", "2026-11-10", 7,
-		"2026-11-10", 7,
-		"ALLOCATION_TYPE", "SYSTEM", "mgr@example.com").WillReturnResult(sqlmock.NewResult(0, 1))
-	if approvedBy != nil {
-		m.travel.ExpectExec(re("UPDATE travel_budget SET approval_status = ?, approval_decided_by = ?")).
-			WithArgs("Approved", approvedBy, "TRV-2027-02-0001").WillReturnResult(sqlmock.NewResult(0, 1))
-	}
+		"2026-11-10", "mgr@example.com").WillReturnResult(sqlmock.NewResult(0, 1))
 	// The rate is NetSuite's on the day the allocation was made (its added date), not the approval day.
 	m.travel.ExpectExec(re("UPDATE travel_budget SET rate_date = ? WHERE job_number = ?")).
 		WithArgs("2026-11-01", "TRV-2027-02-0001").WillReturnResult(sqlmock.NewResult(0, 1))
@@ -412,7 +406,7 @@ func bulkCommitted(m allocationMocks, budgeted bool) {
 
 // An allocation that already has a row never takes the upstream path, flag or no flag.
 
-// Without the v1.2.3 tables nothing changes at all.
+// Without the budget tables nothing changes at all.
 
 // decideTx expects the transaction of a decision up to the allocation read: lock, then the committed allocation.
 

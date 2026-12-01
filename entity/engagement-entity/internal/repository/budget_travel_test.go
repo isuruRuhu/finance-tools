@@ -75,14 +75,12 @@ func TestTravelRequestCancel_ClosesTheApprovedBudgetRow(t *testing.T) {
 func TestBudgetLedger_AwaitingTruncationIsReported(t *testing.T) {
 	withAllocationBudget(t, true)
 	r, tm, _ := newBudgetRepo(t, false)
-	tm.ExpectQuery(re("FROM travel AS t")).WillReturnRows(sqlmock.NewRows([]string{"j", "l", "s", "c", "sd", "ed", "rd",
-		"ap"}))
+	tm.ExpectQuery(re("FROM travel AS t")).WillReturnRows(sqlmock.NewRows([]string{"j", "l", "s", "c", "sd", "ed", "rd"}))
 	rows := sqlmock.NewRows([]string{"a", "l", "c", "sd", "s"})
 	for i := 0; i <= budgetLedgerTripMax; i++ {
 		rows.AddRow("A", 7, "Germany", "2027-02-01", "Pending")
 	}
 	tm.ExpectQuery(re("FROM allocation_budget WHERE status IN (?, ?) AND start_date BETWEEN ? AND ?")).WillReturnRows(rows)
-	tm.ExpectQuery(re("WHERE tb.approval_status = ?")).WillReturnRows(sqlmock.NewRows([]string{"j", "a", "l", "c", "sd"}))
 	tm.ExpectQuery(re("FROM invoice AS i")).WillReturnRows(sqlmock.NewRows([]string{"j", "c", "a"}))
 	tm.ExpectQuery(re("FROM perdiem_payment AS pp")).WillReturnRows(sqlmock.NewRows([]string{"j", "c", "a"}))
 	l, err := r.Ledger(ctx(), domain.BudgetLedgerFilter{From: "2027-01-01", To: "2027-12-31"})
