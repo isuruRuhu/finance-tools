@@ -234,7 +234,7 @@ func lineApproval(ctx context.Context, q interface {
 }, lineID int, year *int) (bool, error) {
 	var needs sql.NullInt64
 	err := q.QueryRowContext(ctx, `SELECT l.approval_required = 1
-		FROM budget_line AS l WHERE l.id = ? AND l.status = 'Active' AND (? IS NULL OR l.budget_year = ?)`,
+		FROM budget_line AS l WHERE l.id = ? AND l.status = 'Active' AND (? IS NULL OR l.budget_year = ?) LOCK IN SHARE MODE`,
 		lineID, intPtr(year), intPtr(year)).Scan(&needs)
 	if errors.Is(err, sql.ErrNoRows) {
 		return false, &apierror.ValidationError{Msg: "Choose an Active budget line of the allocation's year."}

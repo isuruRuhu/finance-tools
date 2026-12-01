@@ -339,9 +339,21 @@ const BudgetApprovalNeedsOwner = "Add an owner before turning approval on, or tu
 
 // noOpenRequestsOnLine refuses (409) to retire a line while allocations wait for a decision on it: their approval
 // would be blocked on a line that is no longer Active. They must be decided first.
+//
+// It must be the first statement of the transaction: the line row is locked (FOR UPDATE) before the count, and the
+// count is the transaction's first consistent read, so it sees every request committed by a writer that held the
+// line (lineApproval takes it shared, inside the transaction that writes the request, after that request's
+// allocation_budget row). Lock order is therefore allocation_budget row, then budget_line, and this path locks only
+// the line, so it cannot deadlock with Decide, ChangeLine or ensure; a writer that comes after waits for the retirement
+// and then finds the line Retired (a 400).
 func noOpenRequestsOnLine(ctx context.Context, tx *sql.Tx, id int) error {
 	if !HasAllocationBudget() {
 		return nil
+	}
+	var locked int
+	if err := tx.QueryRowContext(ctx, `SELECT id FROM budget_line WHERE id = ? FOR UPDATE`, id).Scan(&locked); err != nil &&
+		!errors.Is(err, sql.ErrNoRows) {
+		return fmt.Errorf("budget.retire lock line: %w", err)
 	}
 	var n int
 	if err := tx.QueryRowContext(ctx, `SELECT COUNT(*) FROM allocation_budget WHERE budget_line_id = ? AND status IN (?, ?)`,

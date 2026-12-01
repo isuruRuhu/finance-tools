@@ -376,8 +376,9 @@ func TestEngagementAllocations_JoinsTravelByAllocationAndEmail(t *testing.T) {
 // Before the campaign_id migration runs: reads select NULL, inserts leave the
 // column out, and saving a campaign is refused.
 func TestEngagement_WithoutCampaignColumn(t *testing.T) {
+	wasColumn := HasEngagementCampaignColumn()
 	SetEngagementCampaignColumn(false)
-	t.Cleanup(func() { SetEngagementCampaignColumn(true) })
+	t.Cleanup(func() { SetEngagementCampaignColumn(wasColumn) })
 	if !strings.Contains(engagementSelect(), "e.last_updated_date, NULL") {
 		t.Errorf("select = %s", engagementSelect())
 	}

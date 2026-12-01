@@ -324,8 +324,9 @@ func TestDashboardEventQueries(t *testing.T) {
 	m.verify(t)
 
 	// Without the column nothing is queried.
+	wasColumn := HasEngagementCampaignColumn()
 	SetEngagementCampaignColumn(false)
-	defer SetEngagementCampaignColumn(true)
+	defer SetEngagementCampaignColumn(wasColumn)
 	if cr, ok, err := m.repo.EventCampaignCoverage(context.Background(), "2026-08-07"); err != nil || ok || cr != nil {
 		t.Errorf("without the column: %+v %v %v", cr, ok, err)
 	}

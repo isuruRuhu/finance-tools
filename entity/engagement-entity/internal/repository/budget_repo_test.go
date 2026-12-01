@@ -62,7 +62,9 @@ func TestDetectBudgetTables(t *testing.T) {
 	if ok, err := DetectBudgetTables(context.Background(), db); err != nil || ok {
 		t.Fatalf("one table: %v, %v", ok, err)
 	}
+	wasTables := HasBudgetTables()
 	SetBudgetTables(false)
+	t.Cleanup(func() { SetBudgetTables(wasTables) })
 	if HasBudgetTables() {
 		t.Error("HasBudgetTables should follow SetBudgetTables")
 	}
@@ -357,6 +359,7 @@ func TestBudgetRetireLine_RefusedWhileRequestsWait(t *testing.T) {
 	r, tm, _ := newBudgetRepo(t, false)
 	open := func(n int) {
 		tm.ExpectBegin()
+		tm.ExpectQuery(re("SELECT id FROM budget_line WHERE id = ? FOR UPDATE")).WithArgs(7).WillReturnRows(sqlmock.NewRows([]string{"id"}).AddRow(7))
 		tm.ExpectQuery(re("FROM allocation_budget WHERE budget_line_id = ? AND status IN (?, ?)")).
 			WithArgs(7, "Pending", "PendingLeadership").WillReturnRows(sqlmock.NewRows([]string{"n"}).AddRow(n))
 	}
@@ -380,6 +383,26 @@ func TestBudgetRetireLine_RefusedWhileRequestsWait(t *testing.T) {
 		t.Fatalf("no waiting request: %v", err)
 	}
 	if err := tm.ExpectationsWereMet(); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// The line is read with a shared lock inside the transaction that writes a request, so it serialises with a
+// retirement (which locks the line first and then counts): sqlmock fixes the statements and their order.
+func TestLineApproval_TakesASharedLockOnTheLine(t *testing.T) {
+	db, mock := mockDB(t)
+	mock.ExpectBegin()
+	mock.ExpectQuery(re("FROM budget_line AS l WHERE l.id = ? AND l.status = 'Active' AND (? IS NULL OR l.budget_year = ?) LOCK IN SHARE MODE")).
+		WithArgs(7, 2027, 2027).WillReturnRows(sqlmock.NewRows([]string{"n"}).AddRow(1))
+	tx, err := db.Begin()
+	if err != nil {
+		t.Fatal(err)
+	}
+	year := 2027
+	if needs, err := lineApproval(context.Background(), tx, 7, &year); err != nil || !needs {
+		t.Fatalf("needs = %v err = %v", needs, err)
+	}
+	if err := mock.ExpectationsWereMet(); err != nil {
 		t.Fatal(err)
 	}
 }

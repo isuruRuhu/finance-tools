@@ -25,14 +25,24 @@ import (
 	"github.com/wso2-open-operations/finance-tools/entity/engagement-entity/internal/repository"
 )
 
+// saveBudgetSettings remembers every package-level budget setting a test may change and restores exactly those
+// values (a nil go-live instant included) when the test ends.
+func saveBudgetSettings(t *testing.T) {
+	t.Helper()
+	enabled, from := repository.BudgetsFlag(), repository.BudgetsEffectiveFrom()
+	tables, approval, allocation := repository.HasBudgetTables(), repository.HasBudgetApproval(), repository.HasAllocationBudget()
+	t.Cleanup(func() {
+		repository.SetBudgetsEnabled(enabled)
+		repository.SetBudgetsEffectiveFrom(from)
+		repository.SetBudgetTables(tables)
+		repository.SetBudgetApproval(approval)
+		repository.SetAllocationBudget(allocation)
+	})
+}
+
 // A configured go-live instant with a fraction of a second is reported as it is, so it round-trips.
 func TestBudgetsState_KeepsAFractionalInstant(t *testing.T) {
-	was := repository.BudgetsEffectiveFrom()
-	t.Cleanup(func() {
-		if was != nil {
-			repository.ConfigureBudgets(repository.BudgetsFlag(), *was)
-		}
-	})
+	saveBudgetSettings(t)
 	repository.ConfigureBudgets(true, time.Date(2027, 1, 1, 0, 0, 0, 500_000_000, time.UTC))
 	st := NewAllocationBudgetService(nil).State()
 	if st.EffectiveFrom == nil || *st.EffectiveFrom != "2027-01-01T00:00:00.5Z" {
@@ -46,9 +56,9 @@ func TestBudgetsState_KeepsAFractionalInstant(t *testing.T) {
 
 // An explicit empty allocationIds names nothing, so the repository (a full pass) is never reached.
 func TestReconcile_AnEmptyAllocationIDsListDoesNothing(t *testing.T) {
+	saveBudgetSettings(t)
 	repository.SetBudgetTables(true)
 	repository.SetAllocationBudget(true)
-	t.Cleanup(func() { repository.SetBudgetTables(false); repository.SetAllocationBudget(false) })
 	out, err := NewAllocationBudgetService(nil).Reconcile(context.Background(),
 		domain.BudgetReconcileRequest{UpdatedBy: "x", AllocationIDs: []string{}})
 	if err != nil || out.Capped || len(out.Results) != 0 {
