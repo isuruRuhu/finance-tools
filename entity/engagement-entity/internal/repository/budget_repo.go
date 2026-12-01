@@ -544,11 +544,6 @@ func (r *budgetRepo) fillAgentEmails(ctx context.Context, b *domain.BudgetTrip) 
 	return rows.Err()
 }
 
-// budgetPendingFor is the approval status of a trip put on line ?: Pending
-// when the line requires approval (with no owner, super admins decide), else NULL.
-const budgetPendingFor = `(SELECT IF(l.approval_required = 1,
-	'Pending', NULL) FROM budget_line AS l WHERE l.id = ?)`
-
 // intPtr is nil for a nil pointer, else its value, for a nullable column argument.
 func intPtr(p *int) any {
 	if p == nil {

@@ -142,8 +142,6 @@ func expectTripInsert(m allocationMocks, approvedBy any) {
 	if approvedBy != nil {
 		m.travel.ExpectExec(re("UPDATE travel_budget SET approval_status = ?, approval_decided_by = ?")).
 			WithArgs("Approved", approvedBy, "TRV-2027-02-0001").WillReturnResult(sqlmock.NewResult(0, 1))
-	} else {
-		m.travel.ExpectExec(re("UPDATE travel_budget SET approval_status = (SELECT IF(")).WillReturnResult(sqlmock.NewResult(0, 0))
 	}
 	// The rate is NetSuite's on the day the allocation was made (its added date), not the approval day.
 	m.travel.ExpectExec(re("UPDATE travel_budget SET rate_date = ? WHERE job_number = ?")).

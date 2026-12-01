@@ -68,7 +68,7 @@ type Config struct {
 	BudgetsEnabled bool
 	// BudgetsEffectiveFrom (BUDGETS_EFFECTIVE_FROM, RFC 3339 UTC) is the go-live instant:
 	// budgets apply only to allocations added at or after it. Unset means DefaultBudgetsEffectiveFrom; an
-	// explicit value overrides it; an unparsable explicit value switches the budgets off (logged as an error).
+	// explicit value overrides it; an unparsable explicit value fails startup.
 	BudgetsEffectiveFrom time.Time
 
 	// NonProduction (NON_PRODUCTION) allows the weaker settings above, for staging and local runs.

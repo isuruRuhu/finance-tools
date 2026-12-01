@@ -19,10 +19,8 @@ package handler
 import (
 	"errors"
 	"net/http"
-	"strconv"
 	"strings"
 
-	"github.com/wso2-open-operations/finance-tools/entity/engagement-entity/internal/apierror"
 	"github.com/wso2-open-operations/finance-tools/entity/engagement-entity/internal/domain"
 	"github.com/wso2-open-operations/finance-tools/entity/engagement-entity/internal/repository"
 	"github.com/wso2-open-operations/finance-tools/entity/engagement-entity/internal/service"
@@ -53,16 +51,6 @@ func (h *AllocationBudgetHandler) reply(w http.ResponseWriter, r *http.Request, 
 	}
 }
 
-// allocationIDParam reads and validates the allocationId path value, writing the 400 itself.
-func allocationIDParam(w http.ResponseWriter, r *http.Request) (string, bool) {
-	v := strings.TrimSpace(r.PathValue("allocationId"))
-	if v == "" || len(v) > 255 {
-		writeServiceError(w, r, &apierror.ValidationError{Msg: "invalid allocationId"})
-		return "", false
-	}
-	return v, true
-}
-
 // List handles GET /budgets/allocations?status=&lineIds=&allocationTypeId=&limit=&offset=.
 // status is a comma list of row statuses; "decided" adds the Approved and
 // Rejected rows of the last 90 days.
@@ -82,27 +70,19 @@ func (h *AllocationBudgetHandler) List(w http.ResponseWriter, r *http.Request) {
 			f.Statuses = append(f.Statuses, st)
 		}
 	}
-	if s := q.Get("allocationTypeId"); s != "" {
-		v, err := strconv.Atoi(s)
-		if err != nil || v <= 0 {
-			writeServiceError(w, r, &apierror.ValidationError{Msg: "allocationTypeId must be a positive integer"})
-			return
-		}
-		f.AllocationTypeID = v
+	var err error
+	if f.AllocationTypeID, err = dashboardInt(q, "allocationTypeId"); err != nil {
+		writeServiceError(w, r, err)
+		return
 	}
 	f.AllocationID = strings.TrimSpace(q.Get("allocationId"))
-	if raw, present := q["lineIds"]; present {
-		f.LineIDs = []int{}
-		for _, part := range strings.Split(strings.Join(raw, ","), ",") {
-			if part = strings.TrimSpace(part); part == "" {
-				continue
-			}
-			id, err := strconv.Atoi(part)
-			if err != nil || id <= 0 {
-				writeServiceError(w, r, &apierror.ValidationError{Msg: "lineIds must be positive integers"})
-				return
-			}
-			f.LineIDs = append(f.LineIDs, id)
+	if _, present := q["lineIds"]; present { // present but empty means no line, which is not "every line"
+		if f.LineIDs, err = dashboardInts(q, "lineIds"); err != nil {
+			writeServiceError(w, r, err)
+			return
+		}
+		if f.LineIDs == nil {
+			f.LineIDs = []int{}
 		}
 	}
 	resp, err := h.svc.List(r.Context(), f)
@@ -111,7 +91,7 @@ func (h *AllocationBudgetHandler) List(w http.ResponseWriter, r *http.Request) {
 
 // Get handles GET /budgets/allocations/{allocationId}.
 func (h *AllocationBudgetHandler) Get(w http.ResponseWriter, r *http.Request) {
-	id, ok := allocationIDParam(w, r)
+	id, ok := budgetPathText(w, r, "allocationId")
 	if !ok {
 		return
 	}
@@ -121,7 +101,7 @@ func (h *AllocationBudgetHandler) Get(w http.ResponseWriter, r *http.Request) {
 
 // Decide handles POST /budgets/allocations/{allocationId}/decision.
 func (h *AllocationBudgetHandler) Decide(w http.ResponseWriter, r *http.Request) {
-	id, ok := allocationIDParam(w, r)
+	id, ok := budgetPathText(w, r, "allocationId")
 	if !ok {
 		return
 	}
@@ -135,7 +115,7 @@ func (h *AllocationBudgetHandler) Decide(w http.ResponseWriter, r *http.Request)
 
 // ChangeLine handles PUT /budgets/allocations/{allocationId}/line (a super admin sets another line on a Rejected allocation).
 func (h *AllocationBudgetHandler) ChangeLine(w http.ResponseWriter, r *http.Request) {
-	id, ok := allocationIDParam(w, r)
+	id, ok := budgetPathText(w, r, "allocationId")
 	if !ok {
 		return
 	}
@@ -191,7 +171,7 @@ func (h *AllocationBudgetHandler) PendingNotifications(w http.ResponseWriter, r 
 // notifyBody decodes the body of a notification call and the allocation id it is for.
 func (h *AllocationBudgetHandler) notifyBody(w http.ResponseWriter, r *http.Request) (string,
 	domain.BudgetNotificationClaim, bool) {
-	id, ok := allocationIDParam(w, r)
+	id, ok := budgetPathText(w, r, "allocationId")
 	if !ok {
 		return "", domain.BudgetNotificationClaim{}, false
 	}
