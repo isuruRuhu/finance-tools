@@ -4751,7 +4751,7 @@ components:
         allocationTypeName: { type: string }
         engagementTypeId: { type: integer }
         engagementTypeName: { type: string }
-        ruleKind: { type: string, enum: [LINE, REGION, TEAM, ENGAGEMENT, NONE] }
+        ruleKind: { type: string, enum: [LINE, NONE] }
         lineCode: { type: string, nullable: true }
         lineName: { type: string, nullable: true }
     BudgetLineRef:
@@ -4765,11 +4765,6 @@ components:
         jobNumber: { type: string }
         year: { type: integer, nullable: true }
         line: { allOf: [{ $ref: '#/components/schemas/BudgetLineRef' }], nullable: true }
-        suggested: { allOf: [{ $ref: '#/components/schemas/BudgetLineRef' }], nullable: true }
-        source: { type: string, enum: [ALLOCATION_TYPE, NONE] }
-        chosenBy: { type: string, enum: [USER, SYSTEM], nullable: true }
-        needsLine: { type: boolean }
-        canEdit: { type: boolean }
         approval:
           allOf: [{ $ref: '#/components/schemas/BudgetApprovalView' }]
           nullable: true
@@ -4840,15 +4835,6 @@ components:
         enforcing: { type: boolean, description: 'The clock has reached effectiveFrom and the entity is applying budgets. Before it, show Budget approval starts on effectiveFrom.' }
         year: { type: integer }
         country: { type: string }
-        suggested:
-          type: object
-          nullable: true
-          properties:
-            lineId: { type: integer }
-            code: { type: string }
-            name: { type: string }
-            source: { type: string }
-        source: { type: string, enum: [ALLOCATION_TYPE, NONE], description: 'ALLOCATION_TYPE, or NONE when the type has no line.' }
         approvalRequired: { type: boolean, description: 'The type''s line needs its owners'' approval: the trip is created only after it.' }
         noLine: { type: boolean, description: 'The type has no line: the allocation is saved without a trip and one email goes out.' }
         line:
@@ -4907,6 +4893,7 @@ components:
               trips: { type: integer }
               openTripsWithoutCost: { type: integer }
               unconvertedCount: { type: integer, description: Costs of this line's trips left out for want of a rate. }
+              ratesPending: { type: boolean, description: 'Some of the unconverted rates of this line can still be fetched (a decision waits for them).' }
         totals:
           type: object
           description: 'spentUsd includes the unassigned spend.'

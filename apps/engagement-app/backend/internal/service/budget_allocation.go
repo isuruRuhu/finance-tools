@@ -504,7 +504,7 @@ func (s *BudgetService) viewOfRecordWith(ctx context.Context, rec engagemententi
 	known *engagemententity.BudgetLine) domain.AllocationBudgetView {
 	v := domain.AllocationBudgetView{AllocationID: rec.AllocationID, State: holdState(rec.Status),
 		Message: stateMessage(holdState(rec.Status))}
-	v.Year, v.Source = rec.BudgetYear, domain.BudgetSourceAllocationType
+	v.Year = rec.BudgetYear
 	if rec.JobNumber != nil {
 		v.JobNumber = *rec.JobNumber
 	}
@@ -515,7 +515,6 @@ func (s *BudgetService) viewOfRecordWith(ctx context.Context, rec engagemententi
 	if l != nil {
 		v.Line = &domain.BudgetLineRef{LineID: l.ID, Name: budgetLineName(*l)}
 	}
-	v.NeedsLine = rec.Status == engagemententity.AllocationBudgetNoLine
 	if rec.Status != engagemententity.AllocationBudgetPending && rec.Status != engagemententity.AllocationBudgetPendingLeadership &&
 		rec.Status != engagemententity.AllocationBudgetNoLine {
 		v.Approval = &domain.BudgetApprovalView{Status: rec.Status, Reason: rec.Reason}
@@ -1161,7 +1160,6 @@ func (s *BudgetService) Preview(ctx context.Context, q BudgetPreviewQuery) (doma
 		return none, err
 	}
 	out := domain.BudgetPreview{InScope: true, BudgetGoLive: gl, Year: y.Year, Country: country,
-		Source:       domain.BudgetSourceNone,
 		RatesPending: typ.pending}
 	line := budgetLineOf(rules[typeID], lines)
 	usd, basis, n := typ.forCountry(budgetCountry(&country))
@@ -1184,9 +1182,6 @@ func (s *BudgetService) Preview(ctx context.Context, q BudgetPreviewQuery) (doma
 			f = l
 		}
 	}
-	out.Source = domain.BudgetSourceAllocationType
-	out.Suggested = &domain.BudgetSuggested{LineID: line.ID, Code: line.Code, Name: budgetLineName(*line),
-		Source: out.Source}
 	out.Line = &domain.BudgetFigures{LineID: line.ID, Name: budgetLineName(*line),
 		HolderEmails: budgetEmails(line.HolderEmails),
 		BudgetUSD:    line.AmountUSD, SpentUSD: f.SpentUSD, UpcomingUSD: f.UpcomingUSD, LeftUSD: f.LeftUSD, UsedPercent: f.UsedPercent}

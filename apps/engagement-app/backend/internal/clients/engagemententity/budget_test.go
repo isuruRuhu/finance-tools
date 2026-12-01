@@ -82,7 +82,7 @@ func TestBudgetClient(t *testing.T) {
 
 	c, got = budgetServer(t, `{"jobNumber":"TRV-1","budgetLineId":null,"suggestionSource":null,"hasRow":false}`)
 	if tb, err := c.BudgetTrip(ctx,
-		"TRV-1"); err != nil || tb.HasRow || tb.BudgetLineID != nil || tb.SuggestionSource != nil {
+		"TRV-1"); err != nil || tb.HasRow || tb.BudgetLineID != nil {
 		t.Errorf("trip %+v %v", tb, err)
 	}
 

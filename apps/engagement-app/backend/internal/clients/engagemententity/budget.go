@@ -139,22 +139,19 @@ type BudgetRuleSave struct {
 
 // BudgetTrip is a trip with its budget row (TripBudget).
 type BudgetTrip struct {
-	JobNumber        string  `json:"jobNumber"`
-	TravellerEmail   *string `json:"travellerEmail"`
-	Country          *string `json:"country"`
-	StartDate        *string `json:"startDate"`
-	EndDate          *string `json:"endDate"`
-	Status           *string `json:"status"`
-	EngagementID     *string `json:"engagementId"`
-	EngagementType   *string `json:"engagementType"`
-	CustomerName     *string `json:"customerName"`
-	BudgetYear       *int    `json:"budgetYear"`
-	BudgetLineID     *int    `json:"budgetLineId"`
-	SuggestedLineID  *int    `json:"suggestedLineId"`
-	SuggestionSource *string `json:"suggestionSource"`
-	ChosenBy         *string `json:"chosenBy"`
-	RateDate         *string `json:"rateDate"`
-	HasRow           bool    `json:"hasRow"`
+	JobNumber      string  `json:"jobNumber"`
+	TravellerEmail *string `json:"travellerEmail"`
+	Country        *string `json:"country"`
+	StartDate      *string `json:"startDate"`
+	EndDate        *string `json:"endDate"`
+	Status         *string `json:"status"`
+	EngagementID   *string `json:"engagementId"`
+	EngagementType *string `json:"engagementType"`
+	CustomerName   *string `json:"customerName"`
+	BudgetYear     *int    `json:"budgetYear"`
+	BudgetLineID   *int    `json:"budgetLineId"`
+	RateDate       *string `json:"rateDate"`
+	HasRow         bool    `json:"hasRow"`
 	// AddedBy is the allocator. AgentEmails (single-trip read only) are the
 	// active people of the assigned travel agency.
 	AddedBy     *string  `json:"addedBy"`

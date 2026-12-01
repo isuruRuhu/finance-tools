@@ -1028,13 +1028,7 @@ func (s *BudgetService) viewOf(ctx context.Context, p domain.Perms,
 		}
 		return &domain.BudgetLineRef{LineID: *id, Name: names[*id]}
 	}
-	source := allocStr(tb.SuggestionSource)
-	if source == "" {
-		source = domain.BudgetSourceNone
-	}
 	return &domain.TripBudgetView{JobNumber: tb.JobNumber, Year: year, Line: ref(tb.BudgetLineID),
-		Suggested: ref(tb.SuggestedLineID),
-		Source:    source, ChosenBy: tb.ChosenBy, NeedsLine: tb.BudgetLineID == nil && allocStr(tb.Status) != domain.TravelStatusCancelled,
 		Approval: approvalView(tb)}
 }
 

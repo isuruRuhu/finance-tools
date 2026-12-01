@@ -377,8 +377,7 @@ func TestBudgetPreview(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !pv.InScope || pv.Year != 2027 || pv.Source != "ALLOCATION_TYPE" || pv.Suggested == nil || pv.Suggested.Code != "SALES_APAC" ||
-		pv.Line == nil || pv.Line.LineID != 2 || !pv.ApprovalRequired || pv.NoLine {
+	if !pv.InScope || pv.Year != 2027 || pv.Line == nil || pv.Line.LineID != 2 || !pv.ApprovalRequired || pv.NoLine {
 		t.Fatalf("preview = %+v", pv)
 	}
 	if pv.TypicalCost.Basis != "country" || pv.TypicalCost.USD == nil || *pv.TypicalCost.USD != 3000 {
@@ -389,7 +388,7 @@ func TestBudgetPreview(t *testing.T) {
 	}
 	// A type with no line says so.
 	q.AllocationTypeID = 13
-	if pv, _ = svc.Preview(context.Background(), q); !pv.NoLine || pv.Suggested != nil || pv.Line != nil {
+	if pv, _ = svc.Preview(context.Background(), q); !pv.NoLine || pv.Line != nil {
 		t.Errorf("no line: %+v", pv)
 	}
 	// Outside every budget year only inScope and the go-live fields are written.

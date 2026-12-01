@@ -18,28 +18,10 @@ package domain
 
 import "encoding/json"
 
-// Travel budget suggestion sources, stored with each trip.
-const (
-	BudgetSourceEngagement     = "ENGAGEMENT"
-	BudgetSourceAllocationType = "ALLOCATION_TYPE"
-	BudgetSourceRegion         = "REGION"
-	BudgetSourceTeam           = "TEAM"
-	BudgetSourceNone           = "NONE"
-)
-
-// Who chose the line of a trip.
-const (
-	BudgetChosenByUser   = "USER"
-	BudgetChosenBySystem = "SYSTEM"
-)
-
 // Allocation type rule kinds.
 const (
-	BudgetRuleLine       = "LINE"
-	BudgetRuleRegion     = "REGION"
-	BudgetRuleTeam       = "TEAM"
-	BudgetRuleEngagement = "ENGAGEMENT"
-	BudgetRuleNone       = "NONE"
+	BudgetRuleLine = "LINE"
+	BudgetRuleNone = "NONE"
 )
 
 // Budget approval statuses of a trip.
@@ -50,9 +32,6 @@ const (
 	// BudgetApprovalPendingLeadership is the status of an allocation the owner
 	// approved that goes over budget and waits for leadership.
 	BudgetApprovalPendingLeadership = "PendingLeadership"
-	// BudgetHoldNoLine is the hold of a trip in a budget year that has no
-	// budget line yet. It is not an approval status.
-	BudgetHoldNoLine = "NoLine"
 )
 
 // States of the budget of an allocation (AllocationBudgetView.State).
@@ -175,14 +154,6 @@ type BudgetLineRef struct {
 	Name   string `json:"name"`
 }
 
-// BudgetSuggested is the line suggested for a trip.
-type BudgetSuggested struct {
-	LineID int    `json:"lineId"`
-	Code   string `json:"code"`
-	Name   string `json:"name"`
-	Source string `json:"source"`
-}
-
 // BudgetFigures are the money figures of one line. Left may be negative.
 type BudgetFigures struct {
 	LineID       int      `json:"lineId"`
@@ -219,8 +190,6 @@ type BudgetPreview struct {
 	InScope      bool              `json:"inScope"`
 	Year         int               `json:"year"`
 	Country      string            `json:"country"`
-	Suggested    *BudgetSuggested  `json:"suggested"`
-	Source       string            `json:"source"`
 	Line         *BudgetFigures    `json:"line"`
 	TypicalCost  BudgetTypicalCost `json:"typicalCost"`
 	Warning      bool              `json:"warning"`
@@ -323,11 +292,6 @@ type TripBudgetView struct {
 	JobNumber string         `json:"jobNumber"`
 	Year      *int           `json:"year"`
 	Line      *BudgetLineRef `json:"line"`
-	Suggested *BudgetLineRef `json:"suggested"`
-	Source    string         `json:"source"`
-	ChosenBy  *string        `json:"chosenBy"`
-	NeedsLine bool           `json:"needsLine"`
-	CanEdit   bool           `json:"canEdit"`
 	// Approval is the owners' approval of the trip, null when none is needed.
 	Approval *BudgetApprovalView `json:"approval"`
 }
