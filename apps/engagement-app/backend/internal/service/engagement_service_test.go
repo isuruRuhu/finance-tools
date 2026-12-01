@@ -365,6 +365,12 @@ func TestEngagementCreate_CodesAndValidation(t *testing.T) {
 	if !errors.As(err, &ve) || ve.Msg != "Funding sources add up to 60%. They must total 100%." {
 		t.Errorf("funding err = %v", err)
 	}
+	// "Other / Not campaign related": saved as the marker, never looked up in Salesforce.
+	none := event
+	none.CampaignID = domain.CampaignNoneID
+	if _, err := svc.Create(context.Background(), admin, none); err != nil || *entity.created.CampaignID != domain.CampaignNoneID {
+		t.Fatalf("not campaign related: campaign %v err %v", entity.created.CampaignID, err)
+	}
 	bad = event
 	bad.CampaignID = "701unknown"
 	if _, err := svc.Create(context.Background(), admin, bad); !errors.As(err, &ve) || ve.Msg != "Select the campaign." {
@@ -713,5 +719,33 @@ func TestEngagementList_IncludePending(t *testing.T) {
 	agent.Agency = &domain.TravelAgency{ID: 1, Name: "Classic"}
 	if _, err := svc.List(ctx, agent, EngagementListFilter{Segment: "marketing", IncludePending: true}); !errors.As(err, &fe) {
 		t.Errorf("agent: err %v", err)
+	}
+}
+
+// An approved event marked "Not campaign related" may still get a real campaign, as one with none may; a real one stays.
+func TestEngagementUpdate_CampaignAfterNotCampaignRelated(t *testing.T) {
+	entity := engagementTestEntity()
+	event := func(id, campaign string) engagemententity.EngagementRecord {
+		return engagemententity.EngagementRecord{ID: id, EngagementTypeID: 5, AllocationTypeID: 12, RequestStatus: engagementP("Approved"),
+			CreatedBy: engagementP("consultant@wso2.com"), ProjectName: engagementP("WSO2Con Asia Booth"), StartDate: engagementP("2026-12-01"),
+			EndDate: engagementP("2026-12-03"), EngagementNature: engagementP("Physical"), Country: engagementP("Sri Lanka"), CampaignID: engagementP(campaign)}
+	}
+	entity.engagements["EV1"] = event("EV1", domain.CampaignNoneID)
+	entity.engagements["EV2"] = event("EV2", "7015g00000ApD26AAF")
+	svc := engagementTestService(entity, &engagementFakeMail{})
+	admin := engagementPerms("a@wso2.com", engagementAdmin, nil)
+	ctx := context.Background()
+
+	campaign := "7015g00000ApD26AAF"
+	if _, err := svc.Update(ctx, admin, "EV1", domain.EngagementUpdate{CampaignID: &campaign}); err != nil {
+		t.Fatal(err)
+	}
+	if u := entity.lastUpdate(); u.CampaignID == nil || *u.CampaignID != campaign {
+		t.Errorf("campaign after not campaign related = %+v", u.CampaignID)
+	}
+	none := domain.CampaignNoneID
+	var ve *apierror.ValidationError
+	if _, err := svc.Update(ctx, admin, "EV2", domain.EngagementUpdate{CampaignID: &none}); !errors.As(err, &ve) || ve.Msg != "Campaign cannot be changed." {
+		t.Errorf("approved event with a campaign: err %v", err)
 	}
 }

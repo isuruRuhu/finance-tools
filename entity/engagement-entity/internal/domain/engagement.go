@@ -16,6 +16,11 @@
 
 package domain
 
+// CampaignNoneID is the campaign_id of a marketing event that belongs to no
+// Salesforce campaign ("Other / Not campaign related"), set by the Engagement
+// App backend. It is not a Salesforce id and counts as no campaign.
+const CampaignNoneID = "NON_CAMPAIGN"
+
 // Legacy engagement.status (request status) values.
 const (
 	EngagementRequestPendingApproval = "Pending Approval"

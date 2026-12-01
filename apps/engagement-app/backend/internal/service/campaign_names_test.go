@@ -49,3 +49,18 @@ func TestCampaignNamesFill(t *testing.T) {
 	}
 	(*CampaignNames)(nil).Fill(context.Background(), a) // nil resolver: no-op
 }
+
+// "Not campaign related" is named without asking Salesforce, even with no Sales client.
+func TestCampaignNamesFill_NotCampaignRelated(t *testing.T) {
+	sales := &campaignNamesSales{}
+	none, a := &domain.CampaignRef{ID: domain.CampaignNoneID}, &domain.CampaignRef{ID: "701A"}
+	NewCampaignNames(sales).Fill(context.Background(), none, a)
+	if none.Name == nil || *none.Name != domain.CampaignNoneName || len(sales.calls) != 1 || len(sales.calls[0]) != 1 || sales.calls[0][0] != "701A" {
+		t.Fatalf("name %v calls %v", none.Name, sales.calls)
+	}
+	alone := &domain.CampaignRef{ID: domain.CampaignNoneID}
+	(*CampaignNames)(nil).Fill(context.Background(), alone)
+	if alone.Name == nil || *alone.Name != domain.CampaignNoneName {
+		t.Errorf("without a Sales client: %v", alone.Name)
+	}
+}

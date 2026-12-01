@@ -3689,7 +3689,7 @@ components:
         accountId: { type: string, description: 'Customer types.' }
         opportunityId: { type: string, description: 'Customer types.' }
         opportunityLineItemId: { type: string, description: 'Required for paid types 6, 7; optional for 4.' }
-        campaignId: { type: string, description: 'Marketing Event (5): required; an active Salesforce campaign, stored in engagement.campaign_id.' }
+        campaignId: { type: string, description: 'Marketing Event (5): required; an active Salesforce campaign, or NON_CAMPAIGN for Other / Not campaign related (not looked up in Salesforce), stored in engagement.campaign_id.' }
         campaignName: { type: string, deprecated: true, description: 'Ignored (the campaign is looked up by id).' }
         title: { type: string, maxLength: 100, description: 'Internal Engagement (1): Name / Purpose. Marketing Event (5): Event Name (required).' }
         description: { type: string }
@@ -3727,7 +3727,7 @@ components:
         allocationTypeId: { type: integer, description: 'Pending Approval only.' }
         country: { type: string, description: 'Pending Approval only.' }
         title: { type: string, description: 'Pending Approval internal engagements only.' }
-        campaignId: { type: string, description: 'Events: while Pending Approval, or to add one to an event that has none. Does not change the Event Name.' }
+        campaignId: { type: string, description: 'Events: while Pending Approval, or to add one to an event that has none or has NON_CAMPAIGN. Does not change the Event Name.' }
         campaignName: { type: string, deprecated: true, description: 'Ignored (the campaign is looked up by id).' }
         salesSubRegion: { type: string, description: 'Pending Approval only.' }
         refreshDatesFromSalesforce: { type: boolean, description: 'Fetch New Dates (paid types).' }

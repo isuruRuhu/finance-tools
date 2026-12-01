@@ -47,13 +47,20 @@ func NewCampaignNames(sales salesentity.Client) *CampaignNames {
 // Fill sets each ref's Name from Salesforce (nil when unknown or the Sales
 // Entity is unreachable). A nil resolver leaves the refs as they are.
 func (n *CampaignNames) Fill(ctx context.Context, refs ...*domain.CampaignRef) {
+	// "Not campaign related" is named here, never asked of Salesforce.
+	for _, r := range refs {
+		if r != nil && r.ID == domain.CampaignNoneID {
+			name := domain.CampaignNoneName
+			r.Name = &name
+		}
+	}
 	if n == nil || n.sales == nil {
 		return
 	}
 	var missing []string
 	seen := map[string]bool{}
 	for _, r := range refs {
-		if r == nil || seen[r.ID] {
+		if r == nil || seen[r.ID] || r.ID == domain.CampaignNoneID {
 			continue
 		}
 		seen[r.ID] = true
@@ -78,6 +85,9 @@ func (n *CampaignNames) Fill(ctx context.Context, refs ...*domain.CampaignRef) {
 	}
 	for _, r := range refs {
 		if r == nil {
+			continue
+		}
+		if r.ID == domain.CampaignNoneID {
 			continue
 		}
 		r.Name = nil
