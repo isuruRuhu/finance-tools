@@ -21,6 +21,7 @@ import (
 	"database/sql"
 	"errors"
 	"fmt"
+	"log"
 	"strings"
 	"time"
 
@@ -618,6 +619,7 @@ func (r *engagementRepo) Update(ctx context.Context, id string, req domain.Engag
 		}
 	}
 	set, args := engagementSet(req)
+	var closeLater []string
 	where, whereArgs := `id = ?`, []any{id}
 	// The campaign is checked in the statement that writes it (compare-and-set).
 	guarded := req.CampaignID != nil && req.CampaignIDWas != nil && HasEngagementCampaignColumn()
@@ -691,12 +693,29 @@ func (r *engagementRepo) Update(ctx context.Context, id string, req domain.Engag
 				if err := tt.Record(ctx, ttx, travelAuditEvent(audit.StatusChange, req.UpdatedBy)); err != nil {
 					return err
 				}
+				// The cancelled trip spends its budget approval.
+				if HasAllocationBudget() {
+					if BudgetsApply() {
+						if err := withdrawTx(ctx, ttx, a.ID, req.UpdatedBy); err != nil {
+							return err // atomic with the cancellation
+						}
+					} else {
+						// Budgets off: the row is closed AFTER the cancellation committed, best effort, so
+						// it can neither fail nor deadlock the upstream cancellation.
+						closeLater = append(closeLater, a.ID)
+					}
+				}
 			}
 			return nil
 		})
 	})
 	if err != nil {
 		return nil, err
+	}
+	for _, id := range closeLater {
+		if err := WithTx(ctx, r.travel, func(tx *sql.Tx) error { return withdrawTx(ctx, tx, id, req.UpdatedBy) }); err != nil {
+			log.Printf("engagement cascade %s: budgets are off, the budget row was not closed: %v", id, err)
+		}
 	}
 	if before == nil {
 		before = []domain.EngagementAllocation{}
@@ -788,8 +807,14 @@ func (r *engagementRepo) Allocations(ctx context.Context, id string, activeOnly 
 	for i, a := range allocs {
 		ids[i] = a.ID
 	}
-	rows, err := r.travel.QueryContext(ctx, `SELECT job_number, allocation_id, traveller_email, status
-		FROM travel WHERE allocation_id IN (`+Placeholders(len(ids))+`) ORDER BY job_number`, Args(ids)...)
+	q := `SELECT job_number, allocation_id, traveller_email, status
+		FROM travel WHERE allocation_id IN (` + Placeholders(len(ids)) + `) ORDER BY job_number`
+	if HasBudgetApproval() {
+		q = `SELECT t.job_number, t.allocation_id, t.traveller_email, t.status, b.approval_status
+		FROM travel AS t LEFT JOIN travel_budget AS b ON b.job_number = t.job_number
+		WHERE t.allocation_id IN (` + Placeholders(len(ids)) + `) ORDER BY t.job_number`
+	}
+	rows, err := r.travel.QueryContext(ctx, q, Args(ids)...)
 	if err != nil {
 		return nil, fmt.Errorf("travel.ForAllocations: %w", err)
 	}
@@ -798,14 +823,18 @@ func (r *engagementRepo) Allocations(ctx context.Context, id string, activeOnly 
 	refs := map[key][]domain.EngagementTravelRef{}
 	for rows.Next() {
 		var (
-			job, email    string
-			allocID, stat sql.NullString
+			job, email           string
+			allocID, stat, appro sql.NullString
 		)
-		if err := rows.Scan(&job, &allocID, &email, &stat); err != nil {
+		dest := []any{&job, &allocID, &email, &stat}
+		if HasBudgetApproval() {
+			dest = append(dest, &appro)
+		}
+		if err := rows.Scan(dest...); err != nil {
 			return nil, fmt.Errorf("travel.ForAllocations scan: %w", err)
 		}
 		k := key{allocID.String, strings.ToLower(email)}
-		refs[k] = append(refs[k], domain.EngagementTravelRef{JobNumber: job, Status: engagementStr(stat)})
+		refs[k] = append(refs[k], domain.EngagementTravelRef{JobNumber: job, Status: engagementStr(stat), ApprovalStatus: engagementStr(appro)})
 	}
 	if err := rows.Err(); err != nil {
 		return nil, fmt.Errorf("travel.ForAllocations rows: %w", err)
@@ -815,5 +844,53 @@ func (r *engagementRepo) Allocations(ctx context.Context, id string, activeOnly 
 			allocs[i].TravelRequests = r
 		}
 	}
+	r.fillBudget(ctx, id, allocs)
 	return allocs, nil
+}
+
+// fillBudget gives each roster row its budget decision, in one query for the whole roster (and the Preparing
+// state for rows that should have one). It is best effort while budgets are off: a failure is logged and the
+// roster is returned as it was.
+func (r *engagementRepo) fillBudget(ctx context.Context, engagementID string, allocs []domain.EngagementAllocation) {
+	if !HasAllocationBudget() {
+		return
+	}
+	ids := make([]string, len(allocs))
+	for i, a := range allocs {
+		ids[i] = a.ID
+	}
+	refs, err := budgetRefsOf(ctx, r.travel, ids)
+	if err == nil && BudgetsApply() {
+		recs := make([]domain.AllocationRecord, len(allocs))
+		trips := map[string][]domain.AllocationTravelRef{}
+		for i, a := range allocs {
+			start := ""
+			if a.StartDate != nil {
+				start = *a.StartDate
+			}
+			recs[i] = domain.AllocationRecord{ID: a.ID, Email: a.Email, StartDate: start, Status: a.Status, ClearanceStatus: a.ClearanceStatus,
+				IsTravelRequired: a.IsTravelRequired, AddedBy: a.AddedBy, AddedDate: a.AddedDate,
+				Engagement: &domain.AllocationEngagementRef{ID: engagementID}}
+			if len(a.TravelRequests) > 0 {
+				trips[a.ID] = []domain.AllocationTravelRef{{}}
+			}
+		}
+		var prep map[string]*domain.AllocationBudgetRef
+		if prep, err = preparingRefsOf(ctx, r.travel, recs, trips, refs); err == nil {
+			for id, p := range prep {
+				refs[id] = p
+			}
+		}
+	}
+	if err != nil {
+		if BudgetsApply() {
+			log.Printf("engagement roster %s: budget state not read: %v", engagementID, err)
+		} else {
+			log.Printf("engagement roster %s: budgets are off, the budget state is left out: %v", engagementID, err)
+		}
+		return
+	}
+	for i := range allocs {
+		allocs[i].Budget = refs[allocs[i].ID]
+	}
 }

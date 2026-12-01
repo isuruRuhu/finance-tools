@@ -21,6 +21,8 @@ import (
 	"database/sql"
 	"errors"
 	"fmt"
+	"github.com/wso2-open-operations/finance-tools/entity/engagement-entity/internal/apierror"
+	"log"
 	"strings"
 	"time"
 
@@ -104,6 +106,9 @@ func travelWhere(f domain.TravelRequestSearch, withStatuses bool) (string, []any
 	if f.EndTo != "" {
 		b.WriteString(` AND DATE(t.end_date) <= ?`)
 		args = append(args, f.EndTo)
+	}
+	if cond := BudgetStatesWhere(f.BudgetStates); cond != "" {
+		b.WriteString(` AND ` + cond)
 	}
 	if s := strings.TrimSpace(f.Search); s != "" {
 		like := LikeContains(s)
@@ -248,6 +253,31 @@ func (r *travelRequestRepo) Update(ctx context.Context, jobNumber string, in dom
 		if err != nil {
 			return err
 		}
+		if in.Status != nil && *in.Status != domain.TravelStatusCancelled && HasAllocationBudget() {
+			// A cancelled trip of a budgeted allocation spent its approval: it cannot be
+			// revived here, the allocation is confirmed again so approval is asked again.
+			// A Cancelled trip of an allocation that has ANY budget row is not revived here: its
+			// approval was spent, and the row no longer names the trip (a restart clears the job
+			// number), so the guard keys on the allocation. Only allocations the feature governs
+			// count: their row was created at or after BUDGETS_EFFECTIVE_FROM (a row is never
+			// created for an older allocation), so pre-feature trips reopen as before.
+			var cancelledBudgeted int
+			q, args := `SELECT COUNT(*) FROM travel AS t JOIN allocation_budget AS ab ON ab.allocation_id = t.allocation_id
+				WHERE t.job_number = ? AND t.status = ?`, []any{jobNumber, domain.TravelStatusCancelled}
+			if from := BudgetsEffectiveFrom(); from != nil {
+				q += ` AND ab.created_at >= ?`
+				args = append(args, from.Format("2006-01-02 15:04:05"))
+			}
+			if err := tx.QueryRowContext(ctx, q, args...).Scan(&cancelledBudgeted); err != nil {
+				if BudgetsApply() {
+					return fmt.Errorf("travel.Update budget check: %w", err)
+				}
+				log.Printf("travel %s: budgets are off, the budget check failed and is skipped: %v", jobNumber, err)
+			}
+			if cancelledBudgeted > 0 {
+				return &apierror.ConflictError{Msg: "This travel request was cancelled and its budget approval is spent. Confirm the allocation again so the budget is asked for again."}
+			}
+		}
 		res, err := tx.ExecContext(ctx, q, args...)
 		if err != nil {
 			return fmt.Errorf("travel.Update: %w", err)
@@ -255,7 +285,14 @@ func (r *travelRequestRepo) Update(ctx context.Context, jobNumber string, in dom
 		if n, err = res.RowsAffected(); err != nil {
 			return fmt.Errorf("travel.Update rows: %w", err)
 		}
-		return t.Record(ctx, tx, travelAuditEvent(audit.Update, in.UpdatedBy))
+		if err := t.Record(ctx, tx, travelAuditEvent(audit.Update, in.UpdatedBy)); err != nil {
+			return err
+		}
+		if in.Status != nil && *in.Status == domain.TravelStatusCancelled && n > 0 {
+			// A cancelled trip spends its budget approval.
+			return closeApprovedOfTrip(ctx, tx, jobNumber, in.UpdatedBy)
+		}
+		return nil
 	})
 	// The pools set clientFoundRows, so n counts matched rows: 0 means no
 	// such job number.

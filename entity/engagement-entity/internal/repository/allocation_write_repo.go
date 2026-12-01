@@ -81,6 +81,17 @@ type allocationTravelInput struct {
 	productID      *string
 	engagementID   string
 	allocationID   string
+	// budget is the line the entity decided for a budgeted trip (see insertTravelBudget).
+	budget           *tripBudget
+	allocationTypeID *int
+	// addedDate is when the allocation was added, as stored (the go-live cutoff compares it).
+	addedDate *string
+	// rateDate is the date whose NetSuite rate converts the trip's costs: the
+	// day the allocation was made. Nil means today (the trip is created now).
+	rateDate *string
+	// approvedBy, when set, marks the trip's budget Approved by that person
+	// (the trip is created after the owners approved it).
+	approvedBy string
 }
 
 // insertTravel ports the legacy insertTravel in its own travelapp
@@ -90,28 +101,82 @@ type allocationTravelInput struct {
 // callers keep that order.
 func (r *allocationRepo) insertTravel(ctx context.Context, in allocationTravelInput) (string, error) {
 	var job string
-	err := WithTx(ctx, r.travel, func(tx *sql.Tx) error {
-		if _, err := tx.ExecContext(ctx, `INSERT INTO travel (
-				traveller_email, engagement_type, country, city, engagement_code, customer_name,
-				start_date, end_date, status, approver, added_by, last_updated_by, last_updated_date,
-				allocation_status, approval_status, opportunity_line_item_id, engagement_id, allocation_id
-			) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, CURDATE(), ?, ?, ?, ?, ?)`,
-			in.travellerEmail, allocationNorm(in.engagementType), allocationCountry(in.country), allocationNorm(in.city),
-			allocationNorm(in.engagementCode), allocationNorm(in.customerName), in.startDate, in.endDate,
-			allocationTravelStatusNew, allocationTravelPreApproved, in.addedBy, in.lastUpdatedBy,
-			allocationTravelUnmodified, allocationTravelApproved, in.productID, in.engagementID, in.allocationID,
-		); err != nil {
-			return fmt.Errorf("allocation.insertTravel: %w", err)
-		}
-		err := tx.QueryRowContext(ctx, `SELECT job_number FROM travel
-			WHERE allocation_id = ? AND traveller_email = ?
-			ORDER BY job_number DESC LIMIT 1`, in.allocationID, in.travellerEmail).Scan(&job)
-		if err != nil {
-			return fmt.Errorf("allocation.insertTravel job number: %w", err)
-		}
-		return audit.Inserted("travel", "job_number", job).Record(ctx, tx, travelAuditEvent(audit.Create, in.lastUpdatedBy))
+	err := WithTx(ctx, r.travel, func(tx *sql.Tx) (err error) {
+		job, err = insertTravelTx(ctx, tx, in)
+		return err
 	})
 	return job, err
+}
+
+// insertTravelTx is insertTravel in a transaction the caller owns.
+func insertTravelTx(ctx context.Context, tx *sql.Tx, in allocationTravelInput) (string, error) {
+	if _, err := tx.ExecContext(ctx, `INSERT INTO travel (
+			traveller_email, engagement_type, country, city, engagement_code, customer_name,
+			start_date, end_date, status, approver, added_by, last_updated_by, last_updated_date,
+			allocation_status, approval_status, opportunity_line_item_id, engagement_id, allocation_id
+		) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, CURDATE(), ?, ?, ?, ?, ?)`,
+		in.travellerEmail, allocationNorm(in.engagementType), allocationCountry(in.country), allocationNorm(in.city),
+		allocationNorm(in.engagementCode), allocationNorm(in.customerName), in.startDate, in.endDate,
+		allocationTravelStatusNew, allocationTravelPreApproved, in.addedBy, in.lastUpdatedBy,
+		allocationTravelUnmodified, allocationTravelApproved, in.productID, in.engagementID, in.allocationID,
+	); err != nil {
+		return "", fmt.Errorf("allocation.insertTravel: %w", err)
+	}
+	var job string
+	err := tx.QueryRowContext(ctx, `SELECT job_number FROM travel
+		WHERE allocation_id = ? AND traveller_email = ?
+		ORDER BY job_number DESC LIMIT 1`, in.allocationID, in.travellerEmail).Scan(&job)
+	if err != nil {
+		return "", fmt.Errorf("allocation.insertTravel job number: %w", err)
+	}
+	if err := audit.Inserted("travel", "job_number", job).Record(ctx, tx, travelAuditEvent(audit.Create, in.lastUpdatedBy)); err != nil {
+		return "", err
+	}
+	return job, insertTravelBudget(ctx, tx, job, in)
+}
+
+// insertTravelBudget writes the trip's budget row in the trip's transaction,
+// so the trip and its line are all-or-nothing. A line that is not Active or
+// not of the budget year holding the start date is stored as NULL: an
+// allocation never fails over a bad line. Skipped without a travelBudget, or
+// before the budget tables exist.
+// tripBudget is the line of a budgeted trip.
+type tripBudget struct {
+	lineID           *int
+	suggestionSource string
+	chosenBy         string
+}
+
+func insertTravelBudget(ctx context.Context, tx *sql.Tx, job string, in allocationTravelInput) error {
+	b := in.budget
+	if b == nil || !HasBudgetTables() {
+		return nil
+	}
+	const year = `(SELECT y.budget_year FROM budget_year AS y WHERE DATE(?) BETWEEN y.start_date AND y.end_date AND y.is_active = 1 LIMIT 1)`
+	if _, err := tx.ExecContext(ctx, `INSERT INTO travel_budget (job_number, budget_year, budget_line_id, suggested_line_id,
+			suggestion_source, chosen_by, rate_date, updated_by)
+		VALUES (?, `+year+`, (SELECT l.id FROM budget_line AS l WHERE l.id = ? AND l.status = 'Active'
+			AND l.budget_year = `+year+`), ?, ?, ?, CURDATE(), ?)`,
+		job, in.startDate, intPtr(b.lineID), in.startDate, intPtr(b.lineID), b.suggestionSource,
+		b.chosenBy, nullableActor(in.lastUpdatedBy)); err != nil {
+		return fmt.Errorf("allocation.insertTravel budget: %w", err)
+	}
+	if HasBudgetApproval() && in.approvedBy != "" {
+		// The trip is created after the budget was approved.
+		if _, err := tx.ExecContext(ctx, `UPDATE travel_budget SET approval_status = ?, approval_decided_by = ?,
+				approval_decided_at = NOW() WHERE job_number = ?`, domain.BudgetApprovalApproved, in.approvedBy, job); err != nil {
+			return fmt.Errorf("allocation.insertTravel budget approved: %w", err)
+		}
+	} else if HasBudgetApproval() {
+		// A line that requires approval (and has an owner) starts the trip Pending.
+		if _, err := tx.ExecContext(ctx, `UPDATE travel_budget SET approval_status = `+
+			strings.Replace(budgetPendingFor, "l.id = ?", "l.id = travel_budget.budget_line_id", 1)+
+			` WHERE job_number = ?`, job); err != nil {
+			return fmt.Errorf("allocation.insertTravel budget approval: %w", err)
+		}
+	}
+	return audit.Inserted("travel_budget", "job_number", job).Record(ctx, tx,
+		audit.Event{Action: audit.Create, EntityType: "travel_budget", ParentType: "travel_request", ParentID: job, Actor: in.lastUpdatedBy})
 }
 
 func travelAuditEvent(action audit.Action, actor string) audit.Event {
@@ -157,6 +222,7 @@ func (r *allocationRepo) cancelTravel(ctx context.Context, travellerEmail, alloc
 //  6. Set the engagement's request status to In Progress when asked.
 func (r *allocationRepo) Bulk(ctx context.Context, req domain.AllocationBulkRequest) (domain.AllocationBulkResponse, error) {
 	var resp domain.AllocationBulkResponse
+	var budgeted string // the allocation whose trip is decided after the commit (see ensureAllocationBudget)
 	err := WithTx(ctx, r.alloc, func(tx *sql.Tx) error {
 		seen := map[string]bool{}
 		for _, a := range req.NewAllocations {
@@ -215,7 +281,7 @@ func (r *allocationRepo) Bulk(ctx context.Context, req domain.AllocationBulkRequ
 		}
 		resp.RecordsAdded = len(req.NewAllocations)
 
-		if err := r.bulkTravel(ctx, tx, req, ids, &resp); err != nil {
+		if err := r.bulkTravel(ctx, tx, req, ids, &resp, &budgeted); err != nil {
 			return err
 		}
 
@@ -260,7 +326,48 @@ func (r *allocationRepo) Bulk(ctx context.Context, req domain.AllocationBulkRequ
 	if err != nil {
 		return domain.AllocationBulkResponse{}, err
 	}
+	if budgeted != "" {
+		// The allocation is committed, as it always was. Now the trip: the entity decides from the
+		// database (a trip now, Pending, NoLine). A failure here leaves the allocation without a
+		// trip or row, which the reconciliation repairs.
+		r.ensureAfterCommit(ctx, budgeted, req.CreatedBy, &resp.Budget, &resp.TravelJobNumber)
+	}
+	// Changed dates restart an open decision (the fingerprint moved): decide each again. What
+	// they do is picked up by the notification sweep; a failure is logged.
+	if HasAllocationBudget() {
+		for _, u := range req.UpdateAllocations {
+			if u.ID == budgeted {
+				continue
+			}
+			if _, err := r.ensureAllocationBudget(ctx, u.ID, req.CreatedBy); err != nil {
+				logReconcile("ensure after a bulk date update", u.ID, err)
+			}
+		}
+	}
 	return resp, nil
+}
+
+// ensureAfterCommit runs ensureAllocationBudget for a committed allocation and
+// reports what it decided. An error is logged, never returned: the allocation is
+// saved, and the reconciliation sweep completes the budget step.
+func (r *allocationRepo) ensureAfterCommit(ctx context.Context, id, actor string, budget **domain.AllocationBudgetDecision, job **string) {
+	out, err := r.ensureAllocationBudget(ctx, id, actor)
+	if err != nil {
+		logReconcile("ensure after the allocation was saved", id, err)
+		if BudgetsApply() {
+			// Saved, but its budget step did not finish: the caller holds its emails until the
+			// reconciliation has decided it.
+			*budget = &domain.AllocationBudgetDecision{Record: domain.AllocationBudget{AllocationID: id, Status: domain.AllocationBudgetPreparing}}
+		}
+		return
+	}
+	if out == nil {
+		return
+	}
+	*budget = out
+	if out.JobNumber != nil {
+		*job = out.JobNumber
+	}
 }
 
 // allocationDuplicateKey identifies a Bulk candidate by the fields the
@@ -303,7 +410,7 @@ func allocationNewID(ctx context.Context, tx *sql.Tx, a domain.AllocationInput) 
 // bulkTravel is step 3 of Bulk (travel-requests-port-spec §3.4 path A).
 // ids holds the id read back for each inserted allocation (by index), so the
 // travel row is bound to the first qualifying allocation, not to a re-query.
-func (r *allocationRepo) bulkTravel(ctx context.Context, tx *sql.Tx, req domain.AllocationBulkRequest, ids map[int]string, resp *domain.AllocationBulkResponse) error {
+func (r *allocationRepo) bulkTravel(ctx context.Context, tx *sql.Tx, req domain.AllocationBulkRequest, ids map[int]string, resp *domain.AllocationBulkResponse, budgeted *string) error {
 	for i, a := range req.NewAllocations {
 		if !allocationNeedsTravel(a) {
 			continue
@@ -328,12 +435,20 @@ func (r *allocationRepo) bulkTravel(ctx context.Context, tx *sql.Tx, req domain.
 			return fmt.Errorf("allocation.Bulk travel allocation: %w", err)
 		}
 		code := a.EngagementCode
-		job, err := r.insertTravel(ctx, allocationTravelInput{
+		in := allocationTravelInput{
 			travellerEmail: a.Email, startDate: a.StartDate, endDate: a.EndDate,
 			engagementType: typeName, engagementCode: &code, country: country, city: address,
 			customerName: customerName, addedBy: req.CreatedBy, lastUpdatedBy: req.CreatedBy,
 			productID: productID, engagementID: a.EngagementID, allocationID: id,
-		})
+			allocationTypeID: &a.AllocationTypeID,
+		}
+		if ok, err := r.budgetedPath(ctx, id, a.StartDate, nil); err != nil {
+			return err
+		} else if ok {
+			*budgeted = id // the trip is decided after the allocation commits
+			return nil
+		}
+		job, err := r.insertTravel(ctx, in)
 		if err != nil {
 			return err
 		}
@@ -357,6 +472,7 @@ func (r *allocationRepo) bulkTravel(ctx context.Context, tx *sql.Tx, req domain.
 // The previous status is the one read before the update.
 func (r *allocationRepo) Update(ctx context.Context, pre domain.AllocationRecord, req domain.AllocationUpdateRequest) (domain.AllocationUpdateResponse, error) {
 	resp := domain.AllocationUpdateResponse{PreviousClearanceStatus: pre.ClearanceStatus}
+	var budgeted bool // the trip is decided after the commit
 	err := WithTx(ctx, r.alloc, func(tx *sql.Tx) error {
 		t, err := audit.Track(ctx, tx, "allocation", "id", `Id = ?`, pre.ID)
 		if err != nil {
@@ -396,10 +512,15 @@ func (r *allocationRepo) Update(ctx context.Context, pre domain.AllocationRecord
 		if err := t.Record(ctx, tx, allocationAuditEvent(action, req.UpdatedBy)); err != nil {
 			return err
 		}
-		return r.updateTravel(ctx, pre, req, &resp)
+		return r.updateTravel(ctx, pre, req, &resp, &budgeted)
 	})
 	if err != nil {
 		return domain.AllocationUpdateResponse{}, err
+	}
+	// After the commit, the allocation as committed decides its budget: a new trip is created, held,
+	// or left alone; an edit restarts an open decision; one that no longer qualifies closes it.
+	if HasAllocationBudget() && (budgeted || req.ClearanceStatus != nil || req.Status != nil || req.StartDate != nil || req.EndDate != nil) {
+		r.ensureAfterCommit(ctx, pre.ID, req.UpdatedBy, &resp.Budget, &resp.TravelJobNumber)
 	}
 	post, err := r.Get(ctx, pre.ID)
 	if err != nil {
@@ -412,7 +533,7 @@ func (r *allocationRepo) Update(ctx context.Context, pre domain.AllocationRecord
 	return resp, nil
 }
 
-func (r *allocationRepo) updateTravel(ctx context.Context, pre domain.AllocationRecord, req domain.AllocationUpdateRequest, resp *domain.AllocationUpdateResponse) error {
+func (r *allocationRepo) updateTravel(ctx context.Context, pre domain.AllocationRecord, req domain.AllocationUpdateRequest, resp *domain.AllocationUpdateResponse, budgeted *bool) error {
 	if pre.Engagement == nil || req.ClearanceStatus == nil || allocationIsPartner(pre.Email) ||
 		pre.IsTravelRequired == nil || *pre.IsTravelRequired != allocationTravelRequiredYes {
 		return nil
@@ -442,12 +563,20 @@ func (r *allocationRepo) updateTravel(ctx context.Context, pre domain.Allocation
 		if req.EndDate != nil {
 			end = *req.EndDate
 		}
-		job, err := r.insertTravel(ctx, allocationTravelInput{
+		in := allocationTravelInput{
 			travellerEmail: pre.Email, startDate: start, endDate: end,
 			engagementType: e.AllocationTypeName, engagementCode: e.EngagementCode, country: e.Country,
 			city: e.Address, customerName: e.CustomerName, addedBy: addedBy, lastUpdatedBy: addedBy,
 			productID: e.ProductID, engagementID: e.ID, allocationID: pre.ID,
-		})
+			allocationTypeID: pre.AllocationTypeID,
+		}
+		if ok, err := r.budgetedPath(ctx, pre.ID, start, pre.AddedDate); err != nil {
+			return err
+		} else if ok {
+			*budgeted = true // the trip is decided after the commit
+			return nil
+		}
+		job, err := r.insertTravel(ctx, in)
 		if err != nil {
 			return err
 		}
@@ -473,7 +602,7 @@ func allocationValidClearance(s string) bool {
 
 // Delete ports deleteAllocation (status Deleted only: no travel cancel).
 func (r *allocationRepo) Delete(ctx context.Context, id string) error {
-	return WithTx(ctx, r.alloc, func(tx *sql.Tx) error {
+	err := WithTx(ctx, r.alloc, func(tx *sql.Tx) error {
 		t, err := audit.Track(ctx, tx, "allocation", "id", `id = ?`, id)
 		if err != nil {
 			return err
@@ -483,4 +612,14 @@ func (r *allocationRepo) Delete(ctx context.Context, id string) error {
 		}
 		return t.Record(ctx, tx, allocationAuditEvent(audit.Delete, ""))
 	})
+	if err != nil {
+		return err
+	}
+	// Committed: a deleted allocation closes its open budget row.
+	if HasAllocationBudget() {
+		if _, err := r.ensureAllocationBudget(ctx, id, ""); err != nil {
+			logReconcile("close the budget row of a deleted allocation", id, err)
+		}
+	}
+	return nil
 }

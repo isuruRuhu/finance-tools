@@ -16,6 +16,8 @@
 
 package domain
 
+import "encoding/json"
+
 // Allocation status values (allocation.status) and the other legacy values
 // the allocation area writes or reacts to.
 const (
@@ -122,6 +124,9 @@ type AllocationTravelRef struct {
 	AllocationID   string  `json:"allocationId"`
 	TravellerEmail string  `json:"travellerEmail"`
 	Status         *string `json:"status"`
+	// ApprovalStatus is the trip's budget approval (Pending, Approved,
+	// Rejected), left out when none or before the v1.2.2 columns exist.
+	ApprovalStatus *string `json:"approvalStatus,omitempty"`
 }
 
 // AllocationRecord is one allocation row: an engagement allocation (with
@@ -153,6 +158,8 @@ type AllocationRecord struct {
 	Engagement     *AllocationEngagementRef `json:"engagement"`
 	// TravelRequests are the travel rows of the allocation (search only).
 	TravelRequests []AllocationTravelRef `json:"travelRequests,omitempty"`
+	// Budget is the allocation's budget decision when it has one (search only).
+	Budget *AllocationBudgetRef `json:"budget,omitempty"`
 }
 
 // AllocationTimelineRequest is POST /allocations/timeline: the active
@@ -185,6 +192,9 @@ type AllocationSearchRequest struct {
 	StartFrom string `json:"startFrom"`
 	EndTo     string `json:"endTo"`
 	Search    string `json:"search"`
+	// BudgetStates keeps allocations that have a trip whose budget is in any
+	// of these states (see domain.BudgetState*).
+	BudgetStates []string `json:"budgetStates,omitempty"`
 	// Today orders current allocations (ending today or later) first.
 	Today string `json:"today"`
 	// Sort is one column sort (id, consultant, engagement, type, startDate,
@@ -251,6 +261,9 @@ type AllocationBulkRequest struct {
 	// page's follow-up PATCH in legacy).
 	RequestStatusInProgress *string `json:"requestStatusInProgress"`
 	CreatedBy               string  `json:"createdBy"`
+	// TravelBudget is accepted and ignored (an older backend sends it): the
+	// entity decides from the database.
+	TravelBudget json.RawMessage `json:"travelBudget"`
 }
 
 // AllocationBulkResponse is the outcome of POST /allocations/bulk.
@@ -262,6 +275,10 @@ type AllocationBulkResponse struct {
 	// TravelJobNumber is the travel request created for a confirmed
 	// engagement allocation with travel required, if any.
 	TravelJobNumber *string `json:"travelJobNumber"`
+	// Budget is what the entity decided for a budgeted allocation: the trip was
+	// created now (TravelJobNumber is set too), or it waits (Pending, NoLine,
+	// Rejected). Nil when budgets do not apply: the trip is then created as before.
+	Budget *AllocationBudgetDecision `json:"budget"`
 }
 
 // AllocationUpdateRequest is PATCH /allocations/{id} (legacy
@@ -273,6 +290,8 @@ type AllocationUpdateRequest struct {
 	StartDate       *string `json:"startDate"`
 	EndDate         *string `json:"endDate"`
 	UpdatedBy       string  `json:"updatedBy"`
+	// TravelBudget is accepted and ignored: the entity decides from the database.
+	TravelBudget json.RawMessage `json:"travelBudget"`
 }
 
 // AllocationUpdateResponse is the updated allocation and what changed on
@@ -282,6 +301,8 @@ type AllocationUpdateResponse struct {
 	PreviousClearanceStatus *string          `json:"previousClearanceStatus"`
 	TravelJobNumber         *string          `json:"travelJobNumber"`
 	TravelCancelled         bool             `json:"travelCancelled"`
+	// Budget: see AllocationBulkResponse.
+	Budget *AllocationBudgetDecision `json:"budget"`
 }
 
 // AllocationVisa is a visa_status row (Confirmed email travel readiness).

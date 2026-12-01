@@ -25,6 +25,8 @@ tags:
 - name: Settings
 - name: Finance
 - name: Audit
+- name: Budgets
+  description: FY27 travel budgets (travelapp). Every call answers 503 until Resources/travelapp_table_update_v1.2.0.sql has run.
 paths:
   /health:
     get:
@@ -2666,6 +2668,935 @@ paths:
                 $ref: '#/components/schemas/DashboardAgency'
         '400':
           $ref: '#/components/responses/DashboardBadRequest'
+  /budgets/years:
+    get:
+      tags:
+      - Budgets
+      summary: Budget years
+      operationId: budgetYears
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/BudgetYearsResponse'
+        '503':
+          description: The budget tables do not exist yet (run Resources/travelapp_table_update_v1.2.0.sql)
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+  /budgets/lines:
+    get:
+      tags:
+      - Budgets
+      summary: Budget lines of a year, by sort order
+      operationId: budgetLines
+      parameters:
+      - name: year
+        in: query
+        description: Omit for every year
+        schema:
+          type: integer
+      - name: includeRetired
+        in: query
+        schema:
+          type: boolean
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/BudgetLinesResponse'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '503':
+          description: The budget tables do not exist yet (run Resources/travelapp_table_update_v1.2.0.sql)
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+    post:
+      tags:
+      - Budgets
+      summary: Add a budget line
+      operationId: budgetCreateLine
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/BudgetLineCreateRequest'
+      responses:
+        '201':
+          description: Created
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/BudgetLine'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '409':
+          $ref: '#/components/responses/Conflict'
+        '503':
+          description: The budget tables do not exist yet (run Resources/travelapp_table_update_v1.2.0.sql)
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+  /budgets/lines/{id}:
+    put:
+      tags:
+      - Budgets
+      summary: Replace a budget line's editable fields (code and year never change)
+      operationId: budgetUpdateLine
+      parameters:
+      - name: id
+        in: path
+        required: true
+        schema:
+          type: integer
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/BudgetLineUpdateRequest'
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/BudgetLine'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '404':
+          description: Not found
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '503':
+          description: The budget tables do not exist yet (run Resources/travelapp_table_update_v1.2.0.sql)
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+    delete:
+      tags:
+      - Budgets
+      summary: Retire a budget line (soft delete, status Retired, trips keep it)
+      operationId: budgetRetireLine
+      parameters:
+      - name: id
+        in: path
+        required: true
+        schema:
+          type: integer
+      - name: updatedBy
+        in: query
+        schema:
+          type: string
+      responses:
+        '204':
+          description: Retired
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '404':
+          description: Not found
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '503':
+          description: The budget tables do not exist yet (run Resources/travelapp_table_update_v1.2.0.sql)
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+  /budgets/allocation-type-rules:
+    get:
+      tags:
+      - Budgets
+      summary: Allocation type rules
+      operationId: budgetAllocationTypeRules
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/BudgetAllocationTypeRulesResponse'
+        '503':
+          description: The budget tables do not exist yet (run Resources/travelapp_table_update_v1.2.0.sql)
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+  /budgets/allocation-type-rules/{allocationTypeId}:
+    put:
+      tags:
+      - Budgets
+      summary: Set the rule of an allocation type (upsert)
+      operationId: budgetSaveAllocationTypeRule
+      parameters:
+      - name: allocationTypeId
+        in: path
+        required: true
+        schema:
+          type: integer
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/BudgetAllocationTypeRuleRequest'
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/BudgetAllocationTypeRule'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '503':
+          description: The budget tables do not exist yet (run Resources/travelapp_table_update_v1.2.0.sql)
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+  /budgets/region-rules:
+    get:
+      tags:
+      - Budgets
+      summary: Funding region rules
+      operationId: budgetRegionRules
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/BudgetRegionRulesResponse'
+        '503':
+          description: The budget tables do not exist yet (run Resources/travelapp_table_update_v1.2.0.sql)
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+  /budgets/team-rules:
+    get:
+      tags:
+      - Budgets
+      summary: Traveller team rules
+      operationId: budgetTeamRules
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/BudgetTeamRulesResponse'
+        '503':
+          description: The budget tables do not exist yet (run Resources/travelapp_table_update_v1.2.0.sql)
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+  /budgets/engagements/{engagementId}/line:
+    get:
+      tags:
+      - Budgets
+      summary: Budget line set on an engagement (lineCode null when unset)
+      operationId: budgetEngagementLine
+      parameters:
+      - name: engagementId
+        in: path
+        required: true
+        schema:
+          type: string
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/BudgetEngagementLine'
+        '503':
+          description: The budget tables do not exist yet (run Resources/travelapp_table_update_v1.2.0.sql)
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+    put:
+      tags:
+      - Budgets
+      summary: Set or clear (null) the budget line of an engagement
+      operationId: budgetSetEngagementLine
+      parameters:
+      - name: engagementId
+        in: path
+        required: true
+        schema:
+          type: string
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/BudgetEngagementLineRequest'
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/BudgetEngagementLine'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '503':
+          description: The budget tables do not exist yet (run Resources/travelapp_table_update_v1.2.0.sql)
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+  /budgets/trips/{jobNumber}:
+    get:
+      tags:
+      - Budgets
+      summary: A trip with its budget line
+      operationId: budgetTrip
+      parameters:
+      - name: jobNumber
+        in: path
+        required: true
+        schema:
+          type: string
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/BudgetTrip'
+        '404':
+          description: Not found
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '503':
+          description: The budget tables do not exist yet (run Resources/travelapp_table_update_v1.2.0.sql)
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+    put:
+      tags:
+      - Budgets
+      summary: Set the budget line of a trip (chosenBy USER, keeps suggestion and rateDate)
+      operationId: budgetSetTripLine
+      parameters:
+      - name: jobNumber
+        in: path
+        required: true
+        schema:
+          type: string
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/BudgetTripRequest'
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/BudgetTrip'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '404':
+          description: Not found
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '503':
+          description: The budget tables do not exist yet (run Resources/travelapp_table_update_v1.2.0.sql)
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+  /budgets/needs-line:
+    get:
+      tags:
+      - Budgets
+      summary: Trips of the year, not Cancelled, with no budget line
+      operationId: budgetNeedsLine
+      parameters:
+      - name: year
+        in: query
+        required: true
+        schema:
+          type: integer
+      - name: allocationType
+        in: query
+        description: Allocation type name of the trip (travel.engagement_type)
+        schema:
+          type: string
+      - name: engagementId
+        in: query
+        schema:
+          type: string
+      - name: month
+        in: query
+        description: Start month, YYYY-MM
+        schema:
+          type: string
+      - name: search
+        in: query
+        description: Substring of the job number, traveller email or customer
+        schema:
+          type: string
+      - name: limit
+        in: query
+        description: Default 50, at most 200
+        schema:
+          type: integer
+      - name: offset
+        in: query
+        schema:
+          type: integer
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/BudgetNeedsLineResponse'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '503':
+          description: The budget tables do not exist yet (run Resources/travelapp_table_update_v1.2.0.sql)
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+  /budgets/approvals:
+    get:
+      tags:
+      - Budgets
+      summary: Trips with a budget approval status, not Cancelled
+      description: Pending ones oldest start first, decided ones (Approved, Rejected, last 90 days) most recent first.
+      operationId: budgetApprovals
+      parameters:
+      - name: status
+        in: query
+        description: decided, else pending
+        schema:
+          type: string
+      - name: lineIds
+        in: query
+        description: Comma list that limits the lines. Absent is every line, empty is none.
+        schema:
+          type: string
+      - name: limit
+        in: query
+        description: Default 50, at most 200
+        schema:
+          type: integer
+      - name: offset
+        in: query
+        schema:
+          type: integer
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/BudgetNeedsLineResponse'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '503':
+          description: The budget approval columns do not exist yet (run Resources/travelapp_table_update_v1.2.2.sql)
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+  /budgets/trips/{jobNumber}/approval:
+    post:
+      tags:
+      - Budgets
+      summary: Approve or reject a trip that is Pending on its line
+      operationId: budgetDecideApproval
+      parameters:
+      - name: jobNumber
+        in: path
+        required: true
+        schema:
+          type: string
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/BudgetApprovalRequest'
+      responses:
+        '200':
+          description: The trip with its decision
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/BudgetTrip'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '404':
+          description: No such trip
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '409':
+          description: The trip is not Pending on that line (already decided, or its line changed)
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '503':
+          description: The budget approval columns do not exist yet (run Resources/travelapp_table_update_v1.2.2.sql)
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+  /budgets/allocations:
+    get:
+      tags:
+      - Budgets
+      summary: Budget decisions of allocations (the trip exists only after approval)
+      description: Newest start first for open ones, most recent decision first for decided ones.
+      operationId: budgetAllocations
+      parameters:
+      - name: status
+        in: query
+        description: Comma list of NoLine, Pending, PendingLeadership, Approved, Rejected, Withdrawn, or decided (Approved and Rejected of the last 90 days)
+        schema:
+          type: string
+      - name: lineIds
+        in: query
+        description: Comma list that limits the lines. Absent is every line, empty is none.
+        schema:
+          type: string
+      - name: allocationTypeId
+        in: query
+        schema:
+          type: integer
+      - name: limit
+        in: query
+        description: Default 50, at most 200
+        schema:
+          type: integer
+      - name: offset
+        in: query
+        schema:
+          type: integer
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AllocationBudgetsResponse'
+        '400':
+          description: Invalid query parameter
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '503':
+          description: The allocation budget tables do not exist yet (run Resources/travelapp_table_update_v1.2.3.sql). The budget tables of v1.2.0 missing answer 503 with a message that starts with the stable code budget_tables_missing, the only 503 a caller may read as not installed.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+  /budgets/allocations/{allocationId}:
+    get:
+      tags:
+      - Budgets
+      summary: One allocation's budget decision
+      operationId: budgetAllocation
+      parameters:
+      - name: allocationId
+        in: path
+        required: true
+        schema:
+          type: string
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AllocationBudget'
+        '404':
+          description: No budget decision for that allocation
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '503':
+          description: The allocation budget tables do not exist yet (run Resources/travelapp_table_update_v1.2.3.sql)
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+  /budgets/allocations/{allocationId}/decision:
+    post:
+      tags:
+      - Budgets
+      summary: Approve or reject at the owner or leadership stage
+      description: Applies only while the row is Pending (OWNER) or PendingLeadership (LEADERSHIP) on budgetLineId, so a decision happens once. An approval that does not go to leadership creates the trip in the same transaction, the way the allocation confirmation does.
+      operationId: budgetAllocationDecide
+      parameters:
+      - name: allocationId
+        in: path
+        required: true
+        schema:
+          type: string
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/AllocationBudgetDecisionRequest'
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AllocationBudgetDecision'
+        '400':
+          description: Invalid request
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '404':
+          description: No budget decision for that allocation
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '409':
+          description: The allocation is not waiting for that decision (decided already, line changed), it changed after the decision was asked for (fingerprint of traveller, dates, engagement, destination and allocation type differs), or it no longer qualifies for a trip and was Withdrawn
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '503':
+          description: The allocation budget tables do not exist yet (run Resources/travelapp_table_update_v1.2.3.sql)
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+  /budgets/allocations/{allocationId}/line:
+    put:
+      tags:
+      - Budgets
+      summary: Set another line on a Rejected allocation
+      description: The act of a super admin of both apps (the backend checks, the entity has no privilege checks). Only while Rejected. The line is validated against the budget year of the allocation's current start date. A line that requires approval makes the row Pending, any other line creates the trip. Earlier decisions are cleared, the previous decision stays in the audit trail. A rejection is final otherwise, and edits of the allocation never clear it.
+      operationId: budgetAllocationChangeLine
+      parameters:
+      - name: allocationId
+        in: path
+        required: true
+        schema:
+          type: string
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/AllocationBudgetLineRequest'
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AllocationBudgetDecision'
+        '400':
+          description: Missing budgetLineId
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '404':
+          description: No budget decision for that allocation
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '409':
+          description: The budget of this allocation was not rejected
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '503':
+          description: The allocation budget tables do not exist yet (run Resources/travelapp_table_update_v1.2.3.sql)
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+  /budgets/allocations/{allocationId}/resolve:
+    post:
+      tags:
+      - Budgets
+      summary: Continue an allocation that had no line
+      description: Only while NoLine. The entity evaluates the allocation again from the database, the line named in the body is ignored. Pending, or the trip is created. Idempotent, a repeat is a 409 and changes nothing.
+      operationId: budgetAllocationResolve
+      parameters:
+      - name: allocationId
+        in: path
+        required: true
+        schema:
+          type: string
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/AllocationBudgetLineRequest'
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AllocationBudgetDecision'
+        '404':
+          description: No budget decision for that allocation
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '409':
+          description: The allocation is not waiting for a budget line, or no longer qualifies for a trip
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '503':
+          description: The allocation budget tables do not exist yet (run Resources/travelapp_table_update_v1.2.3.sql)
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+  /budgets/reconcile:
+    post:
+      tags:
+      - Budgets
+      summary: Repair what a crash or a failure left behind
+      description: 'Idempotent and safe on several pods. (a) Confirmed, travel-required allocations whose start date is in a budget year with neither a travel row nor a budget row are ensured (the process died after the allocation committed). (b) OPEN rows (NoLine, Pending, PendingLeadership) whose allocation no longer exists or qualifies are Withdrawn, after the row lock and a second read of the allocation under it; an Approved row in that state is only counted in needsAttention and logged, and no trip is ever cancelled. Rejected rows are never touched. (c) NoLine rows are evaluated again. Phase (a) only looks at allocations added at or after BUDGETS_EFFECTIVE_FROM. Every phase pages with a keyset; a pass makes at most 50 CHANGES (an ensure that writes nothing costs none; at most 500 are tried) and 50 withdrawals (capped=true), a capped pass continues after the last row it tried on the next pass of the same pod, and phase (b) is refused when more than 200 OPEN orphans are found (aborted=true; Approved orphans do not count). allocationTypeId limits the pass to (c) for that type, allocationIds to those allocations, dryRun counts and writes nothing.'
+      operationId: budgetReconcile
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/BudgetReconcileRequest'
+      responses:
+        '200':
+          description: The allocations whose state the pass changed, and counts
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/BudgetReconcile'
+        '503':
+          description: The allocation budget tables do not exist yet (budget_tables_missing)
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+  /budgets/state:
+    get:
+      tags:
+      - Budgets
+      summary: Whether the entity applies budgets
+      description: Answers even before the tables exist. BUDGETS_ENABLED defaults to true and effectiveFrom to 2027-01-01T00:00:00Z when unset. The backend compares it with its own flag at start and on every sweep, and passes effectiveFrom on to its screens.
+      operationId: budgetsState
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/BudgetsState'
+  /budgets/notifications/pending:
+    get:
+      tags:
+      - Budgets
+      summary: States whose email nobody sent
+      description: Rows whose current state is not the notified one, has no live claim (older than 10 minutes counts as none) and has been in that state for at least a minute.
+      operationId: budgetNotificationsPending
+      parameters:
+      - { name: limit, in: query, schema: { type: integer, default: 50, maximum: 200 } }
+      responses:
+        '200':
+          description: OK
+        '503':
+          description: The allocation budget tables do not exist yet
+  /budgets/allocations/{allocationId}/notification/claim:
+    post:
+      tags:
+      - Budgets
+      summary: Claim the email of the current state
+      description: claimed is true for exactly one caller per state, and only while the state is current and unsent.
+      operationId: budgetNotificationClaim
+      parameters:
+      - { name: allocationId, in: path, required: true, schema: { type: string } }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/BudgetNotificationClaim'
+      responses:
+        '200':
+          description: '{claimed: boolean}'
+  /budgets/allocations/{allocationId}/notification/done:
+    post:
+      tags:
+      - Budgets
+      summary: Record that the claimed state was emailed
+      operationId: budgetNotificationDone
+      parameters:
+      - { name: allocationId, in: path, required: true, schema: { type: string } }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/BudgetNotificationClaim'
+      responses:
+        '200':
+          description: OK
+  /budgets/allocations/{allocationId}/notification/release:
+    post:
+      tags:
+      - Budgets
+      summary: Give a claim up after a failed send
+      operationId: budgetNotificationRelease
+      parameters:
+      - { name: allocationId, in: path, required: true, schema: { type: string } }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/BudgetNotificationClaim'
+      responses:
+        '200':
+          description: OK
+  /budgets/leadership-approvers:
+    get:
+      tags:
+      - Budgets
+      summary: The leadership approvers
+      description: Any one of them approves a trip that takes its line over budget.
+      operationId: budgetLeadershipApprovers
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/BudgetLeadershipApprovers'
+        '503':
+          description: The allocation budget tables do not exist yet (run Resources/travelapp_table_update_v1.2.3.sql)
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+    put:
+      tags:
+      - Budgets
+      summary: Replace the leadership approvers
+      description: Emails are trimmed, lower-cased and de-duplicated, at most 20.
+      operationId: budgetSaveLeadershipApprovers
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/BudgetLeadershipRequest'
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/BudgetLeadershipApprovers'
+        '400':
+          description: Not valid email addresses, or more than 20
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '503':
+          description: The allocation budget tables do not exist yet (run Resources/travelapp_table_update_v1.2.3.sql)
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+  /budgets/ledger:
+    get:
+      tags:
+      - Budgets
+      summary: Trips starting in a range with their costs per trip, source and currency (original currency)
+      operationId: budgetLedger
+      parameters:
+      - name: from
+        in: query
+        required: true
+        schema:
+          type: string
+          format: date
+      - name: to
+        in: query
+        required: true
+        description: At most 731 days after from
+        schema:
+          type: string
+          format: date
+      - name: unassigned
+        in: query
+        description: Add travel card and claim spend with no job number
+        schema:
+          type: boolean
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/BudgetLedger'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '503':
+          description: The budget tables do not exist yet (run Resources/travelapp_table_update_v1.2.0.sql)
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
 components:
   parameters:
     App:
@@ -3535,6 +4466,13 @@ components:
               status:
                 type: string
                 nullable: true
+              approvalStatus:
+                type: string
+                nullable: true
+                description: The trip budget approval (Pending, Approved, Rejected); left out when none.
+        budget:
+          $ref: '#/components/schemas/AllocationBudgetRef'
+          description: The budget decision of the allocation, the same as on the allocation search, read for the whole roster in one query (Preparing included). Left out when none.
     EngagementUpdateResponse:
       type: object
       required:
@@ -3865,6 +4803,11 @@ components:
           items:
             $ref: '#/components/schemas/AllocationTravelRef'
           description: Search only.
+        budget:
+          nullable: true
+          description: Search only. The allocation's budget decision when it has one.
+          allOf:
+          - $ref: '#/components/schemas/AllocationBudgetRef'
     AllocationList:
       type: object
       properties:
@@ -3900,6 +4843,17 @@ components:
       - today
       - limit
       properties:
+        budgetStates:
+          type: array
+          description: Keep trips (travel requests) or allocations with a trip in any of these budget states.
+          items:
+            type: string
+            enum:
+            - notSet
+            - pending
+            - approved
+            - rejected
+            - noApproval
         engagementTypeIds:
           type: array
           items:
@@ -4068,6 +5022,10 @@ components:
           description: Engagement id whose request status becomes In Progress.
         createdBy:
           type: string
+        travelBudget:
+          nullable: true
+          deprecated: true
+          description: Accepted and ignored (an older backend sends it). The entity decides from the database, see Resources and the design (ensure).
     AllocationBulkResponse:
       type: object
       properties:
@@ -4081,6 +5039,11 @@ components:
         travelJobNumber:
           type: string
           nullable: true
+        budget:
+          nullable: true
+          description: 'What the entity decided for a budgeted allocation, after the allocation committed: a trip now (travelJobNumber is set too) or Pending, NoLine or Rejected. Null when budgets do not apply (BUDGETS_ENABLED off in the entity, no budget year holds the dates): the trip is then created as before. created is true only for the call that moved the allocation into its state.'
+          allOf:
+          - $ref: '#/components/schemas/AllocationBudgetDecision'
     AllocationUpdateRequest:
       type: object
       required:
@@ -4104,6 +5067,10 @@ components:
           format: date
         updatedBy:
           type: string
+        travelBudget:
+          nullable: true
+          deprecated: true
+          description: Accepted and ignored (an older backend sends it). The entity decides from the database, see Resources and the design (ensure).
     AllocationUpdateResponse:
       type: object
       properties:
@@ -4117,6 +5084,11 @@ components:
           nullable: true
         travelCancelled:
           type: boolean
+        budget:
+          nullable: true
+          description: 'What the entity decided for a budgeted allocation, after the allocation committed: a trip now (travelJobNumber is set too) or Pending, NoLine or Rejected. Null when budgets do not apply (BUDGETS_ENABLED off in the entity, no budget year holds the dates): the trip is then created as before. created is true only for the call that moved the allocation into its state.'
+          allOf:
+          - $ref: '#/components/schemas/AllocationBudgetDecision'
     AllocationVisa:
       type: object
       properties:
@@ -4281,6 +5253,17 @@ components:
     TravelRequestSearch:
       type: object
       properties:
+        budgetStates:
+          type: array
+          description: Keep trips (travel requests) or allocations with a trip in any of these budget states.
+          items:
+            type: string
+            enum:
+            - notSet
+            - pending
+            - approved
+            - rejected
+            - noApproval
         statuses:
           type: array
           items:
@@ -5726,6 +6709,744 @@ components:
           type: array
           items:
             $ref: '#/components/schemas/DashboardCount'
+    BudgetYear:
+      type: object
+      properties:
+        year:
+          type: integer
+        startDate:
+          type: string
+          format: date
+        endDate:
+          type: string
+          format: date
+        isActive:
+          type: boolean
+    BudgetYearsResponse:
+      type: object
+      properties:
+        years:
+          type: array
+          items:
+            $ref: '#/components/schemas/BudgetYear'
+    BudgetLine:
+      type: object
+      properties:
+        id:
+          type: integer
+        year:
+          type: integer
+        code:
+          type: string
+        functionName:
+          type: string
+        subFunction:
+          type: string
+        holderEmails:
+          type: array
+          description: Work emails of the holders, sorted.
+          items:
+            type: string
+        amountUsd:
+          type: number
+        approvalRequired:
+          type: boolean
+          description: Trips on the line need approval from one of its owners. Never true without an owner.
+        status:
+          type: string
+          enum:
+          - Active
+          - Retired
+        sortOrder:
+          type: integer
+        updatedBy:
+          type: string
+          nullable: true
+        updatedAt:
+          type: string
+          nullable: true
+    BudgetLinesResponse:
+      type: object
+      properties:
+        lines:
+          type: array
+          items:
+            $ref: '#/components/schemas/BudgetLine'
+    BudgetLineCreateRequest:
+      type: object
+      required:
+      - year
+      - code
+      - functionName
+      - subFunction
+      - amountUsd
+      properties:
+        year:
+          type: integer
+        code:
+          type: string
+          maxLength: 40
+        functionName:
+          type: string
+        subFunction:
+          type: string
+        holderEmails:
+          type: array
+          description: When present, replaces the holders. 10 at most, valid emails, deduplicated case-insensitively.
+          maxItems: 10
+          items:
+            type: string
+        amountUsd:
+          type: number
+          minimum: 0
+        sortOrder:
+          type: integer
+        approvalRequired:
+          type: boolean
+          description: Default false. true needs at least one owner (400 otherwise).
+        createdBy:
+          type: string
+    BudgetLineUpdateRequest:
+      type: object
+      required:
+      - functionName
+      - subFunction
+      - amountUsd
+      - status
+      properties:
+        functionName:
+          type: string
+        subFunction:
+          type: string
+        holderEmails:
+          type: array
+          description: When present, replaces the holders. 10 at most, valid emails, deduplicated case-insensitively.
+          maxItems: 10
+          items:
+            type: string
+        amountUsd:
+          type: number
+          minimum: 0
+        sortOrder:
+          type: integer
+        status:
+          type: string
+          enum:
+          - Active
+          - Retired
+        approvalRequired:
+          type: boolean
+          description: When present, sets the switch. true needs at least one owner after the update (400 otherwise).
+        updatedBy:
+          type: string
+    BudgetAllocationTypeRule:
+      type: object
+      properties:
+        allocationTypeId:
+          type: integer
+        ruleKind:
+          type: string
+          enum:
+          - LINE
+          - REGION
+          - TEAM
+          - ENGAGEMENT
+          - NONE
+        lineCode:
+          type: string
+          nullable: true
+    BudgetAllocationTypeRulesResponse:
+      type: object
+      properties:
+        rules:
+          type: array
+          items:
+            $ref: '#/components/schemas/BudgetAllocationTypeRule'
+    BudgetAllocationTypeRuleRequest:
+      type: object
+      required:
+      - ruleKind
+      properties:
+        ruleKind:
+          type: string
+          enum:
+          - LINE
+          - REGION
+          - TEAM
+          - ENGAGEMENT
+          - NONE
+        lineCode:
+          type: string
+          nullable: true
+        updatedBy:
+          type: string
+    BudgetRegionRule:
+      type: object
+      properties:
+        region:
+          type: string
+          description: A trailing * is a prefix match
+        subRegion:
+          type: string
+          nullable: true
+        lineCode:
+          type: string
+          nullable: true
+    BudgetRegionRulesResponse:
+      type: object
+      properties:
+        rules:
+          type: array
+          items:
+            $ref: '#/components/schemas/BudgetRegionRule'
+    BudgetTeamRule:
+      type: object
+      properties:
+        id:
+          type: integer
+        businessUnit:
+          type: string
+          nullable: true
+        department:
+          type: string
+          nullable: true
+        team:
+          type: string
+          nullable: true
+        lineCode:
+          type: string
+    BudgetTeamRulesResponse:
+      type: object
+      properties:
+        rules:
+          type: array
+          items:
+            $ref: '#/components/schemas/BudgetTeamRule'
+    BudgetEngagementLine:
+      type: object
+      properties:
+        engagementId:
+          type: string
+        lineCode:
+          type: string
+          nullable: true
+    BudgetEngagementLineRequest:
+      type: object
+      properties:
+        lineCode:
+          type: string
+          nullable: true
+        updatedBy:
+          type: string
+    BudgetTrip:
+      type: object
+      properties:
+        jobNumber:
+          type: string
+        travellerEmail:
+          type: string
+          nullable: true
+        country:
+          type: string
+          nullable: true
+        startDate:
+          type: string
+          format: date
+        endDate:
+          type: string
+          format: date
+        status:
+          type: string
+          nullable: true
+        engagementId:
+          type: string
+          nullable: true
+        engagementType:
+          type: string
+          nullable: true
+        customerName:
+          type: string
+          nullable: true
+        budgetYear:
+          type: integer
+          nullable: true
+        budgetLineId:
+          type: integer
+          nullable: true
+        suggestedLineId:
+          type: integer
+          nullable: true
+        suggestionSource:
+          type: string
+          nullable: true
+        chosenBy:
+          type: string
+          nullable: true
+        rateDate:
+          type: string
+          format: date
+          description: Day the trip row was created, or its start date when it has no budget row
+        hasRow:
+          type: boolean
+        addedBy:
+          type: string
+          nullable: true
+          description: The allocator who created the trip.
+        agentEmails:
+          type: array
+          description: Active employees of the trip's assigned travel agency. Filled by GET /budgets/trips/{jobNumber} only.
+          items:
+            type: string
+        approvalStatus:
+          type: string
+          nullable: true
+          enum:
+          - Pending
+          - Approved
+          - Rejected
+          description: Null when the trip needs no approval.
+        approvalReason:
+          type: string
+          nullable: true
+        approvalDecidedBy:
+          type: string
+          nullable: true
+        approvalDecidedAt:
+          type: string
+          nullable: true
+    BudgetApprovalRequest:
+      type: object
+      required:
+      - decision
+      - budgetLineId
+      properties:
+        decision:
+          type: string
+          enum:
+          - Approved
+          - Rejected
+        budgetLineId:
+          type: integer
+          description: The line the decider checked. The decision applies only while the trip is Pending on it.
+        reason:
+          type: string
+          maxLength: 500
+        decidedBy:
+          type: string
+    BudgetTripRequest:
+      type: object
+      properties:
+        budgetLineId:
+          type: integer
+          nullable: true
+        updatedBy:
+          type: string
+    BudgetNeedsLineResponse:
+      type: object
+      properties:
+        items:
+          type: array
+          items:
+            $ref: '#/components/schemas/BudgetTrip'
+        total:
+          type: integer
+    BudgetBreakdown:
+      type: object
+      description: The figures a deciding server computed about the line when a trip was decided.
+      properties:
+        lineBudgetUsd:
+          type: number
+        spentUsd:
+          type: number
+        upcomingUsd:
+          type: number
+        awaitingApprovalUsd:
+          type: number
+        leftUsd:
+          type: number
+        typicalCostUsd:
+          type: number
+          nullable: true
+        overBudget:
+          type: boolean
+        overByUsd:
+          type: number
+        incompleteFigures:
+          type: boolean
+          description: Some costs of the line could not be converted to USD (no rate exists), so the figures may be too low and the line is treated as over budget.
+        note:
+          type: string
+          nullable: true
+    AllocationBudget:
+      type: object
+      description: One row of travelapp.allocation_budget.
+      properties:
+        stateKey:
+          type: string
+          description: status#sequence; the sequence moves on every status change.
+        notifiedKey:
+          type: string
+          description: The state whose email was sent; the email is due while it differs from stateKey.
+        confirmNotifiedKey:
+          type: string
+          description: The Approved state whose allocation confirmation was sent, as stateKey plus ":confirm". Tracked apart from notifiedKey, and claimed, done and released with the stateKey suffixed ":confirm".
+        allocationId:
+          type: string
+        status:
+          type: string
+          enum:
+          - Preparing
+          - NoLine
+          - Pending
+          - PendingLeadership
+          - Approved
+          - Rejected
+          - Withdrawn
+        budgetYear:
+          type: integer
+          nullable: true
+        budgetLineId:
+          type: integer
+          nullable: true
+        allocationTypeId:
+          type: integer
+          nullable: true
+        engagementId:
+          type: string
+        travellerEmail:
+          type: string
+        startDate:
+          type: string
+          format: date
+        endDate:
+          type: string
+          format: date
+        country:
+          type: string
+          nullable: true
+        allocationType:
+          type: string
+          nullable: true
+        customerName:
+          type: string
+          nullable: true
+        addedBy:
+          type: string
+          description: The allocator, the only person who may choose another line after a rejection.
+        overBudget:
+          type: boolean
+        breakdown:
+          nullable: true
+          allOf:
+          - $ref: '#/components/schemas/BudgetBreakdown'
+        ownerDecidedBy:
+          type: string
+          nullable: true
+        ownerDecidedAt:
+          type: string
+          nullable: true
+        leadershipDecidedBy:
+          type: string
+          nullable: true
+        leadershipDecidedAt:
+          type: string
+          nullable: true
+        rejectedStage:
+          type: string
+          enum:
+          - OWNER
+          - LEADERSHIP
+          nullable: true
+        reason:
+          type: string
+          nullable: true
+        jobNumber:
+          type: string
+          nullable: true
+          description: Set when the trip is created.
+        createdAt:
+          type: string
+        updatedAt:
+          type: string
+          nullable: true
+    AllocationBudgetsResponse:
+      type: object
+      properties:
+        items:
+          type: array
+          items:
+            $ref: '#/components/schemas/AllocationBudget'
+        total:
+          type: integer
+    AllocationBudgetDecisionRequest:
+      type: object
+      required:
+      - stage
+      - decision
+      - budgetLineId
+      - decidedBy
+      properties:
+        stage:
+          type: string
+          enum:
+          - OWNER
+          - LEADERSHIP
+        decision:
+          type: string
+          enum:
+          - Approved
+          - Rejected
+        budgetLineId:
+          type: integer
+        reason:
+          type: string
+          nullable: true
+          maxLength: 500
+        decidedBy:
+          type: string
+        overBudget:
+          type: boolean
+          description: OWNER approval only. True sends the allocation to leadership instead of creating the trip.
+        breakdown:
+          nullable: true
+          allOf:
+          - $ref: '#/components/schemas/BudgetBreakdown'
+    AllocationBudgetDecision:
+      type: object
+      properties:
+        record:
+          $ref: '#/components/schemas/AllocationBudget'
+        jobNumber:
+          type: string
+          nullable: true
+        tripCreated:
+          type: boolean
+        created:
+          type: boolean
+          description: True only for the call that moved the allocation into its state (inserted, restarted or decided afresh). The caller sends the email then, so a repeat sends nothing.
+        refused:
+          type: string
+          description: Set (status 200) when a decision was refused because the allocation changed after the approvers were asked. The row was decided afresh in the same transaction (record, created) and the caller asks the owners again.
+    AllocationBudgetLineRequest:
+      type: object
+      required:
+      - budgetLineId
+      properties:
+        budgetLineId:
+          type: integer
+        updatedBy:
+          type: string
+    AllocationBudgetRef:
+      type: object
+      properties:
+        status:
+          type: string
+        budgetLineId:
+          type: integer
+          nullable: true
+        budgetYear:
+          type: integer
+          nullable: true
+        reason:
+          type: string
+          nullable: true
+        addedBy:
+          type: string
+    BudgetReconcileRequest:
+      type: object
+      properties:
+        allocationTypeId:
+          type: integer
+        allocationIds:
+          type: array
+          items:
+            type: string
+        dryRun:
+          type: boolean
+        updatedBy:
+          type: string
+    BudgetsState:
+      type: object
+      description: Whether this entity applies budgets (its BUDGETS_ENABLED, BUDGETS_EFFECTIVE_FROM and tables).
+      properties:
+        enabled:
+          type: boolean
+        effectiveFrom:
+          type: string
+          nullable: true
+        tablesPresent:
+          type: boolean
+        applying:
+          type: boolean
+    BudgetNotificationClaim:
+      type: object
+      required: [claimId, stateKey]
+      properties:
+        claimId:
+          type: string
+          maxLength: 36
+        stateKey:
+          type: string
+          maxLength: 40
+    BudgetReconcile:
+      type: object
+      properties:
+        results:
+          type: array
+          items:
+            $ref: '#/components/schemas/AllocationBudgetDecision'
+        dryRun:
+          type: boolean
+        missing:
+          type: integer
+        evaluated:
+          type: integer
+        withdrawn:
+          type: integer
+        needsAttention:
+          type: integer
+        failed:
+          type: integer
+        capped:
+          type: boolean
+        aborted:
+          type: boolean
+        abortReason:
+          type: string
+    BudgetLeadershipApprovers:
+      type: object
+      properties:
+        emails:
+          type: array
+          items:
+            type: string
+    BudgetLeadershipRequest:
+      type: object
+      required:
+      - emails
+      properties:
+        emails:
+          type: array
+          maxItems: 20
+          items:
+            type: string
+        updatedBy:
+          type: string
+    BudgetLedgerAwaiting:
+      type: object
+      properties:
+        allocationId:
+          type: string
+        jobNumber:
+          type: string
+          nullable: true
+          description: Set for a pre-existing trip that is Pending on a v1 row.
+        budgetLineId:
+          type: integer
+          nullable: true
+        country:
+          type: string
+          nullable: true
+        startDate:
+          type: string
+          format: date
+        status:
+          type: string
+          enum:
+          - Pending
+          - PendingLeadership
+    BudgetLedgerTrip:
+      type: object
+      properties:
+        jobNumber:
+          type: string
+        budgetLineId:
+          type: integer
+          nullable: true
+        status:
+          type: string
+          nullable: true
+        country:
+          type: string
+          nullable: true
+        startDate:
+          type: string
+          format: date
+        endDate:
+          type: string
+          format: date
+        rateDate:
+          type: string
+          format: date
+        approvalStatus:
+          type: string
+          nullable: true
+          description: The v1 approval of the trip (Pending, Approved, Rejected), null when none.
+    BudgetLedgerCost:
+      type: object
+      properties:
+        jobNumber:
+          type: string
+        source:
+          type: string
+          enum:
+          - invoice
+          - perDiem
+          - card
+          - claim
+        currency:
+          type: string
+        amount:
+          type: number
+    BudgetLedgerUnassigned:
+      type: object
+      properties:
+        source:
+          type: string
+          enum:
+          - card
+          - claim
+        month:
+          type: string
+          description: YYYY-MM
+        currency:
+          type: string
+        amount:
+          type: number
+    BudgetLedger:
+      type: object
+      properties:
+        from:
+          type: string
+          format: date
+        to:
+          type: string
+          format: date
+        expenseAvailable:
+          type: boolean
+        truncated:
+          type: boolean
+        trips:
+          type: array
+          items:
+            $ref: '#/components/schemas/BudgetLedgerTrip'
+        costs:
+          type: array
+          items:
+            $ref: '#/components/schemas/BudgetLedgerCost'
+        unassigned:
+          type: array
+          description: Only with unassigned=true
+          items:
+            $ref: '#/components/schemas/BudgetLedgerUnassigned'
+        awaitingTruncated:
+          type: boolean
+          description: More were waiting than the ledger returns, so the awaiting figure is incomplete.
+        awaiting:
+          type: array
+          description: Allocations (and pre-existing trips) still waiting for a budget approval. Their costs are not in trips.
+          items:
+            $ref: '#/components/schemas/BudgetLedgerAwaiting'
   requestBodies:
     Actor:
       required: true

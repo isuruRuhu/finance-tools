@@ -101,6 +101,9 @@ type TravelRequestSearch struct {
 	Search            string `json:"search"`
 	SearchEngagements bool   `json:"searchEngagements"`
 	SearchAgency      bool   `json:"searchAgency"`
+	// BudgetStates keeps trips whose budget is in any of these states
+	// (notSet, pending, approved, rejected, noApproval; see domain.BudgetState*).
+	BudgetStates []string `json:"budgetStates,omitempty"`
 	// Sort is one of TravelSorts; empty means TravelSortCurrentFirst.
 	Sort string `json:"sort"`
 	// Today (YYYY-MM-DD) splits current from past trips; empty means the

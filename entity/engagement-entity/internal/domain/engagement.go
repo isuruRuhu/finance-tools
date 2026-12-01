@@ -244,6 +244,8 @@ type EngagementUpdateResponse struct {
 type EngagementTravelRef struct {
 	JobNumber string  `json:"jobNumber"`
 	Status    *string `json:"status"`
+	// ApprovalStatus is the trip's budget approval (Pending, Approved, Rejected), left out when none.
+	ApprovalStatus *string `json:"approvalStatus,omitempty"`
 }
 
 // EngagementAllocation is an allocation of an engagement with the travel
@@ -265,6 +267,9 @@ type EngagementAllocation struct {
 	TimeZone         *string               `json:"timeZone"`
 	Status           *string               `json:"status"`
 	TravelRequests   []EngagementTravelRef `json:"travelRequests"`
+	// Budget is the budget decision of the allocation (waiting for a line or an approval, rejected,
+	// approved, or Preparing), the same as on the allocation search; left out when none.
+	Budget *AllocationBudgetRef `json:"budget,omitempty"`
 }
 
 // EngagementAllocationsResponse is returned by GET /engagements/{id}/roster.

@@ -32,6 +32,10 @@ import (
 	"github.com/wso2-open-operations/finance-tools/entity/engagement-entity/internal/auth"
 )
 
+// DefaultBudgetsEffectiveFrom is the go-live instant of the travel budgets when BUDGETS_EFFECTIVE_FROM is
+// unset: 1 January 2027, 00:00 UTC. Nothing is held and no approval record is created before it.
+const DefaultBudgetsEffectiveFrom = "2027-01-01T00:00:00Z"
+
 // Legacy schema names. They are the same in every environment, so they are
 // constants rather than settings.
 const (
@@ -56,6 +60,15 @@ type Config struct {
 	// AuditOptional lets the entity start without the audit_event tables
 	// (AUDIT_OPTIONAL, local runs only); otherwise startup fails without them.
 	AuditOptional bool
+
+	// BudgetsEnabled (BUDGETS_ENABLED, default TRUE; "false" is the off switch) lets the entity decide whether a trip waits
+	// for its travel budget. The backend has the same flag and both must be on. Off: no new
+	// holds, rows that exist keep holding.
+	BudgetsEnabled bool
+	// BudgetsEffectiveFrom (BUDGETS_EFFECTIVE_FROM, RFC 3339 UTC) is the go-live instant:
+	// budgets apply only to allocations added at or after it. Unset means DefaultBudgetsEffectiveFrom; an
+	// explicit value overrides it; an unparsable explicit value switches the budgets off (logged as an error).
+	BudgetsEffectiveFrom string
 
 	// NonProduction (NON_PRODUCTION) allows the weaker settings above, for staging and local runs.
 	NonProduction bool
@@ -265,9 +278,11 @@ func Load() (*Config, error) {
 			TLSCA:         strings.TrimSpace(os.Getenv("DB_TLS_CA")),
 			TLSServerName: strings.TrimSpace(os.Getenv("DB_TLS_SERVER_NAME")),
 		},
-		NetSuite:      ns,
-		AuditOptional: auditOptional,
-		NonProduction: nonProduction,
+		NetSuite:             ns,
+		AuditOptional:        auditOptional,
+		BudgetsEnabled:       budgetsEnabledFromEnv(),
+		BudgetsEffectiveFrom: strings.TrimSpace(os.Getenv("BUDGETS_EFFECTIVE_FROM")),
+		NonProduction:        nonProduction,
 		Auth: AuthConfig{
 			Disabled:         authOff,
 			Issuer:           getEnvOrDefault("GATEWAY_JWT_ISSUER", DefaultGatewayIssuer),
@@ -336,4 +351,9 @@ func (c *Config) Validate() error {
 		}
 	}
 	return errors.Join(errs...)
+}
+
+// budgetsEnabledFromEnv is BUDGETS_ENABLED: on unless it is "false".
+func budgetsEnabledFromEnv() bool {
+	return !strings.EqualFold(strings.TrimSpace(os.Getenv("BUDGETS_ENABLED")), "false")
 }

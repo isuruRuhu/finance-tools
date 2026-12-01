@@ -82,6 +82,8 @@ Never put real values in committed files.
 | `DB_TLS_CA` | When the MySQL certificate is from an internal CA | – | Path to a PEM CA bundle, mounted with Choreo "File and Certificate Mount". Verified TLS against it (TLS 1.2+); an unreadable file or one with no certificate stops startup |
 | `DB_TLS_SERVER_NAME` | When connecting by IP | – | The host name the MySQL certificate carries, when `DB_HOST` is an IP the certificate doesn't list |
 | `NON_PRODUCTION` | Staging and locally | `false` | `true` allows `DB_TLS` `false`/`skip-verify`, `AUDIT_OPTIONAL` and `AUTH_DISABLED`; otherwise startup fails |
+| `BUDGETS_ENABLED` | No | `true` | **On by default**; `false` is the off switch (off behaves exactly as before the feature). The entity itself decides whether a trip waits for its travel budget approval (type, line, approval required), so the Engagement backend must have it on too (it is on by default there as well). Off: no new holds, and the budget rows that exist keep holding their allocations. With the budget tables or columns not installed (`Resources/travelapp_table_update_v1.2.0.sql`, `v1.2.2`, `v1.2.3`) nothing changes, so deploying before the DDL is safe |
+| `BUDGETS_EFFECTIVE_FROM` | No | `2027-01-01T00:00:00Z` | The go-live instant, RFC 3339 UTC; unset means 1 January 2027 (the named constant `config.DefaultBudgetsEffectiveFrom`), an explicit value overrides it, and an unparsable explicit value switches the budgets off with an error log. Budgets apply only to allocations **added at or after it**: before it nothing is held and no approval record is created, and an allocation added earlier is out of scope for good, even when its trip falls in 2027 or it is edited later. `GET /budgets/state` reports what the entity applies. **Time zone:** the comparison is on `allocation.added_date`, which this entity writes in UTC (its pools run with `time_zone '+00:00'`); rows written by other writers may be in the database server's local time, so set an explicit instant with that margin if it matters |
 | `AUDIT_OPTIONAL` | Locally | `false` | `true` lets the entity start without the `audit_event` tables; otherwise startup fails and names the migration to run |
 | `SERVER_PORT` | No | `8290` | – |
 | `GATEWAY_JWT_JWKS_URL` | Yes, unless `AUTH_DISABLED` | – | The Choreo gateway's keys, `https://<gateway-domain>/.wellknown/jwks` (staging `https://apis-stg.wso2.com/.wellknown/jwks`) |
@@ -207,6 +209,15 @@ Each script holds one statement, so it runs with Ctrl+Enter or as a script.
 | `Resources/allocation_db_table_update_v1.0.0.sql` | Adds nullable `engagement.campaign_id VARCHAR(18)` (Salesforce Campaign of a Marketing Event). The engagement and finance queries read the column, so run it before deploying. Run it once; a second run fails with a duplicate-column error. |
 | `Resources/allocation_db_table_update_v1.1.0.sql` | Adds the `audit_event` table to allocation_db. Safe to re-run. |
 | `Resources/travelapp_table_update_v1.0.0.sql` | Adds the `audit_event` table to travelapp. Safe to re-run. Until both schemas have it, the entity refuses to start (unless `AUDIT_OPTIONAL=true`, local runs only). |
+| `Resources/travelapp_table_update_v1.1.0.sql` | Adds `status` to `travelapp.email_auditlog` (existing rows read `Sent`). Run once. |
+| `Resources/travelapp_table_update_v1.1.1.sql` | Adds `travelapp.dashboard_fx_rate`, the exchange rates the Travel Costs dashboard keeps (`GET/POST /dashboard/fx-rates`). Safe to re-run; without it the rates are simply asked for again. |
+| `Resources/travelapp_table_update_v1.2.0.sql` | Travel budgets: the seven budget tables. Safe to re-run. Run first of the budget scripts. |
+| `Resources/travelapp_table_update_v1.2.1.sql` | Travel budgets: several owners per line (`budget_line_holder`). Needed only by a database that ran an older v1.2.0. |
+| `Resources/travelapp_table_update_v1.2.2.sql` | Travel budgets: owner approval columns (`approval_required` and the trip approval fields). Run once. |
+| `Resources/travelapp_table_update_v1.2.3.sql` | Travel budgets: `allocation_budget` (with the notification markers) and `budget_leadership_approver`. Safe to re-run; the entity treats a table of an older shape as not installed. |
+| `Resources/travelapp_budget_seed_fy27_v1.2.0.sql` | Travel budgets: the FY27 year, lines and allocation type rules. Idempotent; run after v1.2.2. |
+
+Budget scripts, in order: v1.2.0, v1.2.1 (only if an older v1.2.0 ran), v1.2.2, v1.2.3, then the seed. The v1.1.x scripts are independent of them, and there is no number clash.
 
 ## Scopes (planned)
 
