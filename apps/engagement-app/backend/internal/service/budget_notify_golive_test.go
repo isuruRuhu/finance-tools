@@ -74,6 +74,26 @@ func TestNotify_TheSweepSendsWhatNobodySent(t *testing.T) {
 	}
 }
 
+// An approval email is not sent without its figures: while they cannot be read the send fails and is released,
+// and the sweep sends it, complete, once they can.
+func TestNotify_AnEmailWaitsForItsFigures(t *testing.T) {
+	f := newFlow(true, true)
+	f.bf.addAlloc(rec("Pending", 1))
+	f.bf.ledgerErr = errors.New("ledger down")
+	f.bs.Sweep(context.Background())
+	f.bs.wait()
+	if len(f.budget.sent) != 0 {
+		t.Fatalf("mails = %d while the figures cannot be read, want 0", len(f.budget.sent))
+	}
+	f.bf.ledgerErr = nil
+	f.bs.dropCache()
+	f.bs.Sweep(context.Background())
+	f.bs.wait()
+	if len(f.budget.sent) != 1 {
+		t.Fatalf("mails = %d after the figures came back, want 1", len(f.budget.sent))
+	}
+}
+
 // A failed send gives the claim back: the sweep sends it, and only then is the state done.
 func TestNotify_AFailedSendIsReleasedAndRetried(t *testing.T) {
 	f := newFlow(true, true)
@@ -283,9 +303,9 @@ func TestNotify_TheTwoMailsOfApprovedAreTrackedApart(t *testing.T) {
 	}
 }
 
-// A confirmation that keeps failing is given up after the bound: one error, counted in the sweep result, and
-// no further attempts for that (allocation, state).
-func TestNotify_ARepeatedlyFailingEmailIsGivenUp(t *testing.T) {
+// A confirmation that keeps failing is reported once at the bound (counted in the sweep result) and is still
+// tried on later sweeps: an email is never dropped, and the entity queues the failing row behind the others.
+func TestNotify_ARepeatedlyFailingEmailIsReportedOnceAndStillTried(t *testing.T) {
 	f := newFlow(true, true)
 	calls := 0
 	f.bs.SetTripCreatedHook(func(context.Context, string) error { calls++; return errors.New("never") })
@@ -295,8 +315,8 @@ func TestNotify_ARepeatedlyFailingEmailIsGivenUp(t *testing.T) {
 		gaveUp += f.bs.Sweep(context.Background()).EmailsGivenUp
 		f.bs.wait()
 	}
-	if calls != budgetNotifyMaxFailures || gaveUp != 1 || len(f.budget.sent) != 1 {
-		t.Fatalf("attempts = %d (want %d), gave up = %d (want 1), decision mails = %d", calls, budgetNotifyMaxFailures,
+	if calls != budgetNotifyMaxFailures+4 || gaveUp != 1 || len(f.budget.sent) != 1 {
+		t.Fatalf("attempts = %d (want %d), reported = %d (want 1), decision mails = %d", calls, budgetNotifyMaxFailures+4,
 			gaveUp, len(f.budget.sent))
 	}
 }

@@ -41,6 +41,7 @@ type budgetFake struct {
 	engLine     map[string]string
 	trips       map[string]engagemententity.BudgetTrip
 	ledger      engagemententity.BudgetLedger
+	ledgerErr   error // the ledger read fails while set
 	ledgerCalls int
 	types       []engagemententity.AllocationType
 	engagement  engagemententity.AllocationEngagement
@@ -205,6 +206,9 @@ func (f *budgetFake) BudgetLedger(context.Context, string, string, bool) (engage
 	f.mu.Lock()
 	f.ledgerCalls++
 	f.mu.Unlock()
+	if f.ledgerErr != nil {
+		return engagemententity.BudgetLedger{}, f.ledgerErr
+	}
 	l := f.ledger
 	l.ExpenseAvailable = !f.expenseDown // the expense app is readable unless a test says it is not
 	return l, nil

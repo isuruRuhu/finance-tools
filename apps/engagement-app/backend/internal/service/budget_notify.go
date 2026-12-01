@@ -68,7 +68,9 @@ func newClaimID() string {
 }
 
 // budgetNotifyMaxFailures is how many failed sends of one (allocation, state email) a process makes before it
-// gives up on it: with the sweep every ten minutes, about an hour. It logs one error and the sweep counts it.
+// reports it as needing a person: with the sweep every ten minutes, about an hour. It logs one error and the sweep
+// counts it. The process keeps trying afterwards (an email is never dropped): the entity queues a row whose send
+// failed behind the others, so it cannot block the rest.
 const budgetNotifyMaxFailures = 6
 
 // notifyRow sends the emails of the row's current state in the background.
@@ -93,14 +95,7 @@ func (s *BudgetService) confirmDue(rec engagemententity.AllocationBudget) bool {
 // tracks apart from the decision email: one failing never makes the other repeat.
 const confirmSuffix = ":confirm"
 
-// failureCount and countFailure keep, per process, the consecutive failed sends of one email.
-func (s *BudgetService) failures(key string) int {
-	s.failMu.Lock()
-	defer s.failMu.Unlock()
-	return s.failed[key]
-}
-
-// countFailure counts one more failed send of an email and returns the count.
+// countFailure counts one more failed send of an email (per process) and returns the count.
 func (s *BudgetService) countFailure(key string) int {
 	s.failMu.Lock()
 	defer s.failMu.Unlock()
@@ -121,13 +116,10 @@ func (s *BudgetService) clearFailures(key string) {
 // notifyResult is what one pass of notifications did.
 type notifyResult struct{ sent, gaveUp int }
 
-// unit claims one email of a state, sends it and marks it done; a failed send releases the claim, and after
-// budgetNotifyMaxFailures of them the process stops trying that email and says so once.
+// unit claims one email of a state, sends it and marks it done; a failed send releases the claim, and at
+// budgetNotifyMaxFailures of them the process says so once (it still tries again on later sweeps).
 func (s *BudgetService) unit(ctx context.Context, id, key string, send func() error) notifyResult {
 	fk := id + "|" + key
-	if s.failures(fk) >= budgetNotifyMaxFailures {
-		return notifyResult{}
-	}
 	claim := newClaimID()
 	ok, err := s.entity.ClaimAllocationNotification(ctx, id, claim, key)
 	if err != nil {
@@ -143,7 +135,7 @@ func (s *BudgetService) unit(ctx context.Context, id, key string, send func() er
 			slog.ErrorContext(ctx, "budget email claim not released: it expires on its own", "allocation", id, "err",
 				rerr.Error())
 		}
-		if n := s.countFailure(fk); n >= budgetNotifyMaxFailures {
+		if n := s.countFailure(fk); n == budgetNotifyMaxFailures {
 			slog.ErrorContext(ctx, "budget email given up after repeated failures: a person must look at it", "allocation", id,
 				"state", key, "failures", n,
 				"errType", fmt.Sprintf("%T", err))

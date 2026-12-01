@@ -551,6 +551,7 @@ func (s *BudgetService) knownCode(ctx context.Context, code string) (name string
 	if err != nil {
 		return "", false, err
 	}
+	years = append([]engagemententity.BudgetYear(nil), years...) // the cache owns the slice: sort a copy
 	sort.Slice(years, func(i, j int) bool { return years[i].Year > years[j].Year })
 	for _, y := range years {
 		ls, err := s.lines(ctx, y.Year)
@@ -645,17 +646,14 @@ func (s *BudgetService) SaveAllocationTypeRule(ctx context.Context, p domain.Per
 	if code == "" {
 		return none, budgetBad("Choose the budget line.")
 	}
-	var save *string
-	if code != "" {
-		_, ok, err := s.knownCode(ctx, code)
-		if err != nil {
-			return none, err
-		}
-		if !ok {
-			return none, budgetBad("Choose a valid budget line.")
-		}
-		save = &code
+	_, ok, err := s.knownCode(ctx, code)
+	if err != nil {
+		return none, err
 	}
+	if !ok {
+		return none, budgetBad("Choose a valid budget line.")
+	}
+	save := &code
 	types, err := s.entity.AllocationTypes(ctx, engagemententity.AllocationTypeFilter{})
 	if err != nil {
 		return none, err
@@ -1045,20 +1043,6 @@ func (s *BudgetService) TripView(ctx context.Context, p domain.Perms, jobNumber 
 		return nil
 	}
 	return s.viewOf(ctx, p, tb)
-}
-
-// lineNeedsApproval is true when the line requires approval and has an owner.
-func (s *BudgetService) lineNeedsApproval(ctx context.Context, id int) bool {
-	lines, err := s.allLines(ctx)
-	if err != nil {
-		return false
-	}
-	for _, l := range lines {
-		if l.ID == id {
-			return l.ApprovalRequired && len(l.HolderEmails) > 0
-		}
-	}
-	return false
 }
 
 // ── Allocation flow ─────────────────────────────────────────────────────────

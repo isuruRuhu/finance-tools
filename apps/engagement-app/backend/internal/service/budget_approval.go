@@ -103,22 +103,6 @@ func (s *BudgetService) allLines(ctx context.Context) ([]engagemententity.Budget
 	return out, nil
 }
 
-// IsOwner reports whether email owns an Active budget line (false when the
-// lines cannot be read).
-func (s *BudgetService) IsOwner(ctx context.Context, addr string) bool {
-	lines, err := s.allLines(ctx)
-	if err != nil {
-		slog.WarnContext(ctx, "budget owner check failed", "err", err)
-		return false
-	}
-	for _, l := range lines {
-		if l.Status == domain.BudgetLineActive && budgetOwns(l, addr) {
-			return true
-		}
-	}
-	return false
-}
-
 // canDecide: an owner of the line, or a person in both super admin groups.
 func canDecide(p domain.Perms, l engagemententity.BudgetLine) bool {
 	return bothSuperAdmins(p) || budgetOwns(l, p.Email)

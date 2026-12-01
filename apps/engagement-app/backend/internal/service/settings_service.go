@@ -225,11 +225,11 @@ func (s *settingsService) CreateAllocationType(ctx context.Context, p domain.Per
 	if useLine {
 		// A new allocation type must have its budget line. Everything is checked before the
 		// type is saved, so a type without a line is not left behind by a refusal.
-		if code == "" {
-			return domain.ReferenceAllocationType{}, budgetBad(settingsTypeLineRequired)
-		}
 		if !budgetAdmin(p) {
 			return domain.ReferenceAllocationType{}, engagementForbidden()
+		}
+		if code == "" {
+			return domain.ReferenceAllocationType{}, budgetBad(settingsTypeLineRequired)
 		}
 		if err := s.typeLines.CheckTypeLine(ctx, code); err != nil {
 			return domain.ReferenceAllocationType{}, err
@@ -244,7 +244,7 @@ func (s *settingsService) CreateAllocationType(ctx context.Context, p domain.Per
 		if err := s.typeLines.SaveTypeLine(ctx, p, t.ID, code); err != nil {
 			// The line could not be saved after all: do not leave a type with no line behind.
 			if derr := s.entity.SettingsDeleteAllocationType(ctx, t.ID, p.Email); derr != nil {
-				slog.ErrorContext(ctx, "allocation type created without its budget line and not removed", "type", t.ID)
+				slog.ErrorContext(ctx, "allocation type created without its budget line and not removed", "type", t.ID, "err", derr)
 			}
 			s.refs.Invalidate()
 			return domain.ReferenceAllocationType{}, err

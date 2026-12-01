@@ -588,6 +588,9 @@ func TestFlow_ApprovalsList(t *testing.T) {
 		pg.Items[0].Stage != "OWNER" || !pg.Items[0].CanDecide || pg.Items[0].Breakdown == nil || pg.Items[0].JobNumber != nil {
 		t.Fatalf("owner page = %+v %v", pg, err)
 	}
+	if it := pg.Items[0]; it.LeftUSD == nil || it.Breakdown == nil || *it.LeftUSD != it.Breakdown.LeftUSD {
+		t.Errorf("the flat leftUsd copy of the breakdown is missing: %+v", it)
+	}
 	pg, _ = f.bs.Approvals(ctx, ownerPerms("lead1@wso2.com"), false, "", 50, 0)
 	if !pg.Leadership || len(pg.Items) != 1 || pg.Items[0].Stage != "LEADERSHIP" || !pg.Items[0].CanDecide {
 		t.Errorf("leadership page = %+v", pg)
@@ -729,5 +732,32 @@ func TestFlow_ADecisionIsBoundToTheStateTheApproverSaw(t *testing.T) {
 		domain.BudgetApprovalDecide{Decision: "approved", StateKey: "Pending#2"}); err != nil || len(f.bf.alDecided) != 1 ||
 		f.bf.alDecided[0].StateKey != "Pending#2" {
 		t.Fatalf("current key: err = %v", err)
+	}
+}
+
+// The cached years are never sorted in place: concurrent callers of knownCode would race on it (run with -race).
+func TestKnownCode_DoesNotSortTheSharedYears(t *testing.T) {
+	f := newFlow(true, false)
+	f.bf.years = append(f.bf.years, engagemententity.BudgetYear{Year: 2028, StartDate: "2028-01-01", EndDate: "2028-12-31", IsActive: true},
+		engagemententity.BudgetYear{Year: 2026, StartDate: "2026-01-01", EndDate: "2026-12-31", IsActive: true})
+	var wg sync.WaitGroup
+	for i := 0; i < 8; i++ {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			_, _, _ = f.bs.knownCode(context.Background(), "SALES_EU")
+		}()
+	}
+	wg.Wait()
+}
+
+// A type editor who is not a budget admin is refused (403) before being asked for a line they cannot set.
+func TestSettings_ACreatorWithoutBudgetAdminIsForbiddenBeforeTheLineIsRequired(t *testing.T) {
+	f := newFlow(true, false)
+	svc := &settingsService{entity: &settingsFake{}, refs: noRefs{}, typeLines: f.bs}
+	p := domain.Perms{Email: "e@wso2.com", Alloc: domain.NewPrivilegeSet([]int{25})}
+	_, err := svc.CreateAllocationType(context.Background(), p, domain.SettingsAllocationTypeInput{EngagementTypeID: 1, AllocationTypeName: "X"})
+	if !isForbidden(err) {
+		t.Fatalf("err = %v, want forbidden", err)
 	}
 }

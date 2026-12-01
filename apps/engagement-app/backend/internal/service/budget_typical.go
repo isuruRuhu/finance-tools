@@ -24,6 +24,7 @@ import (
 	"time"
 
 	"github.com/wso2-open-operations/finance-tools/apps/engagement-app/backend/internal/clients/engagemententity"
+	"github.com/wso2-open-operations/finance-tools/apps/engagement-app/backend/internal/domain"
 )
 
 // Typical cost of a trip, the estimate behind "committed" and the preview's
@@ -136,7 +137,7 @@ func (s *BudgetService) buildTypical(ctx context.Context) (*budgetTypical, error
 	var all []float64
 	for job, v := range total {
 		t := trips[job]
-		if t.Status == "Cancelled" || broken[job] || v <= 0 {
+		if t.Status == domain.TravelStatusCancelled || broken[job] || v <= 0 {
 			continue
 		}
 		byCountry[budgetCountry(t.Country)] = append(byCountry[budgetCountry(t.Country)], v)

@@ -338,18 +338,6 @@ func (s *BudgetService) recordTrip(rec engagemententity.AllocationBudget, l enga
 	return t
 }
 
-// sendMail sends one approval email in the background (the legacy trips'
-// emails). kind is one of the email.Budget... types. bd (nil: read now) is the
-// breakdown the email shows.
-func (s *BudgetService) sendMail(ctx context.Context, kind string, t email.BudgetApprovalTrip,
-	bd *domain.BudgetBreakdown) {
-	goSafe(ctx, &s.bg, nil, func() {
-		mctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 30*time.Second)
-		defer cancel()
-		_ = s.sendMailSync(mctx, kind, t, bd)
-	})
-}
-
 // sendMailSync builds and sends one approval email and returns the send error.
 // Nothing to send (no owner and no line recipients) is not an error.
 func (s *BudgetService) sendMailSync(mctx context.Context, kind string, t email.BudgetApprovalTrip,
@@ -368,7 +356,13 @@ func (s *BudgetService) sendMailSync(mctx context.Context, kind string, t email.
 		if bd == nil && t.Year > 0 {
 			country := t.Country
 			if lineID := s.lineIDOf(mctx, t.Year, t.Line); lineID > 0 {
-				bd, _ = s.breakdown(mctx, t.Year, lineID, &country)
+				var berr error
+				if bd, berr = s.breakdown(mctx, t.Year, lineID, &country); berr != nil {
+					// Not sent without its figures: the failed send is released and the sweep tries again
+					// (figures that cannot be read also stop decisions, so nobody could act on it meanwhile).
+					slog.WarnContext(mctx, "budget email not sent: its figures could not be read", "allocation", t.AllocationID, "err", berr)
+					return berr
+				}
 			}
 		}
 		if bd != nil {
@@ -1092,6 +1086,9 @@ func (s *BudgetService) Approvals(ctx context.Context, p domain.Perms, decided b
 		} else if r.BudgetYear != nil {
 			if bd, err := s.breakdown(ctx, *r.BudgetYear, l.ID, r.Country); err == nil {
 				it.Breakdown = bd
+				if bd != nil {
+					it.LeftUSD, it.TypicalCostUSD = &bd.LeftUSD, bd.TypicalCostUSD // the flat copies the list documents
+				}
 			}
 		}
 		out.Items = append(out.Items, it)

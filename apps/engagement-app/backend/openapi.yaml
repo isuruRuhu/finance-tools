@@ -2714,6 +2714,7 @@ paths:
         '400': { $ref: '#/components/responses/BadRequest' }
         '403': { $ref: '#/components/responses/Forbidden' }
         '404': { $ref: '#/components/responses/NotFound' }
+        '409': { description: 'Retiring a line (DELETE, or PUT with status Retired) is refused while requests wait for a decision on it; the message says how many. Decide them first.' }
         '503': { $ref: '#/components/responses/ServiceUnavailable' }
     delete:
       tags: [Budgets]
@@ -2724,6 +2725,7 @@ paths:
         '204': { description: Retired }
         '403': { $ref: '#/components/responses/Forbidden' }
         '404': { $ref: '#/components/responses/NotFound' }
+        '409': { description: 'Retiring a line (DELETE, or PUT with status Retired) is refused while requests wait for a decision on it; the message says how many. Decide them first.' }
         '503': { $ref: '#/components/responses/ServiceUnavailable' }
 
   /budgets/allocation-type-rules:

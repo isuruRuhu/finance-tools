@@ -370,7 +370,7 @@ type BudgetLeadership struct {
 	Emails []string `json:"emails"`
 }
 
-// BudgetApprovalDecide is the body of POST /budgets/trips/{jobNumber}/approval.
+// BudgetApprovalDecide is the body of POST /budgets/allocations/{allocationId}/approval.
 type BudgetApprovalDecide struct {
 	// Decision is Approved or Rejected.
 	Decision string `json:"decision"`
@@ -380,7 +380,7 @@ type BudgetApprovalDecide struct {
 	StateKey string `json:"stateKey"`
 }
 
-// TripBudgetSet is the body of PUT /travel-requests/{jobNumber}/budget-line.
+// TripBudgetSet is the body of PUT /budgets/allocations/{allocationId}/line.
 type TripBudgetSet struct {
 	BudgetLineID *int `json:"budgetLineId"`
 }
