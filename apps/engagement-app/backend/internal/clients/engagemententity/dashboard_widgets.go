@@ -245,9 +245,7 @@ func (c *HTTPClient) DashboardMyVisas(ctx context.Context, email, today string) 
 	return &out, nil
 }
 
-// DashboardFxRate is one exchange rate kept for the Travel Costs dashboard:
-// units of Currency for 1 USD on RateDate (YYYY-MM-DD). Rate 0 means NetSuite
-// has no rate for that currency on that date.
+// DashboardFxRate is one kept exchange rate: units of Currency for 1 USD on RateDate; Rate 0 means no rate.
 type DashboardFxRate struct {
 	Currency string  `json:"currency"`
 	RateDate string  `json:"rateDate"`
@@ -267,8 +265,7 @@ func (c *HTTPClient) DashboardFxRates(ctx context.Context) ([]DashboardFxRate, e
 	return out.Items, nil
 }
 
-// SaveDashboardFxRates calls PUT /dashboard/fx-rates. A rate already kept for
-// a currency and date is not replaced.
+// SaveDashboardFxRates calls PUT /dashboard/fx-rates; a rate already kept is not replaced.
 func (c *HTTPClient) SaveDashboardFxRates(ctx context.Context, rates []DashboardFxRate) error {
 	return c.rest.Do(ctx, http.MethodPut, "/dashboard/fx-rates", dashboardFxRates{Items: rates}, nil)
 }

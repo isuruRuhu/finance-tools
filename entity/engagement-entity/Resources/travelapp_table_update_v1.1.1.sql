@@ -13,16 +13,9 @@
 -- KIND, either express or implied. See the License for the
 -- specific language governing permissions and limitations
 
--- Exchange rates the Travel Costs dashboard has already got from NetSuite,
--- kept so they are asked for once and every backend pod uses the same ones.
--- Only month-end rates of past months are kept: they no longer change. The
--- Engagement App fills and reads this table by itself; nothing is entered by
--- hand. To make it fetch a rate again (after a correction in NetSuite),
--- delete that row.
---
--- rate is units of the currency for 1 USD, exactly as NetSuite gave it
--- (DOUBLE, so the stored number is the one that was used). 0 means NetSuite
--- answered that it has no rate for that currency on that date.
+-- Exchange rates the Travel Costs dashboard has got from NetSuite, kept so they are asked for once.
+-- Only month-end rates of past months are stored; delete a row to have it fetched again.
+-- rate is units of the currency for 1 USD; 0 means NetSuite has no rate.
 CREATE TABLE IF NOT EXISTS travelapp.dashboard_fx_rate (
     currency   VARCHAR(8)  NOT NULL,
     rate_date  DATE        NOT NULL,

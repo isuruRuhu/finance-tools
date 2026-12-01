@@ -60,9 +60,7 @@ type Deps struct {
 	// DashboardCacheTTL is how long this pod keeps the shared dashboard data;
 	// 0 keeps nothing (main sets it from DASHBOARD_CACHE_TTL).
 	DashboardCacheTTL time.Duration
-	// Background, when set, lets the dashboard prepare the Travel Costs
-	// figures ahead of the first request and keep them fresh until it ends
-	// (main sets it; nil in tests means no background work).
+	// Background, when set, prepares and refreshes the Travel Costs figures.
 	Background context.Context
 	// AccessRequestEmail is shown to people with no Finance-side access;
 	// empty means none.

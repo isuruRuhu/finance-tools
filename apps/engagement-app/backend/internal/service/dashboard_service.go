@@ -90,8 +90,7 @@ type dashboardService struct {
 	costCache     *costSetCache
 	aggCache      *loadCache[any]
 	noValidVisaID int
-	// prep is the date ranges whose cost set is being finished in the
-	// background (see finishInBackground).
+	// prep is the date ranges whose cost set is being finished in the background.
 	prepMu sync.Mutex
 	prep   map[string]bool
 }

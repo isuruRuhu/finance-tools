@@ -305,8 +305,7 @@ func TestTravelCosts_Authorisation(t *testing.T) {
 	}
 }
 
-// A source that could not be read gives no figures at all: a total without it
-// would be wrong. The line cap is deterministic and is flagged instead.
+// A source that could not be read gives no figures.
 func TestTravelCosts_FailedSourcesAndTruncation(t *testing.T) {
 	f := &fakeDashboardEntity{costResp: &engagemententity.DashboardCostLines{
 		Items:       []engagemententity.DashboardCostEntry{entry("INV-1", "invoice", "T1", "2026-10-01", "USD", 10)},
@@ -324,8 +323,7 @@ func TestTravelCosts_FailedSourcesAndTruncation(t *testing.T) {
 	}
 }
 
-// The production fault: rates arrive over minutes, and the report must never
-// give a total from the part converted so far.
+// Rates still arriving give no total.
 func TestTravelCosts_NoTotalUntilEveryRateHasArrived(t *testing.T) {
 	f := &fakeDashboardEntity{costResp: &engagemententity.DashboardCostLines{Items: []engagemententity.DashboardCostEntry{
 		entry("INV-1", "invoice", "T1", "2026-10-01", "USD", 10),
@@ -340,7 +338,6 @@ func TestTravelCosts_NoTotalUntilEveryRateHasArrived(t *testing.T) {
 	if !errors.As(err, &sue) || s != nil {
 		t.Fatalf("while rates load: %+v, %v; want 503 and no figures", s, err)
 	}
-	// Asked again while it is being prepared: still no figures, and the lines are not read again.
 	if _, err := svc.TravelCosts(context.Background(), finPerms(39, 41), q); !errors.As(err, &sue) {
 		t.Fatalf("second ask: err = %v, want 503", err)
 	}
@@ -375,8 +372,7 @@ func TestTravelCosts_NoTotalWhenARateLookupFailed(t *testing.T) {
 	}
 }
 
-// A currency the rate service has no rate for is a settled answer: the figures
-// are given, with that amount listed as left out, the same on every load.
+// A currency with no rate is listed as not converted; the figures are still given.
 func TestTravelCosts_CurrencyWithNoRateIsListedNotWaitedFor(t *testing.T) {
 	f := &fakeDashboardEntity{costResp: &engagemententity.DashboardCostLines{Items: []engagemententity.DashboardCostEntry{
 		entry("INV-1", "invoice", "T1", "2026-10-01", "USD", 10),
@@ -735,7 +731,7 @@ func TestCostGroups_MonthIsComparedWithTheSameMonthLastYear(t *testing.T) {
 	}
 }
 
-// Last year with a source missing would read as a rise in spend, so no figures are given at all.
+// A missing last-year source gives no figures at all.
 func TestTravelCosts_IncompleteLastYearGivesNoFigures(t *testing.T) {
 	f := &fakeDashboardEntity{costFn: func(fl engagemententity.DashboardCostLinesFilter) *engagemententity.DashboardCostLines {
 		if strings.HasPrefix(fl.From, "2025") {
@@ -751,7 +747,6 @@ func TestTravelCosts_IncompleteLastYearGivesNoFigures(t *testing.T) {
 	if _, err := svc.TravelCostsCSV(context.Background(), finPerms(39, 41), cq, ""); !errors.As(err, &sue) {
 		t.Fatalf("csv err = %v, want 503", err)
 	}
-	// Without the comparison, this year alone is complete and is given.
 	q := cq
 	q.Compare = false
 	if s := mustSummary(t, svc, finPerms(39, 41), q); s.Kpis.Total.Value != 200 {

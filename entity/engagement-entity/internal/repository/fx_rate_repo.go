@@ -23,9 +23,7 @@ import (
 	"strings"
 )
 
-// FxRate is one exchange rate the dashboard got from NetSuite: units of
-// Currency for 1 USD on RateDate (YYYY-MM-DD). Rate 0 means NetSuite has no
-// rate for that currency on that date.
+// FxRate is one exchange rate: units of Currency for 1 USD on RateDate; Rate 0 means none.
 type FxRate struct {
 	Currency string  `json:"currency"`
 	RateDate string  `json:"rateDate"`
@@ -36,8 +34,7 @@ type FxRate struct {
 type FxRateRepository interface {
 	// List returns every kept rate.
 	List(ctx context.Context) ([]FxRate, error)
-	// Save keeps the rates. A rate already kept for the same currency and
-	// date is left as it is: the first answer stands, so a total never moves.
+	// Save keeps the rates; one already kept for a currency and date is left as is.
 	Save(ctx context.Context, rates []FxRate) error
 }
 

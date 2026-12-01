@@ -127,8 +127,7 @@ func TestDashboardRates_SlowLookupFillsCachePastBudget(t *testing.T) {
 func TestDashboardRates_SettledAnswersAreNotPending(t *testing.T) {
 	f := &fakeRates{err: errors.New("down")}
 	r := newDashboardRates(f, dashboardNow)
-	// A failed lookup is not an answer: it stays unsettled, on this call and
-	// on the next (while the failure is remembered and not asked again).
+	// A failed lookup stays unsettled.
 	for i := 0; i < 2; i++ {
 		if _, unsettled := r.resolve(context.Background(), []ratePair{{"LKR", "2026-10-31"}}); !unsettled {
 			t.Errorf("call %d: a failed lookup must stay unsettled", i)
@@ -240,9 +239,7 @@ func TestDashboardRates_FetchLooksAgainBeforeCallingOut(t *testing.T) {
 	}
 }
 
-// The rate service answers a currency it cannot convert with an error every
-// time. Once it has done so three times while giving other rates, the pair is
-// settled as having no rate, so the report is not held back for it.
+// A currency the rate service keeps refusing is settled as having no rate after three refusals.
 func TestDashboardRates_CurrencyTheServiceKeepsRefusingIsSettled(t *testing.T) {
 	refuse := &apierror.UpstreamError{Service: "currency-convert-service", StatusCode: 500, Msg: "Internal Server Error"}
 	f := &fakeRates{rates: map[string]float64{"LKR": 300}, errFor: map[string]error{"JPY": refuse}}
@@ -255,7 +252,6 @@ func TestDashboardRates_CurrencyTheServiceKeepsRefusingIsSettled(t *testing.T) {
 		}
 		r.failed.Delete(r.key(jpy))
 	}
-	// The service is seen to work for another currency; the next refusal settles JPY.
 	if got, unsettled := r.resolve(ctx, []ratePair{lkr}); unsettled || got[lkr] != 300 {
 		t.Fatalf("LKR = %v unsettled=%v", got, unsettled)
 	}
@@ -311,8 +307,7 @@ func (f *fakeRateStore) SaveDashboardFxRates(_ context.Context, rates []engageme
 	return nil
 }
 
-// A kept rate of a past month is used as it is: NetSuite is not asked again
-// after a restart, and every pod converts with the same number.
+// A kept rate of a past month is used as it is.
 func TestDashboardRates_KeptRatesAreUsedWithoutAskingNetSuite(t *testing.T) {
 	ns := &fakeRates{rates: map[string]float64{"LKR": 999, "EUR": 0.9}}
 	st := &fakeRateStore{kept: []engagemententity.DashboardFxRate{

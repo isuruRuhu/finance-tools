@@ -136,13 +136,11 @@ func TestDashboardCache_FailuresAndPartialSetsAreNotKeptLong(t *testing.T) {
 	load := func(set *costSet) func() (*costSet, error) {
 		return func() (*costSet, error) { loads.Add(1); return set, nil }
 	}
-	// A set with a source missing is never kept: every get loads again.
 	_, _ = c.get(ctx, "partial", load(&costSet{failed: []string{"card"}}))
 	_, _ = c.get(ctx, "partial", load(&costSet{failed: []string{"card"}}))
 	if loads.Load() != 2 || c.has("partial") {
 		t.Errorf("partial set: loads = %d kept = %v, want 2 loads and nothing kept", loads.Load(), c.has("partial"))
 	}
-	// A complete set is kept until the next hour on the clock.
 	loads.Store(0)
 	first := &costSet{asOf: at()}
 	_, _ = c.get(ctx, "ok", load(first))
@@ -150,7 +148,6 @@ func TestDashboardCache_FailuresAndPartialSetsAreNotKeptLong(t *testing.T) {
 	if got, _ := c.get(ctx, "ok", load(&costSet{})); got != first || loads.Load() != 1 {
 		t.Errorf("within the hour: loads = %d, want the kept set", loads.Load())
 	}
-	// Past it, the kept set is still served at once while a new one loads behind it.
 	advance(2 * time.Minute)
 	second := &costSet{asOf: at()}
 	if got, _ := c.get(ctx, "ok", load(second)); got != first {
@@ -171,7 +168,6 @@ func waitFor(t *testing.T, cond func() bool) {
 	t.Fatal("condition not met in time")
 }
 
-// A new load that fails, or is not complete, never replaces complete figures.
 func TestDashboardCache_KeepsCompleteSetWhenTheNewLoadIsNot(t *testing.T) {
 	var mu sync.Mutex
 	clock := time.Date(2026, 11, 5, 9, 0, 0, 0, time.UTC)

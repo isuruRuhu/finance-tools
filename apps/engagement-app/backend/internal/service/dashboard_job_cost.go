@@ -66,8 +66,6 @@ func (s *dashboardService) JobCostSummary(ctx context.Context, p domain.Perms, j
 	}
 	set := s.buildCostSet(ctx, res)
 	if set.ratesPending {
-		// A trip needs few rates, so wait a little for them; a total without
-		// them would leave amounts out and change on the next load.
 		if !s.rates.settle(ctx, s.costPairs(res), jobCostRateWait) {
 			return nil, errCostPreparing
 		}

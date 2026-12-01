@@ -34,22 +34,16 @@ import (
 // How long a resolved rate is remembered, and how long a failed lookup is
 // remembered so a broken rate service is not called on every page load.
 const (
-	// A month-end rate of a past month does not change, so it is kept for as
-	// long as the pod lives (and in the rate store, see dashboardRateStore):
-	// asking again only costs time and risks a failure.
+	// Month-end rates of past months do not change, so they are kept for the life of the pod and in the rate store.
 	dashboardRatePastTTL = 365 * 24 * time.Hour
-	// A rate date this recent may still be entered or corrected in NetSuite,
-	// so its rate is treated like the current month's: kept for an hour, not stored.
+	// A rate date this recent may still be corrected in NetSuite, so it is kept for an hour and not stored.
 	dashboardRateSettleDays = 3
 	// How long to wait before asking the rate store again after it could not be read.
 	dashboardRateStoreRetry  = time.Minute
 	dashboardRateStoreBudget = 10 * time.Second
 	dashboardRateCurrentTTL  = time.Hour
 	dashboardRateFailedTTL   = 30 * time.Second
-	// The rate service answers some currencies with an error every time (it
-	// has no rate for them). After this many such answers in a row, while it
-	// is answering other currencies, the pair is taken as having no rate and
-	// is not waited for; it is asked again after dashboardRateRefusedTTL.
+	// After this many refusals in a row, while other currencies are answered, the pair is taken as having no rate.
 	dashboardRateRefusedAfter = 3
 	dashboardRateRefusedTTL   = 6 * time.Hour
 	dashboardRateBudget       = 8 * time.Second
@@ -88,12 +82,7 @@ func dashboardRateDate(month string, today time.Time) string {
 	return t.AddDate(0, 1, -1).Format(dashboardDateLayout)
 }
 
-// dashboardRateStore keeps the settled rates of past months outside the pod
-// (the Engagement Entity, travelapp.dashboard_fx_rate). With it a rate is asked
-// of NetSuite once, ever: a restarted pod reads the kept rates in one call
-// instead of looking hundreds up again over several minutes, and every pod
-// converts with exactly the same numbers. Without it (nil, an older entity, or
-// the table not created yet) the rates live in the pod's memory only.
+// dashboardRateStore keeps settled rates of past months outside the pod (travelapp.dashboard_fx_rate); nil means memory only.
 type dashboardRateStore interface {
 	DashboardFxRates(ctx context.Context) ([]engagemententity.DashboardFxRate, error)
 	SaveDashboardFxRates(ctx context.Context, rates []engagemententity.DashboardFxRate) error
@@ -144,8 +133,7 @@ func newDashboardRates(conv FinanceCurrencyConverter, now func() time.Time) *das
 
 func (r *dashboardRates) key(p ratePair) string { return p.Currency + "|" + p.Date }
 
-// answer is the settled answer for p, if there is one: its rate, or 0 when
-// the service has no rate for it (it said so, or keeps refusing the pair).
+// answer is the settled answer for p, if any: its rate, or 0 when there is none.
 func (r *dashboardRates) answer(p ratePair) (float64, bool) {
 	if v, ok := r.cacheFor(p).Get(r.key(p)); ok {
 		return v, true
@@ -156,9 +144,7 @@ func (r *dashboardRates) answer(p ratePair) (float64, bool) {
 	return 0, false
 }
 
-// rateRefusal reports whether err is the rate service itself rejecting the
-// lookup (as it does for a currency it has no rate for), as opposed to an
-// outage: no response, a gateway or sign-in failure, or throttling.
+// rateRefusal reports whether err is the rate service rejecting the lookup, as opposed to an outage.
 func rateRefusal(err error) bool {
 	var up *apierror.UpstreamError
 	if !errors.As(err, &up) {
@@ -179,9 +165,7 @@ func (r *dashboardRates) cacheFor(p ratePair) *cache.Cache[string, float64] {
 	return r.current
 }
 
-// final is whether the rate of p can no longer change: its date is in a past
-// month and at least dashboardRateSettleDays old. Only such rates are kept for
-// good and stored.
+// final reports whether the rate of p can no longer change: a past month and old enough.
 func (r *dashboardRates) final(p ratePair) bool {
 	now := r.now().UTC()
 	if len(p.Date) < 10 || p.Date[:7] >= now.Format("2006-01") {
@@ -190,9 +174,7 @@ func (r *dashboardRates) final(p ratePair) bool {
 	return p.Date <= now.AddDate(0, 0, -dashboardRateSettleDays).Format(dashboardDateLayout)
 }
 
-// loadStored reads the kept rates into the past cache, once. A failed read is
-// tried again after dashboardRateStoreRetry; until it succeeds the rates come
-// from NetSuite as before.
+// loadStored reads the kept rates into the past cache once; a failed read is retried later.
 func (r *dashboardRates) loadStored(ctx context.Context) {
 	if r.store == nil {
 		return
@@ -226,7 +208,6 @@ func (r *dashboardRates) loadStored(ctx context.Context) {
 }
 
 // keep stores one settled rate of a past month (v is 0 when NetSuite has none).
-// A failure only means the rate is asked of NetSuite again after a restart.
 func (r *dashboardRates) keep(ctx context.Context, p ratePair, v float64) {
 	if r.store == nil || !r.final(p) {
 		return
@@ -246,18 +227,8 @@ func (r *dashboardRates) keep(ctx context.Context, p ratePair, v float64) {
 }
 
 // resolve returns the USD rate of every pair it can, and whether any pair is
-// unsettled: it has no answer from the rate service yet, because its lookup is
-// still running or because it failed and will be tried again. Missing pairs
-// are fetched in the background, at most dashboardRateParallel at a time
-// across the process. resolve waits for them only for the budget; a lookup
-// that finishes later still fills the cache, so the next call has it. A pair
-// the service answered with no usable rate is settled: absent, and not asked
-// again. Blank and USD currencies are skipped. Without a converter the result
-// is empty and settled.
-//
-// A caller must not publish a total while any pair is unsettled: the amounts
-// that need those rates are missing from it, and it would change once they
-// arrive.
+// unsettled: no answer from the rate service yet. Missing pairs are fetched in the background and
+// resolve waits only for the budget. A caller must not publish a total while any pair is unsettled.
 func (r *dashboardRates) resolve(ctx context.Context, pairs []ratePair) (rateSet, bool) {
 	return r.resolveWithin(ctx, pairs, r.budget)
 }
@@ -284,8 +255,6 @@ func (r *dashboardRates) resolveWithin(ctx context.Context, pairs []ratePair, bu
 			continue
 		}
 		if _, bad := r.failed.Get(r.key(p)); bad {
-			// Failed a moment ago: not asked again until the failure is
-			// forgotten, but still without an answer.
 			unsettled = true
 			continue
 		}
@@ -328,8 +297,7 @@ wait:
 	return out, unsettled
 }
 
-// settle waits until every pair has an answer from the rate service, trying
-// failed lookups again, for at most within. It reports whether all settled.
+// settle waits for every pair to have an answer, retrying failures, for at most within.
 func (r *dashboardRates) settle(ctx context.Context, pairs []ratePair, within time.Duration) bool {
 	deadline := time.Now().Add(within)
 	for {
@@ -340,8 +308,6 @@ func (r *dashboardRates) settle(ctx context.Context, pairs []ratePair, within ti
 		if _, unsettled := r.resolveWithin(ctx, pairs, left); !unsettled {
 			return true
 		}
-		// What is left failed (or the budget ended): wait for the failures to
-		// be forgotten, then ask again.
 		select {
 		case <-time.After(min(dashboardRateFailedTTL+time.Second, max(time.Until(deadline), time.Millisecond))):
 		case <-ctx.Done():
@@ -469,11 +435,7 @@ func (r *dashboardRates) fetch(ctx context.Context, p ratePair) (float64, bool) 
 	return v, true
 }
 
-// refusedForGood counts one more refusal of pair k and reports whether it is
-// now taken as having no rate: refused dashboardRateRefusedAfter times in a
-// row, with the service giving some other rate since the first refusal. That
-// last part is what tells a currency the service cannot convert from the
-// service being down, when every lookup fails and nothing may be settled.
+// refusedForGood counts a refusal of pair k and reports whether it is now taken as having no rate.
 func (r *dashboardRates) refusedForGood(k string) bool {
 	r.mu.Lock()
 	defer r.mu.Unlock()

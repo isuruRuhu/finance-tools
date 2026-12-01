@@ -54,8 +54,7 @@ func (h *FxRateHandler) List(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, fxRatesBody{Items: items})
 }
 
-// Save handles PUT /dashboard/fx-rates: keeps the given rates. A rate already
-// kept for a currency and date is not replaced.
+// Save handles PUT /dashboard/fx-rates; a rate already kept is not replaced.
 func (h *FxRateHandler) Save(w http.ResponseWriter, r *http.Request) {
 	var body fxRatesBody
 	if !decodeRequest(w, r, &body) {
