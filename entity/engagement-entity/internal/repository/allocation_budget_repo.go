@@ -197,6 +197,10 @@ func (a *allocationBudgetRepo) List(ctx context.Context, f domain.AllocationBudg
 		where += ` AND allocation_type_id = ?`
 		args = append(args, f.AllocationTypeID)
 	}
+	if f.AllocationID != "" {
+		where += ` AND allocation_id = ?`
+		args = append(args, f.AllocationID)
+	}
 	var total int
 	if err := a.r.travel.QueryRowContext(ctx, `SELECT COUNT(*) FROM allocation_budget`+where, args...).Scan(&total); err != nil {
 		return nil, 0, fmt.Errorf("allocationBudget.List count: %w", err)

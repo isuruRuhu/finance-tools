@@ -2926,6 +2926,11 @@ paths:
         in: query
         schema:
           type: integer
+      - name: allocationId
+        in: query
+        description: Only this allocation, and only if it also matches the other filters.
+        schema:
+          type: string
       - name: limit
         in: query
         description: Default 50, at most 200

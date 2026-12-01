@@ -111,8 +111,10 @@ type AllocationBudgetFilter struct {
 	// LineIDs limits the lines; nil is every line.
 	LineIDs          []int
 	AllocationTypeID int
-	Limit            int
-	Offset           int
+	// AllocationID limits the list to one allocation (still subject to every other condition).
+	AllocationID string
+	Limit        int
+	Offset       int
 }
 
 // AllocationBudgetsResponse is GET /budgets/allocations.

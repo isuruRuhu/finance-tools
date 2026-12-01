@@ -90,6 +90,7 @@ func (h *AllocationBudgetHandler) List(w http.ResponseWriter, r *http.Request) {
 		}
 		f.AllocationTypeID = v
 	}
+	f.AllocationID = strings.TrimSpace(q.Get("allocationId"))
 	if raw, present := q["lineIds"]; present {
 		f.LineIDs = []int{}
 		for _, part := range strings.Split(strings.Join(raw, ","), ",") {

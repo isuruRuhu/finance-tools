@@ -111,14 +111,14 @@ func TestBulk_WithoutTheTablesNothingChanges(t *testing.T) {
 func TestAllocationBudgetList_FiltersStatusLineAndType(t *testing.T) {
 	withAllocationBudget(t, true)
 	a, m := newAllocationBudgetRepo(t)
-	m.travel.ExpectQuery(re("SELECT COUNT(*) FROM allocation_budget WHERE 1 = 1 AND (status IN (?, ?)) AND budget_line_id IN (?, ?) AND allocation_type_id = ?")).
-		WithArgs("NoLine", "Pending", 7, 8, 12).WillReturnRows(sqlmock.NewRows([]string{"n"}).AddRow(1))
+	m.travel.ExpectQuery(re("SELECT COUNT(*) FROM allocation_budget WHERE 1 = 1 AND (status IN (?, ?)) AND budget_line_id IN (?, ?) AND allocation_type_id = ? AND allocation_id = ?")).
+		WithArgs("NoLine", "Pending", 7, 8, 12, "A0000000001").WillReturnRows(sqlmock.NewRows([]string{"n"}).AddRow(1))
 	m.travel.ExpectQuery(re("ORDER BY start_date, allocation_id LIMIT ? OFFSET ?")).WithArgs("NoLine", "Pending", 7, 8,
-		12, 50, 0).
+		12, "A0000000001", 50, 0).
 		WillReturnRows(sqlmock.NewRows(allocationBudgetTestCols).AddRow(abRow("Pending", nil)...))
 	items, total, err := a.List(ctx(),
 		domain.AllocationBudgetFilter{Statuses: []string{"NoLine", "Pending"}, LineIDs: []int{7, 8},
-			AllocationTypeID: 12, Limit: 50})
+			AllocationTypeID: 12, AllocationID: "A0000000001", Limit: 50})
 	if err != nil || total != 1 || len(items) != 1 || items[0].AllocationID != "A0000000001" || *items[0].BudgetLineID != 7 {
 		t.Fatalf("items = %+v, total = %d, err = %v", items, total, err)
 	}
