@@ -208,8 +208,9 @@ type EngagementFacetLists struct {
 
 // EngagementTravelRef is a travel request raised for an allocation.
 type EngagementTravelRef struct {
-	JobNumber string  `json:"jobNumber"`
-	Status    *string `json:"status"`
+	JobNumber      string  `json:"jobNumber"`
+	Status         *string `json:"status"`
+	ApprovalStatus *string `json:"approvalStatus"`
 }
 
 // EngagementRosterAllocation is an allocation of an engagement.
@@ -230,6 +231,8 @@ type EngagementRosterAllocation struct {
 	TimeZone         *string               `json:"timeZone"`
 	Status           *string               `json:"status"`
 	TravelRequests   []EngagementTravelRef `json:"travelRequests"`
+	// Budget is the allocation's budget decision, the same as on the allocation search (nil when none).
+	Budget *AllocationBudgetRef `json:"budget"`
 }
 
 // EngagementCreateInput is the body of POST /engagements.

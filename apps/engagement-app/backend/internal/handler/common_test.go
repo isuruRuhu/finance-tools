@@ -157,3 +157,22 @@ func TestTravelWriteImage_Headers(t *testing.T) {
 		t.Errorf("headers = %v", h)
 	}
 }
+
+// The budgets' retryable "figures not ready" is the shared PreparingError: 503 with reason "preparing" and
+// Retry-After, message as written (also when wrapped); a plain 503 keeps the generic text.
+func TestWriteServiceError_PreparingReachesThePerson(t *testing.T) {
+	notReady := &apierror.PreparingError{Msg: "The budget figures are not complete yet. Nothing was changed, try again in a minute."}
+	for name, err := range map[string]error{"direct": notReady, "wrapped": fmt.Errorf("decide: %w", notReady)} {
+		rec := httptest.NewRecorder()
+		writeServiceError(rec, httptest.NewRequest(http.MethodPost, "/x", nil), err)
+		if rec.Code != 503 || !strings.Contains(rec.Body.String(), "try again in a minute") || !strings.Contains(rec.Body.String(), `"reason":"preparing"`) ||
+			rec.Header().Get("Retry-After") == "" {
+			t.Errorf("%s: %d %s %v", name, rec.Code, rec.Body, rec.Header())
+		}
+	}
+	rec := httptest.NewRecorder()
+	writeServiceError(rec, httptest.NewRequest(http.MethodPost, "/x", nil), &apierror.ServiceUnavailableError{Msg: "internal storage detail"})
+	if rec.Code != 503 || strings.Contains(rec.Body.String(), "internal storage detail") || !strings.Contains(rec.Body.String(), "temporarily unavailable") {
+		t.Errorf("a plain 503 leaked or changed: %d %s", rec.Code, rec.Body)
+	}
+}

@@ -52,6 +52,16 @@ type allocFakeEntity struct {
 	deleted  []string
 	searched []engagemententity.AllocationSearchRequest
 	timeReqs []engagemententity.AllocationTimelineRequest
+	// travelJob is the job number UpdateAllocation reports as created.
+	travelJob *string
+	// budget, when set, makes this fake behave like the entity for budgeted allocations: after the
+	// allocation "commits" it decides the trip from the same rules and cases as the entity
+	// (see ensureCase in the entity's testdata), so the two cannot drift.
+	budget *budgetFake
+	// budgetOn is the entity's own BUDGETS_ENABLED.
+	budgetOn bool
+	// fpChanged makes the stored row look made for other inputs.
+	fpChanged bool
 }
 
 func allocNotFound() error {
@@ -90,6 +100,15 @@ func (f *allocFakeEntity) BulkAllocations(_ context.Context, req engagemententit
 	id := "A0000000099"
 	res := engagemententity.AllocationBulkResult{RecordsAdded: len(req.NewAllocations), FirstAllocationID: &id}
 	m := req.NewAllocations[0]
+	if f.budget != nil && m.IsTravelRequired == "Yes" && m.ClearanceStatus != nil && *m.ClearanceStatus == "Confirmed" && !allocIsPartner(m.Email) {
+		if out := f.budget.ensure(id, m.AllocationTypeID, m.StartDate, m.Email, m.EngagementID, "Sri Lanka", f.budgetOn, false, f.fpChanged); out != nil {
+			res.Budget = out
+			if out.TripCreated {
+				res.TravelJobNumber = out.JobNumber
+			}
+			return res, nil
+		}
+	}
 	if m.IsTravelRequired == "Yes" && m.ClearanceStatus != nil && (*m.ClearanceStatus == "Confirmed") && !allocIsPartner(m.Email) {
 		job := "TRV-2026-11-0001"
 		res.TravelJobNumber = &job
@@ -107,7 +126,16 @@ func (f *allocFakeEntity) UpdateAllocation(_ context.Context, id string, req eng
 	if req.StartDate != nil {
 		a.StartDate = *req.StartDate
 	}
-	return engagemententity.AllocationUpdateResult{Allocation: a, PreviousClearanceStatus: prev}, nil
+	res := engagemententity.AllocationUpdateResult{Allocation: a, PreviousClearanceStatus: prev, TravelJobNumber: f.travelJob}
+	if f.budget != nil && req.ClearanceStatus != nil && *req.ClearanceStatus == "Confirmed" {
+		if out := f.budget.ensure(id, allocIntOr(a.AllocationTypeID), a.StartDate, a.Email, allocStr(a.EngagementID), "Sri Lanka", f.budgetOn, false, f.fpChanged); out != nil {
+			res.Budget, res.TravelJobNumber = out, nil
+			if out.TripCreated {
+				res.TravelJobNumber = out.JobNumber
+			}
+		}
+	}
+	return res, nil
 }
 
 func (f *allocFakeEntity) DeleteAllocation(_ context.Context, id string) error {
@@ -171,9 +199,17 @@ func (h *allocFakeHR) EmployeeRecord(_ context.Context, e string) (*hrentity.Emp
 	return h.records[e], nil
 }
 
-type allocFakeSender struct{ sent []email.Message }
+type allocFakeSender struct {
+	sent []email.Message
+	// fail makes the next n sends fail.
+	fail int
+}
 
 func (s *allocFakeSender) Send(_ context.Context, m email.Message) error {
+	if s.fail > 0 {
+		s.fail--
+		return errors.New("smtp down")
+	}
 	s.sent = append(s.sent, m)
 	return nil
 }

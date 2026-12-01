@@ -81,7 +81,7 @@ func TestSettingsRolesAndTypes(t *testing.T) {
 	if r, err := svc.UpdateRolePrivileges(ctx, super(engagementPerms("a@wso2.com", []int{23}, nil)), domain.AppAllocations, 3, []int{}); err != nil || r.PrivilegeIDs == nil {
 		t.Fatalf("empty ids: %+v %v", r, err)
 	}
-	ts, err := svc.AllocationTypes(ctx, 1, "dig")
+	ts, err := svc.AllocationTypes(ctx, engagementPerms("a@wso2.com", []int{25}, nil), 1, "dig")
 	if err != nil || len(ts) != 1 || ts[0].ID != 10 || f.typeFilter.Status != "Active" || f.typeFilter.EngagementTypeID != 1 {
 		t.Fatalf("types %+v filter %+v err %v", ts, f.typeFilter, err)
 	}

@@ -254,6 +254,7 @@ func (s *FinanceService) AddPayment(ctx context.Context, p domain.Perms, jobNumb
 	if err != nil {
 		return domain.PerDiemPayment{}, err
 	}
+	s.costChanged()
 	out := s.paymentOf(p, created)
 	s.Campaigns.Fill(ctx, out.Campaign)
 	s.people.fillNames(ctx, out.Traveller)
@@ -357,6 +358,7 @@ func (s *FinanceService) UpdatePayment(ctx context.Context, p domain.Perms, numb
 	if err != nil {
 		return domain.PerDiemPayment{}, err
 	}
+	s.costChanged()
 	out := s.paymentOf(p, updated)
 	s.Campaigns.Fill(ctx, out.Campaign)
 	s.people.fillNames(ctx, out.Traveller)
@@ -514,6 +516,7 @@ func (s *FinanceService) PushPayments(ctx context.Context, p domain.Perms, numbe
 			return financeBatchStop(out, n, false, numbers[i+1:], err)
 		}
 		r, err := s.entity.FinancePushPayment(ctx, n, p.Email, *emp)
+		s.costChanged()
 		if err != nil {
 			msg, stop := financeRecordErr(err)
 			if stop != nil {

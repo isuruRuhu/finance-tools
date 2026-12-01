@@ -17,9 +17,11 @@
 package handler
 
 import (
+	"context"
 	"net/http"
 
 	"github.com/wso2-open-operations/finance-tools/apps/engagement-app/backend/internal/apierror"
+	"github.com/wso2-open-operations/finance-tools/apps/engagement-app/backend/internal/domain"
 	"github.com/wso2-open-operations/finance-tools/apps/engagement-app/backend/internal/reqcontext"
 	"github.com/wso2-open-operations/finance-tools/apps/engagement-app/backend/internal/service"
 )
@@ -28,6 +30,13 @@ import (
 type UserInfoHandler struct {
 	svc                service.AccessService
 	accessRequestEmail string
+	// BudgetOwner, when set (travel budgets on), says whether an email owns a budget line.
+	BudgetOwner func(ctx context.Context, email string) bool
+	// BudgetLeadership, when set, says whether an email is a leadership approver.
+	BudgetLeadership func(ctx context.Context, email string) bool
+	// Budgets, when set (travel budgets on), is the budgets object of the answer; nil leaves it out. It must
+	// never block or fail the request.
+	Budgets func(ctx context.Context) *domain.BudgetsInfo
 }
 
 // NewUserInfoHandler constructs a UserInfoHandler.
@@ -51,5 +60,16 @@ func (h *UserInfoHandler) Get(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	resp.AccessRequestEmail = h.accessRequestEmail
+	if h.BudgetLeadership != nil {
+		resp.BudgetLeadership = h.BudgetLeadership(r.Context(), resp.Email)
+	}
+	if h.BudgetOwner != nil {
+		resp.BudgetOwner = h.BudgetOwner(r.Context(), resp.Email)
+	}
+	if h.Budgets != nil {
+		resp.Budgets = h.Budgets(r.Context())
+	}
+	// Per user and short lived: the budgets object flips at go-live, so no shared cache may keep it.
+	w.Header().Set("Cache-Control", "private, no-cache")
 	writeJSON(w, resp)
 }

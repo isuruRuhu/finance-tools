@@ -123,6 +123,7 @@ func main() {
 	background, stopBackground := context.WithCancel(context.Background())
 	defer stopBackground()
 	handler := server.NewRouter(server.Deps{
+		Background:          background,
 		Verifier:            verifier,
 		Userinfo:            oidc.NewUserinfoClient(cfg.JWT.UserinfoURL, nil),
 		Entity:              entity,
@@ -136,7 +137,7 @@ func main() {
 		CORSAllowedOrigins:  cfg.CORSAllowedOrigins,
 		ReportMaxConcurrent: cfg.ReportMaxConcurrent,
 		DashboardCacheTTL:   cfg.DashboardCacheTTL,
-		Background:          background,
+		Budgets:             cfg.Budgets,
 		AccessRequestEmail:  cfg.AccessRequestEmail,
 	})
 	srv := server.New(":"+cfg.ServerPort, handler)
@@ -151,6 +152,7 @@ func main() {
 	quit := make(chan os.Signal, 1)
 	signal.Notify(quit, syscall.SIGINT, syscall.SIGTERM)
 	<-quit
+	stopBackground()
 
 	// Wait as long as the longest route may run, so a NetSuite push in
 	// progress finishes rather than stopping mid-batch. The platform's own

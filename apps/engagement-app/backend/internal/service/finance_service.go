@@ -50,6 +50,32 @@ type FinanceService struct {
 	batchReserve time.Duration
 	// Campaigns resolves campaign names; nil leaves them unset.
 	Campaigns *CampaignNames
+	// OnCostChange, when set, runs after a write that changes what a trip
+	// costs (invoices, per diems, per diem payments), so cached budget
+	// figures do not go stale. nil does nothing.
+	OnCostChange func()
+	// BudgetHold, when set, says whether a trip's budget approval (Pending or
+	// Rejected) stops a travel agent from adding to it: it returns the status.
+	BudgetHold func(ctx context.Context, jobNumber string) string
+}
+
+// agentHeld refuses a travel agent while the trip waits for budget approval
+// or was rejected. Other callers and trips with no approval pass.
+func (s *FinanceService) agentHeld(ctx context.Context, p domain.Perms, jobNumber string) error {
+	if s.BudgetHold == nil || !p.IsAgent() {
+		return nil
+	}
+	if hold := s.BudgetHold(ctx, jobNumber); hold != "" {
+		return &apierror.ForbiddenError{Msg: budgetHoldMessage(hold)}
+	}
+	return nil
+}
+
+// costChanged runs the OnCostChange hook, if any.
+func (s *FinanceService) costChanged() {
+	if s.OnCostChange != nil {
+		s.OnCostChange()
+	}
 }
 
 // NewFinanceService constructs a FinanceService. currency nil means the
@@ -298,6 +324,9 @@ func (s *FinanceService) AddPerDiem(ctx context.Context, p domain.Perms, jobNumb
 	if err := writeScope(p, trip); err != nil {
 		return domain.PerDiem{}, err
 	}
+	if err := s.agentHeld(ctx, p, jobNumber); err != nil {
+		return domain.PerDiem{}, err
+	}
 	if !financeOpen(trip.Status) {
 		return domain.PerDiem{}, financeBad("Per diems can be added only while the travel request is In Progress or Extended.")
 	}
@@ -361,6 +390,7 @@ func (s *FinanceService) AddPerDiem(ctx context.Context, p domain.Perms, jobNumb
 	if err != nil {
 		return domain.PerDiem{}, err
 	}
+	s.costChanged()
 	if created.NoOfDays != nil {
 		days = *created.NoOfDays
 	}
@@ -436,6 +466,9 @@ func (s *FinanceService) DeletePerDiem(ctx context.Context, p domain.Perms, jobN
 	err = s.entity.FinanceDeletePerDiem(ctx, jobNumber, id)
 	if isFinanceNotFound(err) {
 		return &apierror.NotFoundError{Msg: "Per diem not found."}
+	}
+	if err == nil {
+		s.costChanged()
 	}
 	return err
 }

@@ -142,6 +142,8 @@ type EngagementHourly struct {
 type EngagementTravelLink struct {
 	JobNumber string `json:"jobNumber"`
 	CanOpen   bool   `json:"canOpen"`
+	// BudgetApproval is the trip's budget approval (Pending, Approved, Rejected), only with travel budgets on.
+	BudgetApproval string `json:"budgetApproval,omitempty"`
 }
 
 // EngagementAllocationActions is what the caller may do on an allocation.
@@ -152,20 +154,23 @@ type EngagementAllocationActions struct {
 // EngagementAllocation is an allocation on the engagement page. In the
 // consultants scope only the consultant and dates are set.
 type EngagementAllocation struct {
-	ID              string                       `json:"id,omitempty"`
-	EngagementID    string                       `json:"engagementId,omitempty"`
-	Consultant      Person                       `json:"consultant"`
-	Partner         *string                      `json:"partner,omitempty"`
-	StartDate       string                       `json:"startDate"`
-	EndDate         string                       `json:"endDate"`
-	Hourly          *EngagementHourly            `json:"hourly,omitempty"`
-	TravelRequired  *bool                        `json:"travelRequired,omitempty"`
-	ClearanceStatus *string                      `json:"clearanceStatus,omitempty"`
-	Comment         *string                      `json:"comment,omitempty"`
-	AddedBy         *string                      `json:"addedBy,omitempty"`
-	AddedOn         *string                      `json:"addedOn,omitempty"`
-	TravelRequest   *EngagementTravelLink        `json:"travelRequest,omitempty"`
-	Actions         *EngagementAllocationActions `json:"actions,omitempty"`
+	ID              string                `json:"id,omitempty"`
+	EngagementID    string                `json:"engagementId,omitempty"`
+	Consultant      Person                `json:"consultant"`
+	Partner         *string               `json:"partner,omitempty"`
+	StartDate       string                `json:"startDate"`
+	EndDate         string                `json:"endDate"`
+	Hourly          *EngagementHourly     `json:"hourly,omitempty"`
+	TravelRequired  *bool                 `json:"travelRequired,omitempty"`
+	ClearanceStatus *string               `json:"clearanceStatus,omitempty"`
+	Comment         *string               `json:"comment,omitempty"`
+	AddedBy         *string               `json:"addedBy,omitempty"`
+	AddedOn         *string               `json:"addedOn,omitempty"`
+	TravelRequest   *EngagementTravelLink `json:"travelRequest,omitempty"`
+	// Budget is the budget state while the allocation waits for its budget (or has no line, or was rejected),
+	// the same view as on GET /allocations. Left out when travel budgets are off or there is no decision.
+	Budget  *AllocationRowBudget         `json:"budget,omitempty"`
+	Actions *EngagementAllocationActions `json:"actions,omitempty"`
 }
 
 // EngagementCascadePreview is what cancelling the engagement would change.
@@ -196,6 +201,9 @@ type EngagementDetail struct {
 	Allocations           []EngagementAllocation    `json:"allocations"`
 	CascadePreview        *EngagementCascadePreview `json:"cascadePreview,omitempty"`
 	TentativeDates        bool                      `json:"tentativeDates"`
+	// BudgetLine is the *EngagementBudgetLine set on the engagement (null
+	// when none). It is left out entirely while travel budgets are off.
+	BudgetLine any `json:"budgetLine,omitempty"`
 }
 
 // EngagementCreate is the body of POST /engagements.
@@ -224,6 +232,10 @@ type EngagementCreate struct {
 	Comments              string                    `json:"comments"`
 	// TentativeDates: customer engagements only (legacy checkbox).
 	TentativeDates bool `json:"tentativeDates"`
+	// BudgetLineCode is the travel budget line of every trip on the
+	// engagement (internal engagements and events only; "" sets none).
+	// Ignored while travel budgets are off.
+	BudgetLineCode *string `json:"budgetLineCode"`
 }
 
 // EngagementUpdate is the body of PATCH /engagements/{id}: only the fields
@@ -249,6 +261,8 @@ type EngagementUpdate struct {
 	RefreshDatesFromSalesforce *bool                     `json:"refreshDatesFromSalesforce"`
 	Approve                    *bool                     `json:"approve"`
 	TentativeDates             *bool                     `json:"tentativeDates"`
+	// BudgetLineCode: see EngagementCreate; absent means no change.
+	BudgetLineCode *string `json:"budgetLineCode"`
 }
 
 // EngagementRequestStatusChange is the body of POST /engagements/{id}/request-status.

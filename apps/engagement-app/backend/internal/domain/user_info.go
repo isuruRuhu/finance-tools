@@ -75,4 +75,21 @@ type UserInfoResponse struct {
 	// AccessRequestEmail is where to ask for access (ACCESS_REQUEST_EMAIL);
 	// omitted when not configured.
 	AccessRequestEmail string `json:"accessRequestEmail,omitempty"`
+	// BudgetOwner: the caller is an owner of an Active travel budget line. Only
+	// sent (true) while BUDGETS_ENABLED, so owners find their approvals.
+	BudgetOwner bool `json:"budgetOwner,omitempty"`
+	// BudgetLeadership: the caller is a leadership approver for over-budget travel.
+	BudgetLeadership bool `json:"budgetLeadership,omitempty"`
+	// Budgets tells the webapp whether travel budgets are in play, so it needs no setting of its own. Present
+	// only while this backend has them on AND the Engagement Entity is applying them (its flag on, tables
+	// present); absent otherwise, and from an older backend: the webapp then shows nothing budget related.
+	Budgets *BudgetsInfo `json:"budgets,omitempty"`
+}
+
+// BudgetsInfo is the budgets object of GET /user-info. Enforcing is true once the clock has reached
+// EffectiveFrom (RFC 3339), the instant the entity starts holding allocations for approval.
+type BudgetsInfo struct {
+	Enabled       bool   `json:"enabled"`
+	Enforcing     bool   `json:"enforcing"`
+	EffectiveFrom string `json:"effectiveFrom"`
 }

@@ -65,6 +65,9 @@ type AllocationDeps struct {
 	Email      email.Sender
 	Recipients config.EmailConfig
 	Now        func() time.Time
+	// Budgets is nil while travel budgets are off: nothing budget related
+	// is read, sent or answered.
+	Budgets BudgetHooks
 }
 
 // AllocationService is the Allocate page, the Engagement Allocations list,
@@ -89,6 +92,10 @@ func NewAllocationService(d AllocationDeps) AllocationService {
 		d.Now = time.Now
 	}
 	s := &allocationService{d: d}
+	if d.Budgets != nil {
+		// A budget decision that creates the trip sends what the confirmation sends.
+		d.Budgets.SetTripCreatedHook(s.sendConfirmation)
+	}
 	if d.HR != nil {
 		s.people = newTravelPeople(d.HR)
 	}
@@ -256,12 +263,21 @@ func (s *allocationService) Create(ctx context.Context, p domain.Perms, engageme
 	if rs := allocStr(eng.RequestStatus); rs != "" && rs != allocRequestInProgress {
 		bulk.RequestStatusInProgress = &eng.ID // legacy: the page's follow-up PATCH {status: "In Progress"}
 	}
+	// Nothing budget related is sent: the entity decides, from its database, whether the trip waits.
 	res, err := s.d.Entity.BulkAllocations(ctx, bulk)
 	if err != nil {
 		return none, err
 	}
 
 	out := domain.AllocationCreated{TravelRequest: res.TravelJobNumber}
+	// The budget view and the read-back of the saved allocation are independent: they run together. The
+	// notification of the state (claim, figures, send, done) is not awaited at all (it runs in the background).
+	settled := make(chan *domain.AllocationBudgetView, 1)
+	if s.d.Budgets != nil {
+		go func() {
+			settled <- s.d.Budgets.Settle(ctx, p, TripResult{JobNumber: res.TravelJobNumber, Budget: res.Budget})
+		}()
+	}
 	saved := engagemententity.AllocationRecord{
 		ID: allocStr(res.FirstAllocationID), Email: consultant, StartDate: in.start, EndDate: in.end,
 		ClearanceStatus: &clearance, IsTravelRequired: &travel, Comment: req.Comment, AddedBy: &p.Email,
@@ -274,9 +290,15 @@ func (s *allocationService) Create(ctx context.Context, p domain.Perms, engageme
 			slog.WarnContext(ctx, "allocation saved but not read back", "allocation", *res.FirstAllocationID, "err", err)
 		}
 	}
+	if s.d.Budgets != nil {
+		out.Budget = <-settled
+	}
 	out.Allocation = s.toAllocation(p, saved, typeID, res.TravelJobNumber)
+	rowBudget(&out)
 
-	if email.AllocationMailInitiated(clearance, "") {
+	// While the trip waits for its budget the confirmation is not sent: it is sent
+	// when the budget is approved and the trip exists.
+	if !(budgetHeld(res.Budget) && email.AllocationIsConfirmation(clearance, "")) && email.AllocationMailInitiated(clearance, "") {
 		out.EmailsSent = s.sendAllocationEmail(ctx, eng, saved, clearance, "", p.Email)
 	}
 	return out, nil
@@ -600,7 +622,11 @@ func (s *allocationService) list(ctx context.Context, p domain.Perms, f domain.A
 	if len(allowed) == 0 {
 		return page, nil
 	}
-	res, err := s.d.Entity.SearchAllocations(ctx, engagemententity.AllocationSearchRequest{
+	states, err := budgetListStates(p, s.d.Budgets != nil, f.Budget)
+	if err != nil {
+		return page, err
+	}
+	res, err := s.d.Entity.SearchAllocations(ctx, engagemententity.AllocationSearchRequest{BudgetStates: states,
 		EngagementTypeIDs: allocSortedInts(allowed), ClearanceStatuses: f.ClearanceStatuses, Consultants: f.Consultants,
 		AllocationTypes: f.AllocationTypes, TravelRequired: f.TravelRequired, StartFrom: f.StartFrom, EndTo: f.EndTo,
 		Search: f.Search, Today: allocToday(s.d.Now()), Sort: domain.KnownSort(f.Sort, domain.AllocationSorts),
@@ -610,13 +636,17 @@ func (s *allocationService) list(ctx context.Context, p domain.Perms, f domain.A
 		return page, err
 	}
 	page.Total = res.Total
+	var rowBudget func(engagemententity.AllocationRecord) *domain.AllocationRowBudget
+	if s.d.Budgets != nil {
+		rowBudget = s.d.Budgets.RowBudgetFunc(ctx, p) // one set of reads for the whole page
+	}
 	for _, a := range res.Items {
 		if a.Engagement == nil {
 			continue
 		}
 		e := a.Engagement
 		row := domain.AllocationWithEngagement{
-			Allocation: s.toAllocation(p, a, e.EngagementTypeID, nil),
+			Allocation: s.toAllocationWith(p, a, e.EngagementTypeID, nil, rowBudget),
 			Engagement: domain.AllocationEngagementSummary{
 				ID: e.ID, Kind: allocKind(e.EngagementTypeID), EngagementTypeID: e.EngagementTypeID, Title: allocStr(e.Title),
 				Account: e.CustomerName, AllocationType: allocStr(e.AllocationTypeName), EngagementCode: allocStr(e.EngagementCode),
@@ -649,6 +679,12 @@ func allocValidClearance(c string) bool {
 
 // toAllocation maps a stored engagement allocation to the API shape.
 func (s *allocationService) toAllocation(p domain.Perms, a engagemententity.AllocationRecord, typeID int, newJob *string) domain.Allocation {
+	return s.toAllocationWith(p, a, typeID, newJob, nil)
+}
+
+// toAllocationWith is toAllocation with the row budget view of a page (nil: this row alone).
+func (s *allocationService) toAllocationWith(p domain.Perms, a engagemententity.AllocationRecord, typeID int, newJob *string,
+	rowBudget func(engagemententity.AllocationRecord) *domain.AllocationRowBudget) domain.Allocation {
 	out := domain.Allocation{
 		ID: a.ID, Consultant: domain.Person{Email: a.Email}, StartDate: a.StartDate, EndDate: a.EndDate,
 		Hourly: allocHourlyOf(a), TravelRequired: allocStr(a.IsTravelRequired) == "Yes",
@@ -664,8 +700,10 @@ func (s *allocationService) toAllocation(p domain.Perms, a engagemententity.Allo
 	// The trip shown is the one just created, else the latest open one,
 	// else the latest (rows come ordered by job number).
 	job, latest := "", ""
+	approval := map[string]string{}
 	for _, t := range a.TravelRequests {
 		latest = t.JobNumber
+		approval[t.JobNumber] = allocStr(t.ApprovalStatus)
 		if allocStr(t.Status) != "Cancelled" {
 			job = t.JobNumber
 		}
@@ -678,6 +716,16 @@ func (s *allocationService) toAllocation(p domain.Perms, a engagemententity.Allo
 	}
 	if job != "" {
 		out.TravelRequest = &domain.AllocationTravelRequest{JobNumber: job, CanOpen: allocSeesTravel(p)}
+		if s.d.Budgets != nil {
+			st := approval[job]
+			out.TravelRequest.BudgetApproval = st
+		}
+	}
+	if s.d.Budgets != nil && a.Budget != nil {
+		if rowBudget == nil {
+			rowBudget = s.d.Budgets.RowBudgetFunc(context.Background(), p)
+		}
+		out.Budget = rowBudget(a)
 	}
 	return out
 }
@@ -725,19 +773,23 @@ func (s *allocationService) UpdateStatus(ctx context.Context, p domain.Perms, id
 			return none, err
 		}
 	}
-	res, err := s.d.Entity.UpdateAllocation(ctx, id, engagemententity.AllocationUpdateRequest{
-		ClearanceStatus: &next, Status: &status, Comment: req.Comment, UpdatedBy: p.Email})
+	upd := engagemententity.AllocationUpdateRequest{ClearanceStatus: &next, Status: &status, Comment: req.Comment, UpdatedBy: p.Email}
+	res, err := s.d.Entity.UpdateAllocation(ctx, id, upd)
 	if err != nil {
 		return none, err
 	}
 	out := domain.AllocationCreated{Allocation: s.toAllocation(p, res.Allocation, typeID, res.TravelJobNumber), TravelRequest: res.TravelJobNumber}
+	if s.d.Budgets != nil {
+		out.Budget = s.d.Budgets.Settle(ctx, p, TripResult{JobNumber: res.TravelJobNumber, Budget: res.Budget})
+	}
+	rowBudget(&out)
 	prev := allocStr(res.PreviousClearanceStatus)
 	if prev == "" {
 		// The entity did not echo the previous status; the one read for this
 		// request is what it was.
 		prev = current
 	}
-	if email.AllocationMailInitiated(next, prev) {
+	if !(budgetHeld(res.Budget) && email.AllocationIsConfirmation(next, prev)) && email.AllocationMailInitiated(next, prev) {
 		eng, err := s.d.Entity.AllocationEngagement(ctx, a.Engagement.ID)
 		if err != nil {
 			slog.ErrorContext(ctx, "allocation email not sent: engagement not read", "allocation", id, "err", err)
@@ -746,6 +798,58 @@ func (s *allocationService) UpdateStatus(ctx context.Context, p domain.Perms, id
 		}
 	}
 	return out, nil
+}
+
+// rowBudget shows the budget state on the allocation row while its trip waits
+// for the budget (no job number yet).
+func rowBudget(out *domain.AllocationCreated) {
+	v, ok := out.Budget.(*domain.AllocationBudgetView)
+	if !ok || v == nil || v.JobNumber != "" {
+		return
+	}
+	out.Allocation.Budget = &domain.AllocationRowBudget{State: v.State, Message: v.Message, Line: v.Line}
+}
+
+// budgetHeld reports whether the budget flow owns the allocation's confirmation email:
+// the trip waits (preparing, no line, owner or leadership approval, a rejection) or
+// the entity created it just now. Either way that email is sent in ONE place, the
+// budget notification of the row's state, so it is never sent here as well.
+func budgetHeld(b *engagemententity.AllocationBudgetDecision) bool {
+	if b == nil {
+		return false
+	}
+	switch b.Record.Status {
+	case engagemententity.AllocationBudgetPreparing, engagemententity.AllocationBudgetNoLine, engagemententity.AllocationBudgetPending,
+		engagemententity.AllocationBudgetPendingLeadership, engagemententity.AllocationBudgetRejected:
+		return true
+	case engagemententity.AllocationBudgetApproved:
+		return b.TripCreated
+	}
+	return false
+}
+
+// sendConfirmation sends the allocation email of the confirmation of a budgeted
+// allocation once its trip exists. It is called by the budget notification only
+// and returns an error when it could not read what it needs (the state is then
+// retried). The actor is the allocator.
+func (s *allocationService) sendConfirmation(ctx context.Context, allocationID string) error {
+	a, err := s.d.Entity.Allocation(ctx, allocationID)
+	if err != nil || a.Engagement == nil {
+		slog.ErrorContext(ctx, "allocation email not sent: allocation not read", "allocation", allocationID, "err", err)
+		return errors.New("allocation not read")
+	}
+	eng, err := s.d.Entity.AllocationEngagement(ctx, a.Engagement.ID)
+	if err != nil {
+		slog.ErrorContext(ctx, "allocation email not sent: engagement not read", "allocation", allocationID, "err", err)
+		return err
+	}
+	clearance := allocStr(a.ClearanceStatus)
+	if email.AllocationMailInitiated(clearance, "") {
+		if !s.sendAllocationEmail(ctx, eng, a, clearance, "", allocStr(a.AddedBy)) {
+			return errors.New("allocation email not sent") // so the confirmation is retried, not marked done
+		}
+	}
+	return nil
 }
 
 func (s *allocationService) checkStatusAvailability(ctx context.Context, a engagemententity.AllocationRecord) error {

@@ -94,17 +94,42 @@ type engagementService struct {
 	now        func() time.Time
 	names      *cache.Cache[string, string]
 	campaigns  *CampaignNames
+	// budgets is nil while travel budgets are off.
+	budgets BudgetHooks
+}
+
+// EngagementOption configures an EngagementService.
+type EngagementOption func(*engagementService)
+
+// WithEngagementBudgets turns on the engagement's travel budget line. nil
+// leaves it off.
+func WithEngagementBudgets(b BudgetHooks) EngagementOption {
+	return func(s *engagementService) { s.budgets = b }
 }
 
 // NewEngagementService constructs an EngagementService. refs must be built
 // over the same Sales client (it resolves accounts and campaigns).
 func NewEngagementService(entity EngagementEntityAPI, refs ReferenceService, sales salesentity.Client, hr hrentity.Client,
-	mail email.Sender, recipients config.EmailConfig, now func() time.Time) EngagementService {
+	mail email.Sender, recipients config.EmailConfig, now func() time.Time, opts ...EngagementOption) EngagementService {
 	if now == nil {
 		now = time.Now
 	}
-	return &engagementService{entity: entity, refs: refs, sales: sales, hr: hr, mail: mail, recipients: recipients,
+	s := &engagementService{entity: entity, refs: refs, sales: sales, hr: hr, mail: mail, recipients: recipients,
 		now: now, names: cache.New[string, string](engagementNameTTL), campaigns: NewCampaignNames(sales)}
+	for _, o := range opts {
+		o(s)
+	}
+	return s
+}
+
+// fillBudgetLine adds the travel budget line of the engagement's allocation type
+// to its page (null when the type has none). It is read-only: the line is set
+// per allocation type in Preferences. Nothing is added while travel budgets are off.
+func (s *engagementService) fillBudgetLine(ctx context.Context, d *domain.EngagementDetail, allocationTypeID int) {
+	if s.budgets == nil {
+		return
+	}
+	d.BudgetLine = s.budgets.TypeLine(ctx, allocationTypeID)
 }
 
 // fillCampaigns resolves the campaign names of a page of engagements.
@@ -553,6 +578,7 @@ func (s *engagementService) written(ctx context.Context, p domain.Perms,
 	scope, _ := detailScope(p, st, false)
 	d = s.detailBase(p, r, st, scope)
 	s.campaigns.Fill(ctx, d.Campaign)
+	s.fillBudgetLine(ctx, &d, r.AllocationTypeID)
 	return d
 }
 
@@ -578,6 +604,10 @@ func (s *engagementService) detail(ctx context.Context, p domain.Perms, r engage
 		d.CreatedBy.Name = engagementNamePtr(names, d.CreatedBy.Email)
 	}
 	preview := domain.EngagementCascadePreview{}
+	var rowBudget func(engagemententity.AllocationRecord) *domain.AllocationRowBudget
+	if s.budgets != nil {
+		rowBudget = s.budgets.RowBudgetFunc(ctx, p) // the same view as GET /allocations, one read per page
+	}
 	changeStatus := engagementCanEditAllocationStatus(p, st)
 	for _, a := range roster {
 		clearance := engagementVal(a.ClearanceStatus)
@@ -616,7 +646,13 @@ func (s *engagementService) detail(ctx context.Context, p domain.Perms, r engage
 			if t := engagementTravelRef(a.TravelRequests); t != nil {
 				canOpen := p.Travel.Any(1, 2, 5) || (p.Travel.Has(36) && strings.EqualFold(a.Email, p.Email))
 				view.TravelRequest = &domain.EngagementTravelLink{JobNumber: t.JobNumber, CanOpen: canOpen}
+				if s.budgets != nil {
+					view.TravelRequest.BudgetApproval = engagementVal(t.ApprovalStatus)
+				}
 			}
+		}
+		if rowBudget != nil && a.Budget != nil {
+			view.Budget = rowBudget(engagemententity.AllocationRecord{Email: a.Email, Budget: a.Budget})
 		}
 		d.Allocations = append(d.Allocations, view)
 	}
@@ -624,6 +660,7 @@ func (s *engagementService) detail(ctx context.Context, p domain.Perms, r engage
 		d.CascadePreview = &preview
 	}
 	s.campaigns.Fill(ctx, d.Campaign)
+	s.fillBudgetLine(ctx, &d, r.AllocationTypeID)
 	return d, nil
 }
 
@@ -846,6 +883,8 @@ func (s *engagementService) Create(ctx context.Context, p domain.Perms, in domai
 	if len([]rune(in.Address)) > 300 {
 		return domain.EngagementDetail{}, engagementValidation("The address can have at most 300 characters.")
 	}
+
+	// budgetLineCode is accepted and ignored: the allocation type decides the line.
 
 	c := engagemententity.EngagementCreateInput{
 		AllocationTypeID: at.ID, Address: in.Address, StartDate: in.StartDate, EndDate: in.EndDate,
@@ -1195,7 +1234,6 @@ func (s *engagementService) Update(ctx context.Context, p domain.Perms, id strin
 	if err != nil {
 		return domain.EngagementDetail{}, err
 	}
-
 	u := engagemententity.EngagementUpdateInput{UpdatedBy: p.Email}
 	changed := false
 	locked := func(field string, sent *string, current string, editable bool) (*string, error) {

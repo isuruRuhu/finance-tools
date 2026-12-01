@@ -74,6 +74,7 @@ type TravelRequestSearch struct {
 	TravellerEmails   []string `json:"travellerEmails,omitempty"`
 	Countries         []string `json:"countries,omitempty"`
 	AgencyNames       []string `json:"agencyNames,omitempty"`
+	BudgetStates      []string `json:"budgetStates,omitempty"`
 	TravelAgentID     *int     `json:"travelAgentId,omitempty"`
 	VisaID            *int     `json:"visaId,omitempty"`
 	StartFrom         string   `json:"startFrom,omitempty"`

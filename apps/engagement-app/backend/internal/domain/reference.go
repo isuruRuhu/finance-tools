@@ -227,4 +227,8 @@ type SettingsAllocationTypeInput struct {
 	Department            string `json:"department"`
 	EmailToAllocations    string `json:"emailToAllocations"`
 	Color                 string `json:"color"`
+	// BudgetLineCode is the travel budget line of the type. Required on create,
+	// and on edit for a type that has none, while travel budgets are on; ignored
+	// while they are off.
+	BudgetLineCode *string `json:"budgetLineCode"`
 }
