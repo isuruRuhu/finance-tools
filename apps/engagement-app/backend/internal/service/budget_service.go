@@ -76,7 +76,7 @@ type BudgetScreen interface {
 	AllocationTypeRules(ctx context.Context) ([]domain.BudgetAllocationTypeRule, error)
 	SaveAllocationTypeRule(ctx context.Context, p domain.Perms, allocationTypeID int,
 		in domain.BudgetRuleInput) (domain.BudgetAllocationTypeRule, error)
-	Approvals(ctx context.Context, p domain.Perms, decided bool, limit, offset int) (domain.BudgetApprovalPage, error)
+	Approvals(ctx context.Context, p domain.Perms, decided bool, allocationID string, limit, offset int) (domain.BudgetApprovalPage, error)
 	DecideAllocation(ctx context.Context, p domain.Perms, allocationID string,
 		in domain.BudgetApprovalDecide) (domain.AllocationBudgetView, error)
 	ChangeAllocationLine(ctx context.Context, p domain.Perms, allocationID string,

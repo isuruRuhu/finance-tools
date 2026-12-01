@@ -107,8 +107,10 @@ type AllocationBudgetFilter struct {
 	Decided          bool
 	LineIDs          []int
 	AllocationTypeID int
-	Limit            int
-	Offset           int
+	// AllocationID limits the list to one allocation.
+	AllocationID string
+	Limit        int
+	Offset       int
 }
 
 // AllocationBudgetPage is one page of decisions.
@@ -197,6 +199,9 @@ func (c *HTTPClient) AllocationBudgets(ctx context.Context, f AllocationBudgetFi
 	}
 	if f.AllocationTypeID > 0 {
 		q.Set("allocationTypeId", strconv.Itoa(f.AllocationTypeID))
+	}
+	if f.AllocationID != "" {
+		q.Set("allocationId", f.AllocationID)
 	}
 	var out AllocationBudgetPage
 	err := c.rest.Get(ctx, withQuery("/budgets/allocations", q), &out)

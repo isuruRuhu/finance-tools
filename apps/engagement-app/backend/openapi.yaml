@@ -2784,6 +2784,7 @@ paths:
       x-privileges: { allocations: [1], travel: [49] }
       parameters:
         - { name: status, in: query, schema: { type: string, enum: [pending, decided] }, description: Default pending. }
+        - { name: allocationId, in: query, schema: { type: string }, description: 'Only this allocation. It is returned only when it would be in the caller''s list for the chosen status anyway (same visibility); otherwise items is empty. For the link in the approval email.' }
         - { name: limit, in: query, schema: { type: integer } }
         - { name: offset, in: query, schema: { type: integer } }
       responses:

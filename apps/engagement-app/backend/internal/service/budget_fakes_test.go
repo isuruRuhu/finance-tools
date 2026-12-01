@@ -330,7 +330,7 @@ func (f *budgetFake) AllocationBudgets(_ context.Context,
 		for _, l := range flt.LineIDs {
 			okLine = okLine || a.BudgetLineID != nil && *a.BudgetLineID == l
 		}
-		if okStatus && okLine && (flt.AllocationTypeID == 0 || a.AllocationTypeID != nil && *a.AllocationTypeID == flt.AllocationTypeID) {
+		if okStatus && okLine && (flt.AllocationID == "" || flt.AllocationID == id) && (flt.AllocationTypeID == 0 || a.AllocationTypeID != nil && *a.AllocationTypeID == flt.AllocationTypeID) {
 			page.Items = append(page.Items, a)
 		}
 	}

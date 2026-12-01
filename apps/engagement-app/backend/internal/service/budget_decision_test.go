@@ -306,7 +306,7 @@ func TestDecision_ApprovalsPageWithTheRealTotal(t *testing.T) {
 		f.bf.addAlloc(r)
 	}
 	ctx := context.Background()
-	pg, err := f.bs.Approvals(ctx, budgetAdminPerms(), false, 50, 300)
+	pg, err := f.bs.Approvals(ctx, budgetAdminPerms(), false, "", 50, 300)
 	if err != nil || pg.Total != 450 || len(pg.Items) != 50 {
 		t.Fatalf("admin page: total %d items %d err %v", pg.Total, len(pg.Items), err)
 	}
@@ -317,7 +317,7 @@ func TestDecision_ApprovalsPageWithTheRealTotal(t *testing.T) {
 		r.AllocationID = fmt.Sprintf("L%04d", i)
 		f.bf.addAlloc(r)
 	}
-	pg, err = f.bs.Approvals(ctx, ownerPerms("owner1@wso2.com"), false, 50, 400)
+	pg, err = f.bs.Approvals(ctx, ownerPerms("owner1@wso2.com"), false, "", 50, 400)
 	if err != nil || pg.Total != 480 || len(pg.Items) != 50 {
 		t.Fatalf("merged page: total %d items %d err %v", pg.Total, len(pg.Items), err)
 	}

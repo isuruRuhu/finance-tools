@@ -257,7 +257,7 @@ func (h *BudgetHandler) SaveLeadershipApprovers(w http.ResponseWriter, r *http.R
 	writeJSON(w, domain.BudgetLeadership{Emails: emails})
 }
 
-// Approvals handles GET /budgets/approvals?status=pending|decided&limit=&offset=.
+// Approvals handles GET /budgets/approvals?status=pending|decided&allocationId=&limit=&offset=.
 func (h *BudgetHandler) Approvals(w http.ResponseWriter, r *http.Request) {
 	p, ok := permsFrom(w, r)
 	if !ok {
@@ -277,7 +277,7 @@ func (h *BudgetHandler) Approvals(w http.ResponseWriter, r *http.Request) {
 		writeServiceError(w, r, &apierror.ValidationError{Msg: "status must be pending or decided."})
 		return
 	}
-	resp, err := h.svc.Approvals(r.Context(), p, decided, limit, offset)
+	resp, err := h.svc.Approvals(r.Context(), p, decided, strings.TrimSpace(r.URL.Query().Get("allocationId")), limit, offset)
 	if err != nil {
 		writeServiceError(w, r, err)
 		return

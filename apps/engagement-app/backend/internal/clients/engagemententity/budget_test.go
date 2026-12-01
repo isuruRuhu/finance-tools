@@ -122,9 +122,9 @@ func TestAllocationBudgetClient(t *testing.T) {
 	c, got := budgetServer(t, `{"items":[`+rec+`],"total":1}`)
 	page, err := c.AllocationBudgets(ctx,
 		AllocationBudgetFilter{Statuses: []string{"Pending", "NoLine"}, Decided: true, LineIDs: []int{7, 8},
-			AllocationTypeID: 12, Limit: 50, Offset: 5})
+			AllocationTypeID: 12, AllocationID: "A1", Limit: 50, Offset: 5})
 	if err != nil || page.Total != 1 || page.Items[0].AllocationID != "A1" || *page.Items[0].BudgetLineID != 7 ||
-		got.uri != "/budgets/allocations?allocationTypeId=12&limit=50&lineIds=7%2C8&offset=5&status=Pending%2CNoLine%2Cdecided" {
+		got.uri != "/budgets/allocations?allocationId=A1&allocationTypeId=12&limit=50&lineIds=7%2C8&offset=5&status=Pending%2CNoLine%2Cdecided" {
 		t.Errorf("list %+v %v %s", page, err, got.uri)
 	}
 	c, got = budgetServer(t, rec)

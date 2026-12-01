@@ -977,8 +977,9 @@ func (s *BudgetService) sweepSafely(ctx context.Context, pass func()) {
 
 // Approvals lists what waits for the caller: owners see the owner stage of
 // their lines (super admins of both apps all), leadership approvers the
-// leadership stage. Decided shows the last 90 days.
-func (s *BudgetService) Approvals(ctx context.Context, p domain.Perms, decided bool, limit,
+// leadership stage. Decided shows the last 90 days. A non-empty allocationID narrows the list to that
+// allocation: it is returned only when it would be in the caller's list anyway.
+func (s *BudgetService) Approvals(ctx context.Context, p domain.Perms, decided bool, allocationID string, limit,
 	offset int) (domain.BudgetApprovalPage, error) {
 	out := domain.BudgetApprovalPage{Items: []domain.BudgetApprovalItem{}, NotActive: s.EntityNotApplying(),
 		BudgetGoLive: s.goLive(ctx)}
@@ -1027,6 +1028,9 @@ func (s *BudgetService) Approvals(ctx context.Context, p domain.Perms, decided b
 	// One source pages in the entity with its real total. Two sources (an owner who
 	// is also a leadership approver) are merged by start date: each is read up to the
 	// page asked for and the totals add up.
+	for i := range sources {
+		sources[i].AllocationID = allocationID
+	}
 	var recs []engagemententity.AllocationBudget
 	if len(sources) == 1 {
 		f := sources[0]

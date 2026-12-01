@@ -583,18 +583,46 @@ func TestFlow_ApprovalsList(t *testing.T) {
 	second.AllocationID = "A2"
 	f.bf.addAlloc(second)
 	ctx := context.Background()
-	pg, err := f.bs.Approvals(ctx, ownerPerms("owner1@wso2.com"), false, 50, 0)
+	pg, err := f.bs.Approvals(ctx, ownerPerms("owner1@wso2.com"), false, "", 50, 0)
 	if err != nil || !pg.Approver || pg.Leadership || len(pg.Items) != 1 || pg.Items[0].AllocationID != "A0000000099" ||
 		pg.Items[0].Stage != "OWNER" || !pg.Items[0].CanDecide || pg.Items[0].Breakdown == nil || pg.Items[0].JobNumber != nil {
 		t.Fatalf("owner page = %+v %v", pg, err)
 	}
-	pg, _ = f.bs.Approvals(ctx, ownerPerms("lead1@wso2.com"), false, 50, 0)
+	pg, _ = f.bs.Approvals(ctx, ownerPerms("lead1@wso2.com"), false, "", 50, 0)
 	if !pg.Leadership || len(pg.Items) != 1 || pg.Items[0].Stage != "LEADERSHIP" || !pg.Items[0].CanDecide {
 		t.Errorf("leadership page = %+v", pg)
 	}
-	pg, _ = f.bs.Approvals(ctx, ownerPerms("stranger@wso2.com"), false, 50, 0)
+	pg, _ = f.bs.Approvals(ctx, ownerPerms("stranger@wso2.com"), false, "", 50, 0)
 	if pg.Approver || len(pg.Items) != 0 {
 		t.Errorf("stranger page = %+v", pg)
+	}
+}
+
+// The allocationId filter finds one row under the same visibility as the list: an owner sees an allocation of
+// their line, never another's, and a stranger sees nothing.
+func TestFlow_ApprovalsListByAllocation(t *testing.T) {
+	f := newFlow(true, true)
+	f.bf.leaders = []string{"lead1@wso2.com"}
+	f.bf.addAlloc(rec("Pending", 2))
+	second := rec("PendingLeadership", 2)
+	second.AllocationID = "A2"
+	f.bf.addAlloc(second)
+	ctx := context.Background()
+	pg, err := f.bs.Approvals(ctx, ownerPerms("owner1@wso2.com"), false, "A0000000099", 50, 0)
+	if err != nil || len(pg.Items) != 1 || pg.Total != 1 || pg.Items[0].AllocationID != "A0000000099" {
+		t.Fatalf("owner, own pending allocation: %+v %v", pg, err)
+	}
+	if pg, _ = f.bs.Approvals(ctx, ownerPerms("owner1@wso2.com"), false, "A2", 50, 0); len(pg.Items) != 0 || pg.Total != 0 {
+		t.Errorf("owner must not see the leadership-stage allocation: %+v", pg)
+	}
+	if pg, _ = f.bs.Approvals(ctx, ownerPerms("lead1@wso2.com"), false, "A2", 50, 0); len(pg.Items) != 1 {
+		t.Errorf("leadership approver finds the allocation of their stage: %+v", pg)
+	}
+	if pg, _ = f.bs.Approvals(ctx, ownerPerms("stranger@wso2.com"), false, "A0000000099", 50, 0); len(pg.Items) != 0 || pg.Approver {
+		t.Errorf("stranger: %+v", pg)
+	}
+	if pg, _ = f.bs.Approvals(ctx, budgetAdminPerms(), false, "nope", 50, 0); len(pg.Items) != 0 {
+		t.Errorf("unknown id: %+v", pg)
 	}
 }
 

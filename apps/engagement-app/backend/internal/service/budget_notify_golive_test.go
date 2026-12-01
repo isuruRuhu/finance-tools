@@ -175,7 +175,7 @@ func TestEntityState_AMismatchIsSeenAndTheScreensSayNotActive(t *testing.T) {
 	if err != nil || !pv.NotActive {
 		t.Errorf("preview = %+v err = %v", pv, err)
 	}
-	if page, err := f.bs.Approvals(ctx, budgetAdminPerms(), false, 10, 0); err != nil || !page.NotActive {
+	if page, err := f.bs.Approvals(ctx, budgetAdminPerms(), false, "", 10, 0); err != nil || !page.NotActive {
 		t.Errorf("approvals = %+v err = %v", page, err)
 	}
 	f.bf.notApplying = false
@@ -365,7 +365,7 @@ func TestGoLive_PreviewSummaryAndApprovalsCarryTheInstant(t *testing.T) {
 		if err != nil || sum.EffectiveFrom == nil || *sum.EffectiveFrom != "2027-01-01T00:00:00Z" || sum.Enforcing != c.want {
 			t.Errorf("%s summary: %+v %v", c.now, sum.BudgetGoLive, err)
 		}
-		pg, err := bs.Approvals(ctx, budgetAdminPerms(), false, 10, 0)
+		pg, err := bs.Approvals(ctx, budgetAdminPerms(), false, "", 10, 0)
 		if err != nil || pg.NotActive || pg.Enforcing != c.want || pg.EffectiveFrom == nil || len(pg.Items) != 0 {
 			t.Errorf("%s approvals: %+v %v", c.now, pg, err)
 		}
@@ -386,7 +386,7 @@ func TestGoLive_WithoutTablesNothingChanges(t *testing.T) {
 	f.noTables = true
 	bs := svcAt(f, afterGoLive)
 	bs.Sweep(ctx)
-	pg, _ := bs.Approvals(ctx, budgetAdminPerms(), false, 10, 0)
+	pg, _ := bs.Approvals(ctx, budgetAdminPerms(), false, "", 10, 0)
 	if f.reconciles != 0 || !pg.NotActive || pg.Enforcing {
 		t.Fatalf("reconciles = %d, approvals = %+v", f.reconciles, pg)
 	}

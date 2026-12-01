@@ -114,7 +114,7 @@ func TestStructure_ApprovalsListHasNoSeparationOfDuties(t *testing.T) {
 	f.bf.addAlloc(rec("Pending", 2))
 	ctx := context.Background()
 	// The traveller owns the line: they may decide their own trip, and no reason is ever given.
-	pg, err := f.bs.Approvals(ctx, ownerPerms("jane@wso2.com"), false, 50, 0)
+	pg, err := f.bs.Approvals(ctx, ownerPerms("jane@wso2.com"), false, "", 50, 0)
 	if err != nil || len(pg.Items) != 1 || !pg.Items[0].CanDecide {
 		t.Fatalf("traveller view: %+v %v", pg.Items, err)
 	}
@@ -123,7 +123,7 @@ func TestStructure_ApprovalsListHasNoSeparationOfDuties(t *testing.T) {
 	r := rec("PendingLeadership", 2)
 	r.AllocationID, r.OwnerDecidedBy = "A2", sp("owner1@wso2.com")
 	f.bf.addAlloc(r)
-	pg, _ = f.bs.Approvals(ctx, ownerPerms("owner1@wso2.com"), false, 50, 0)
+	pg, _ = f.bs.Approvals(ctx, ownerPerms("owner1@wso2.com"), false, "", 50, 0)
 	for _, it := range pg.Items {
 		if !it.CanDecide {
 			t.Errorf("item %+v: whoever holds the privilege may decide", it)
