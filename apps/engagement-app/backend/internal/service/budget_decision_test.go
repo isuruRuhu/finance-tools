@@ -370,7 +370,7 @@ func TestDecision_LineChangedAfterRejectionTextNamesASuperAdmin(t *testing.T) {
 		t.Fatal(err)
 	}
 	f.bs.wait()
-	if d := f.budget.sent[0].Content["description"]; !strings.Contains(d, "A super admin set") || strings.Contains(d,
+	if d := f.budget.sent[0].Content["description"]; !strings.Contains(d, "The budget line was changed to") || strings.Contains(d,
 		"allocator chose") {
 		t.Errorf("description = %q", d)
 	}

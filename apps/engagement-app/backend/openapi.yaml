@@ -2878,7 +2878,7 @@ paths:
     get:
       tags: [Budgets]
       summary: What is still missing before budget approval is enforced (super admin of both apps)
-      description: 'Checks: a budget year holds the go-live date, active allocation types without a line, lines that require approval with no owner, leadership approvers, BUDGET_LINE_RECIPIENTS. The backend logs the same gaps at start and when approval starts being enforced.'
+      description: 'Checks: the go-live year has budget lines, active allocation types without a line, lines that require approval with no owner, leadership approvers, BUDGET_LINE_RECIPIENTS. The backend logs the same gaps at start and when approval starts being enforced.'
       operationId: budgetReadiness
       x-privileges: { allocations: [23], travel: [29] }
       responses:

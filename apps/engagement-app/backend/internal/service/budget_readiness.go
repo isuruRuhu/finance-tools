@@ -21,6 +21,7 @@ import (
 	"fmt"
 	"log/slog"
 	"sort"
+	"strconv"
 	"strings"
 	"time"
 
@@ -46,8 +47,7 @@ func (s *BudgetService) readiness(ctx context.Context) (domain.BudgetReadiness, 
 		out.Checks = append(out.Checks,
 			domain.BudgetReadinessCheck{Code: code, OK: ok, Count: count, Message: msg, Items: items})
 	}
-	years, err := s.years(ctx)
-	if err != nil {
+	if _, err := s.years(ctx); err != nil {
 		if budgetUnavailable(err) {
 			return out, nil
 		}
@@ -61,19 +61,23 @@ func (s *BudgetService) readiness(ctx context.Context) (domain.BudgetReadiness, 
 			day = t.UTC().Format("2006-01-02")
 		}
 	}
-	y, haveYear := budgetYearFor(years, day)
-	if !haveYear {
+	year, _ := strconv.Atoi(day[:4])
+	lines, err := s.lines(ctx, year)
+	if err != nil {
+		return out, err
+	}
+	haveLines := false
+	for _, l := range lines {
+		haveLines = haveLines || l.Status == domain.BudgetLineActive
+	}
+	if !haveLines {
 		starts := "starts on"
 		if out.Enforcing {
 			starts = "started on"
 		}
-		add("budget_year", 1, false, "Budget approval "+starts+" "+day+", but no active budget year covers that date. Add the year and its lines.", nil)
+		add("budget_year", 1, false, fmt.Sprintf("Budget approval %s %s, but no budget lines exist for %d. Add them.", starts, day, year), nil)
 	} else {
-		add("budget_year", 0, true, fmt.Sprintf("Budget year %d covers %s.", y.Year, day), nil)
-		lines, err := s.lines(ctx, y.Year)
-		if err != nil {
-			return out, err
-		}
+		add("budget_year", 0, true, fmt.Sprintf("Budget lines exist for %d.", year), nil)
 		rules, err := s.typeRules(ctx)
 		if err != nil {
 			return out, err

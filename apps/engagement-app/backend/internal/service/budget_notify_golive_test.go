@@ -450,12 +450,12 @@ func TestReadiness_ListsTheGapsAndIsForBudgetAdminsOnly(t *testing.T) {
 	if r, err = svcAt(f2, beforeGoLive).Readiness(ctx, budgetAdminPerms()); err != nil || !r.Ready {
 		t.Fatalf("ready: %+v %v", r, err)
 	}
-	// No budget year holds the go-live date.
+	// The go-live year has no budget lines.
 	f3 := newBudgetFake()
 	f3.goLive = "2031-01-01T00:00:00Z"
-	if r, _ = svcAt(f3, beforeGoLive).Readiness(ctx,
-		budgetAdminPerms()); r.Ready || r.Checks[0].Code != "budget_year" || r.Checks[0].OK {
-		t.Fatalf("no year: %+v", r)
+	if r, _ = svcAt(f3, beforeGoLive).Readiness(ctx, budgetAdminPerms()); r.Ready || r.Checks[0].Code != "budget_year" || r.Checks[0].OK ||
+		!strings.Contains(r.Checks[0].Message, "no budget lines exist for 2031. Add them.") {
+		t.Fatalf("no lines for the year: %+v", r)
 	}
 	// Not installed: no checks, Installed false.
 	f4 := newBudgetFake()
