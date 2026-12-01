@@ -67,7 +67,8 @@ func (h *BudgetHandler) Years(w http.ResponseWriter, r *http.Request) {
 	h.reply(w, r, resp, err)
 }
 
-// Lines handles GET /budgets/lines?year=&includeRetired=.
+// Lines handles GET /budgets/lines?year=&includeRetired=&ensureYear=. ensureYear=true first rolls the year over when
+// it has no lines (the budget preview and the decisions need it; a plain read never writes).
 func (h *BudgetHandler) Lines(w http.ResponseWriter, r *http.Request) {
 	year, err := dashboardInt(r.URL.Query(), "year")
 	if err != nil {
@@ -78,6 +79,17 @@ func (h *BudgetHandler) Lines(w http.ResponseWriter, r *http.Request) {
 	if err != nil {
 		writeServiceError(w, r, err)
 		return
+	}
+	ensure, err := dashboardBool(r.URL.Query(), "ensureYear")
+	if err != nil {
+		writeServiceError(w, r, err)
+		return
+	}
+	if ensure && year > 0 {
+		if err := h.svc.EnsureYear(r.Context(), year); err != nil {
+			h.fail(w, r, err)
+			return
+		}
 	}
 	resp, err := h.svc.Lines(r.Context(), year, retired)
 	h.reply(w, r, resp, err)

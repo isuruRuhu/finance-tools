@@ -135,19 +135,50 @@ func TestRollOverYear_TwoCallersCopyTheOwnersOnce(t *testing.T) {
 	}
 }
 
-// The years list is the years with lines, then the years a roll-over could add up to the current year plus 2.
-func TestBudgetYears_AreDerivedFromTheLines(t *testing.T) {
+// The years list is the years that have lines, nothing more: no year is made up for a casual look.
+func TestBudgetYears_AreTheYearsWithLines(t *testing.T) {
 	inYear(t, 2026)
 	r, tm, _ := newBudgetRepo(t, false)
 	tm.ExpectQuery(re("SELECT DISTINCT budget_year FROM budget_line ORDER BY budget_year")).
 		WillReturnRows(sqlmock.NewRows([]string{"y"}).AddRow(2027))
 	got, err := r.Years(context.Background())
-	if err != nil || len(got) != 2 || got[0].Year != 2027 || got[0].StartDate != "2027-01-01" ||
-		got[0].EndDate != "2027-12-31" || !got[0].IsActive || got[1].Year != 2028 {
+	if err != nil || len(got) != 1 || got[0].Year != 2027 || got[0].StartDate != "2027-01-01" ||
+		got[0].EndDate != "2027-12-31" || !got[0].IsActive {
 		t.Fatalf("years = %+v err = %v", got, err)
 	}
 	tm.ExpectQuery(re("SELECT DISTINCT budget_year FROM budget_line")).WillReturnRows(sqlmock.NewRows([]string{"y"}))
 	if got, err = r.Years(context.Background()); err != nil || len(got) != 0 {
 		t.Fatalf("no lines at all: %+v %v", got, err)
+	}
+}
+
+// Reading the lines of a year writes nothing: a year is only created when asked for (EnsureYear).
+func TestBudgetLines_APlainReadNeverRollsAYearOver(t *testing.T) {
+	r, tm, _ := newBudgetRepo(t, false)
+	tm.ExpectQuery(re("WHERE 1 = 1 AND l.budget_year = ?")).WillReturnRows(sqlmock.NewRows(
+		[]string{"id", "y", "code", "f", "s", "amt", "st", "so", "ub", "ua", "ap"}))
+	if lines, err := r.Lines(context.Background(), 2028, false); err != nil || len(lines) != 0 {
+		t.Fatalf("lines = %+v err = %v", lines, err)
+	}
+	if err := tm.ExpectationsWereMet(); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// EnsureYear is the explicit, bounded copy.
+func TestBudgetEnsureYear_RollsOverOnRequest(t *testing.T) {
+	inYear(t, 2026)
+	r, tm, _ := newBudgetRepo(t, false)
+	tm.ExpectBegin()
+	expectCount(tm, 2028, 0)
+	expectSource(tm, 2028, 2027)
+	tm.ExpectExec(re("INSERT IGNORE INTO budget_line (")).WillReturnResult(sqlmock.NewResult(0, 2))
+	tm.ExpectExec(re("INSERT IGNORE INTO budget_line_holder (")).WillReturnResult(sqlmock.NewResult(0, 1))
+	tm.ExpectCommit()
+	if err := r.EnsureYear(context.Background(), 2028); err != nil {
+		t.Fatal(err)
+	}
+	if err := tm.ExpectationsWereMet(); err != nil {
+		t.Fatal(err)
 	}
 }

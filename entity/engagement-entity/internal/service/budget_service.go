@@ -35,6 +35,7 @@ import (
 type BudgetService interface {
 	Years(ctx context.Context) (domain.BudgetYearsResponse, error)
 	Lines(ctx context.Context, year int, includeRetired bool) (domain.BudgetLinesResponse, error)
+	EnsureYear(ctx context.Context, year int) error
 	CreateLine(ctx context.Context, in domain.BudgetLineCreateRequest) (domain.BudgetLine, error)
 	UpdateLine(ctx context.Context, id int, in domain.BudgetLineUpdateRequest) (domain.BudgetLine, error)
 	RetireLine(ctx context.Context, id int, actor string) error
@@ -125,6 +126,14 @@ func budgetMoney(v float64) (float64, error) {
 
 // budgetNotFound is a 404 for what.
 func budgetNotFound(what string) error { return &apierror.NotFoundError{Msg: what + " not found."} }
+
+// EnsureYear gives a year with no lines the lines of the latest earlier year (see the repository).
+func (s *budgetService) EnsureYear(ctx context.Context, year int) error {
+	if err := budgetReady(); err != nil {
+		return err
+	}
+	return s.repo.EnsureYear(ctx, year)
+}
 
 // Years lists the budget years.
 func (s *budgetService) Years(ctx context.Context) (domain.BudgetYearsResponse, error) {

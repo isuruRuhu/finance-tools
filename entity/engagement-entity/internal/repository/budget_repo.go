@@ -43,6 +43,7 @@ const budgetLedgerTripMax = domain.DashboardCostLinesMax
 // audit_event rows.
 type BudgetRepository interface {
 	Years(ctx context.Context) ([]domain.BudgetYear, error)
+	EnsureYear(ctx context.Context, year int) error
 	// Lines lists the lines of year (0: every year), ordered by sort_order, id.
 	Lines(ctx context.Context, year int, includeRetired bool) ([]domain.BudgetLine, error)
 	Line(ctx context.Context, id int) (domain.BudgetLine, error)
@@ -85,8 +86,7 @@ func budgetIsDuplicate(err error) bool {
 	return errors.As(err, &me) && me.Number == 1062
 }
 
-// Years lists the budget years, ascending: the years that have lines, then the years up to the current UTC year plus
-// BudgetYearMaxAhead that would be rolled over from them when needed (nothing is created here).
+// Years lists the budget years: the years that have lines, ascending.
 func (r *budgetRepo) Years(ctx context.Context) ([]domain.BudgetYear, error) {
 	rows, err := r.travel.QueryContext(ctx, `SELECT DISTINCT budget_year FROM budget_line ORDER BY budget_year`)
 	if err != nil {
@@ -94,24 +94,20 @@ func (r *budgetRepo) Years(ctx context.Context) ([]domain.BudgetYear, error) {
 	}
 	defer rows.Close()
 	out := []domain.BudgetYear{}
-	add := func(y int) {
-		out = append(out, domain.BudgetYear{Year: y, StartDate: fmt.Sprintf("%d-01-01", y), EndDate: fmt.Sprintf("%d-12-31", y),
-			IsActive: true})
-	}
 	for rows.Next() {
 		var y int
 		if err := rows.Scan(&y); err != nil {
 			return nil, fmt.Errorf("budget.Years scan: %w", err)
 		}
-		add(y)
+		out = append(out, domain.BudgetYear{Year: y, StartDate: fmt.Sprintf("%d-01-01", y), EndDate: fmt.Sprintf("%d-12-31", y),
+			IsActive: true})
 	}
-	if err := rows.Err(); err != nil || len(out) == 0 {
-		return out, err
-	}
-	for y := out[len(out)-1].Year + 1; y <= budgetNow().UTC().Year()+BudgetYearMaxAhead; y++ {
-		add(y)
-	}
-	return out, nil
+	return out, rows.Err()
+}
+
+// EnsureYear rolls a year with no lines over from the latest earlier year (within the bounds of rollOverYear).
+func (r *budgetRepo) EnsureYear(ctx context.Context, year int) error {
+	return rollOverYearIn(ctx, r.travel, year)
 }
 
 // budgetLineCols reads approval_required only once v1.2.2 has run.
@@ -192,10 +188,6 @@ func (r *budgetRepo) Lines(ctx context.Context, year int, includeRetired bool) (
 	q := `SELECT ` + budgetLineCols() + ` FROM budget_line AS l WHERE 1 = 1`
 	var args []any
 	if year > 0 {
-		// A year that has no lines yet is rolled over first, so every reader sees the same lines (a read that writes).
-		if err := rollOverYearIn(ctx, r.travel, year); err != nil {
-			return nil, err
-		}
 		q += ` AND l.budget_year = ?`
 		args = append(args, year)
 	}

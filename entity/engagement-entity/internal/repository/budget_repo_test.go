@@ -148,7 +148,6 @@ func TestBudgetUpdateAndRetireLine(t *testing.T) {
 func TestBudgetLines_FilterRetiredAndYear(t *testing.T) {
 	r, tm, _ := newBudgetRepo(t, false)
 	cols := []string{"id", "y", "code", "f", "s", "amt", "st", "so", "ub", "ua", "ap"}
-	expectYearWithLines(tm, 2027)
 	tm.ExpectQuery(re("WHERE 1 = 1 AND l.budget_year = ? AND l.status = ? ORDER BY l.sort_order, l.id")).
 		WithArgs(2027, "Active").
 		WillReturnRows(sqlmock.NewRows(cols).AddRow(7, 2027, "SALES_EU", "Sales", "EU", 75000.0, "Active", 40, nil, nil, 0))

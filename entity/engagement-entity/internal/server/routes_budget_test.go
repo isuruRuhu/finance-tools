@@ -83,9 +83,6 @@ func TestBudgetRoutes_ReadsAndWrites(t *testing.T) {
 		t.Errorf("years: %d %s", rec.Code, rec.Body)
 	}
 
-	tm.ExpectBegin() // the year has lines: nothing is copied
-	tm.ExpectQuery("SELECT COUNT").WillReturnRows(sqlmock.NewRows([]string{"n"}).AddRow(1))
-	tm.ExpectCommit()
 	tm.ExpectQuery("FROM budget_line AS l").WillReturnRows(sqlmock.NewRows(lineCols).
 		AddRow(7, 2027, "SALES_APAC", "Sales", "APAC", 60000.0, "Active", 30, nil, nil, 0))
 	tm.ExpectQuery("FROM budget_line_holder").WillReturnRows(sqlmock.NewRows([]string{"line_id", "email"}).AddRow(7,
