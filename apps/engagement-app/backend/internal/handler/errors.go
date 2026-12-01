@@ -48,6 +48,7 @@ func writeServiceError(w http.ResponseWriter, r *http.Request, err error) {
 		fe  *apierror.ForbiddenError
 		nfe *apierror.NotFoundError
 		ce  *apierror.ConflictError
+		pe  *apierror.PreparingError
 		sue *apierror.ServiceUnavailableError
 		up  *apierror.UpstreamError
 	)
@@ -55,6 +56,8 @@ func writeServiceError(w http.ResponseWriter, r *http.Request, err error) {
 	switch {
 	case errors.As(err, &ve):
 		apierror.WriteJSON(w, http.StatusBadRequest, ve.Msg)
+	case errors.As(err, &pe):
+		apierror.WritePreparing(w, pe.Msg)
 	case errors.As(err, &ue):
 		apierror.WriteJSON(w, http.StatusUnauthorized, ue.Msg)
 	case errors.As(err, &fe):

@@ -23,7 +23,7 @@ import (
 	"strings"
 )
 
-// FxRate is one exchange rate: units of Currency for 1 USD on RateDate; Rate 0 means none.
+// FxRate is one exchange rate: units of Currency for 1 USD on RateDate.
 type FxRate struct {
 	Currency string  `json:"currency"`
 	RateDate string  `json:"rateDate"`
@@ -44,7 +44,8 @@ type fxRateRepo struct{ travel *sql.DB }
 func NewFxRateRepository(travel *sql.DB) FxRateRepository { return &fxRateRepo{travel: travel} }
 
 func (r *fxRateRepo) List(ctx context.Context) ([]FxRate, error) {
-	rows, err := r.travel.QueryContext(ctx, `SELECT currency, DATE_FORMAT(rate_date, '%Y-%m-%d'), rate FROM dashboard_fx_rate`)
+	rows, err := r.travel.QueryContext(ctx,
+		`SELECT currency, DATE_FORMAT(rate_date, '%Y-%m-%d'), rate FROM dashboard_fx_rate`)
 	if err != nil {
 		return nil, fmt.Errorf("fxRate.List: %w", err)
 	}
@@ -71,8 +72,9 @@ func (r *fxRateRepo) Save(ctx context.Context, rates []FxRate) error {
 	for _, f := range rates {
 		args = append(args, f.Currency, f.RateDate, f.Rate)
 	}
-	q := `INSERT IGNORE INTO dashboard_fx_rate (currency, rate_date, rate) VALUES ` +
-		strings.TrimSuffix(strings.Repeat("(?, ?, ?), ", len(rates)), ", ")
+	q := `INSERT INTO dashboard_fx_rate (currency, rate_date, rate) VALUES ` +
+		strings.TrimSuffix(strings.Repeat("(?, ?, ?), ", len(rates)), ", ") +
+		` ON DUPLICATE KEY UPDATE rate = rate`
 	if _, err := r.travel.ExecContext(ctx, q, args...); err != nil {
 		return fmt.Errorf("fxRate.Save: %w", err)
 	}

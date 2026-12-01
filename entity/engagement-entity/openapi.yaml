@@ -2407,7 +2407,7 @@ paths:
       description: Every rate the Engagement App Backend has already got from NetSuite and kept
         (travelapp.dashboard_fx_rate), so a restarted pod does not look them up again and every pod
         converts with the same numbers. Only month-end rates of past months are kept. `rate` is units
-        of the currency for 1 USD; 0 means NetSuite has no rate for that currency on that date.
+        of the currency for 1 USD.
       operationId: dashboardFxRates
       responses:
         '200':
@@ -2416,12 +2416,13 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/DashboardFxRates'
-    put:
+    post:
       tags:
       - Dashboard
       summary: Keep exchange rates for the Travel Costs dashboard
-      description: Keeps the given rates. A rate already kept for a currency and date is left as it
-        is, so a total never moves. At most 500 rates.
+      description: Keeps the given rates (insert if absent, not a replacement). A rate already kept for a
+        currency and date is left as it is, so a total never moves. Each rate must be above 0, and its
+        rateDate the last day of a month before the current month (UTC). At most 500 rates.
       operationId: saveDashboardFxRates
       requestBody:
         required: true
@@ -2806,7 +2807,8 @@ components:
               rate:
                 type: number
                 minimum: 0
-                description: Units of the currency for 1 USD. 0 means NetSuite has no rate.
+                exclusiveMinimum: true
+                description: Units of the currency for 1 USD.
     ErrorResponse:
       type: object
       required:

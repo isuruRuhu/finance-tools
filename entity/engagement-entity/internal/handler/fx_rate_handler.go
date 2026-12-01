@@ -27,17 +27,20 @@ import (
 	"github.com/wso2-open-operations/finance-tools/entity/engagement-entity/internal/repository"
 )
 
-// fxRatesMax is the most rates one PUT may carry.
+// fxRatesMax is the most rates one POST may carry.
 const fxRatesMax = 500
 
 var fxCurrency = regexp.MustCompile(`^[A-Z]{3,8}$`)
 
 // FxRateHandler serves the exchange rates the Travel Costs dashboard keeps.
-type FxRateHandler struct{ repo repository.FxRateRepository }
+type FxRateHandler struct {
+	repo repository.FxRateRepository
+	now  func() time.Time
+}
 
 // NewFxRateHandler constructs a FxRateHandler.
 func NewFxRateHandler(repo repository.FxRateRepository) *FxRateHandler {
-	return &FxRateHandler{repo: repo}
+	return &FxRateHandler{repo: repo, now: time.Now}
 }
 
 type fxRatesBody struct {
@@ -54,7 +57,7 @@ func (h *FxRateHandler) List(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, fxRatesBody{Items: items})
 }
 
-// Save handles PUT /dashboard/fx-rates; a rate already kept is not replaced.
+// Save handles POST /dashboard/fx-rates: keeps month-end rates of past months; a rate already kept is not replaced.
 func (h *FxRateHandler) Save(w http.ResponseWriter, r *http.Request) {
 	var body fxRatesBody
 	if !decodeRequest(w, r, &body) {
@@ -67,9 +70,15 @@ func (h *FxRateHandler) Save(w http.ResponseWriter, r *http.Request) {
 	for i := range body.Items {
 		f := &body.Items[i]
 		f.Currency = strings.ToUpper(strings.TrimSpace(f.Currency))
-		if _, err := time.Parse("2006-01-02", f.RateDate); err != nil || !fxCurrency.MatchString(f.Currency) ||
-			f.Rate < 0 || math.IsNaN(f.Rate) || math.IsInf(f.Rate, 0) {
-			writeServiceError(w, r, &apierror.ValidationError{Msg: "each rate needs a currency code, a rateDate (YYYY-MM-DD) and a rate of 0 or more"})
+		d, err := time.Parse("2006-01-02", f.RateDate)
+		if err != nil || !fxCurrency.MatchString(f.Currency) || !(f.Rate > 0) || math.IsInf(f.Rate, 0) {
+			writeServiceError(w, r, &apierror.ValidationError{
+				Msg: "each rate needs a currency code, a rateDate (YYYY-MM-DD) and a rate above 0"})
+			return
+		}
+		if d.AddDate(0, 0, 1).Day() != 1 || d.Format("2006-01") >= h.now().UTC().Format("2006-01") {
+			writeServiceError(w, r, &apierror.ValidationError{
+				Msg: "rateDate must be the last day of a month before the current month"})
 			return
 		}
 	}

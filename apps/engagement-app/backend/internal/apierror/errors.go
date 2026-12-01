@@ -44,6 +44,11 @@ type ServiceUnavailableError struct{ Msg string }
 
 func (e *ServiceUnavailableError) Error() string { return e.Msg }
 
+// PreparingError signals figures still being prepared (HTTP 503, reason "preparing"); asking again later succeeds.
+type PreparingError struct{ Msg string }
+
+func (e *PreparingError) Error() string { return e.Msg }
+
 // ConflictError signals a concurrent modification prevented the operation (HTTP 409).
 type ConflictError struct{ Msg string }
 
@@ -54,6 +59,17 @@ func WriteJSON(w http.ResponseWriter, status int, msg string) {
 	w.Header().Set("Content-Type", "application/json")
 	w.WriteHeader(status)
 	_ = json.NewEncoder(w).Encode(ErrorResponse{Code: status, Message: msg})
+}
+
+// WritePreparing writes the 503 of a PreparingError: the usual body plus "reason":"preparing" and Retry-After: 5.
+func WritePreparing(w http.ResponseWriter, msg string) {
+	w.Header().Set("Content-Type", "application/json")
+	w.Header().Set("Retry-After", "5")
+	w.WriteHeader(http.StatusServiceUnavailable)
+	_ = json.NewEncoder(w).Encode(struct {
+		ErrorResponse
+		Reason string `json:"reason"`
+	}{ErrorResponse{Code: http.StatusServiceUnavailable, Message: msg}, "preparing"})
 }
 
 // UnauthorizedError signals a missing or invalid caller identity (HTTP 401).

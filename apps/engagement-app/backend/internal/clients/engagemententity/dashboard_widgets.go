@@ -18,7 +18,6 @@ package engagemententity
 
 import (
 	"context"
-	"net/http"
 	"net/url"
 	"strconv"
 	"strings"
@@ -245,7 +244,7 @@ func (c *HTTPClient) DashboardMyVisas(ctx context.Context, email, today string) 
 	return &out, nil
 }
 
-// DashboardFxRate is one kept exchange rate: units of Currency for 1 USD on RateDate; Rate 0 means no rate.
+// DashboardFxRate is one kept exchange rate: units of Currency for 1 USD on RateDate.
 type DashboardFxRate struct {
 	Currency string  `json:"currency"`
 	RateDate string  `json:"rateDate"`
@@ -265,7 +264,7 @@ func (c *HTTPClient) DashboardFxRates(ctx context.Context) ([]DashboardFxRate, e
 	return out.Items, nil
 }
 
-// SaveDashboardFxRates calls PUT /dashboard/fx-rates; a rate already kept is not replaced.
+// SaveDashboardFxRates calls POST /dashboard/fx-rates; a rate already kept is not replaced.
 func (c *HTTPClient) SaveDashboardFxRates(ctx context.Context, rates []DashboardFxRate) error {
-	return c.rest.Do(ctx, http.MethodPut, "/dashboard/fx-rates", dashboardFxRates{Items: rates}, nil)
+	return c.rest.Post(ctx, "/dashboard/fx-rates", dashboardFxRates{Items: rates}, nil)
 }

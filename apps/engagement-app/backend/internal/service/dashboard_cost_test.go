@@ -21,7 +21,6 @@ import (
 	"encoding/csv"
 	"errors"
 	"fmt"
-	"github.com/wso2-open-operations/finance-tools/apps/engagement-app/backend/internal/apierror"
 	"math"
 	"os"
 	"path/filepath"
@@ -30,6 +29,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/wso2-open-operations/finance-tools/apps/engagement-app/backend/internal/apierror"
 	"github.com/wso2-open-operations/finance-tools/apps/engagement-app/backend/internal/clients/engagemententity"
 	"github.com/wso2-open-operations/finance-tools/apps/engagement-app/backend/internal/domain"
 )
@@ -333,7 +333,7 @@ func TestTravelCosts_NoTotalUntilEveryRateHasArrived(t *testing.T) {
 	svc := NewDashboardService(f, nil, rates, dashboardNow).(*dashboardService)
 	svc.rates.budget = 20 * time.Millisecond
 	q := CostQuery{From: "2026-01-01", To: "2026-11-05"}
-	var sue *apierror.ServiceUnavailableError
+	var sue *apierror.PreparingError
 	s, err := svc.TravelCosts(context.Background(), finPerms(39, 41), q)
 	if !errors.As(err, &sue) || s != nil {
 		t.Fatalf("while rates load: %+v, %v; want 503 and no figures", s, err)
@@ -364,9 +364,10 @@ func TestTravelCosts_NoTotalWhenARateLookupFailed(t *testing.T) {
 		entry("INV-2", "invoice", "T2", "2026-10-02", "LKR", 3000),
 	}}}
 	svc := NewDashboardService(f, nil, &fakeRates{err: errors.New("down")}, dashboardNow)
-	var sue *apierror.ServiceUnavailableError
+	var sue *apierror.PreparingError
 	for i := 0; i < 2; i++ {
-		if s, err := svc.TravelCosts(context.Background(), finPerms(39, 41), CostQuery{From: "2026-01-01", To: "2026-11-05"}); !errors.As(err, &sue) {
+		q := CostQuery{From: "2026-01-01", To: "2026-11-05"}
+		if s, err := svc.TravelCosts(context.Background(), finPerms(39, 41), q); !errors.As(err, &sue) {
 			t.Fatalf("ask %d: %+v, %v; want 503 and no figures", i, s, err)
 		}
 	}
@@ -381,7 +382,8 @@ func TestTravelCosts_CurrencyWithNoRateIsListedNotWaitedFor(t *testing.T) {
 	svc := NewDashboardService(f, nil, &fakeRates{rates: map[string]float64{}}, dashboardNow)
 	for i := 0; i < 2; i++ {
 		s := mustSummary(t, svc, finPerms(39, 41), CostQuery{From: "2026-01-01", To: "2026-11-05"})
-		if s.Kpis.Total.Value != 10 || len(s.NotConverted) != 1 || s.NotConverted[0].Currency != "XXX" || s.NotConverted[0].Amount != 500 {
+		nc := s.NotConverted
+		if s.Kpis.Total.Value != 10 || len(nc) != 1 || nc[0].Currency != "XXX" || nc[0].Amount != 500 {
 			t.Fatalf("load %d: total %v notConverted %+v", i, s.Kpis.Total.Value, s.NotConverted)
 		}
 	}
@@ -737,7 +739,8 @@ func TestTravelCosts_IncompleteLastYearGivesNoFigures(t *testing.T) {
 		if strings.HasPrefix(fl.From, "2025") {
 			return &engagemententity.DashboardCostLines{Items: []engagemententity.DashboardCostEntry{entry("INV-p", "invoice", "T1", "2025-10-14", "USD", 100)}, Unavailable: []string{"card"}}
 		}
-		return &engagemententity.DashboardCostLines{Items: []engagemententity.DashboardCostEntry{entry("INV-1", "invoice", "T1", "2026-10-14", "USD", 200)}}
+		inv := entry("INV-1", "invoice", "T1", "2026-10-14", "USD", 200)
+		return &engagemententity.DashboardCostLines{Items: []engagemententity.DashboardCostEntry{inv}}
 	}}
 	svc := NewDashboardService(f, nil, nil, dashboardNow)
 	var sue *apierror.ServiceUnavailableError

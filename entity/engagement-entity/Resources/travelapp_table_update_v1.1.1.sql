@@ -15,7 +15,7 @@
 
 -- Exchange rates the Travel Costs dashboard has got from NetSuite, kept so they are asked for once.
 -- Only month-end rates of past months are stored; delete a row to have it fetched again.
--- rate is units of the currency for 1 USD; 0 means NetSuite has no rate.
+-- rate is units of the currency for 1 USD.
 CREATE TABLE IF NOT EXISTS travelapp.dashboard_fx_rate (
     currency   VARCHAR(8)  NOT NULL,
     rate_date  DATE        NOT NULL,

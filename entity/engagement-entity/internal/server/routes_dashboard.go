@@ -52,7 +52,7 @@ func registerDashboardRoutes(mux *http.ServeMux, d Deps) {
 	// The exchange rates Travel Costs has already got from NetSuite (travelapp).
 	fx := handler.NewFxRateHandler(repository.NewFxRateRepository(d.Pools.Travel))
 	mux.HandleFunc("GET /dashboard/fx-rates", fx.List)
-	mux.HandleFunc("PUT /dashboard/fx-rates", fx.Save)
+	mux.HandleFunc("POST /dashboard/fx-rates", fx.Save)
 	mux.HandleFunc("GET /dashboard/travel-team", h.TravelTeam)
 	mux.HandleFunc("GET /dashboard/manager", h.Manager)
 	mux.HandleFunc("GET /dashboard/account-manager", h.AccountManager)

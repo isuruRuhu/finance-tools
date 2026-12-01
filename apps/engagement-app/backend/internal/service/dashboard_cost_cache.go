@@ -18,9 +18,12 @@ package service
 
 import (
 	"context"
+	"errors"
 	"log/slog"
 	"sync"
 	"time"
+
+	"github.com/wso2-open-operations/finance-tools/apps/engagement-app/backend/internal/apierror"
 )
 
 // Dashboard data is cached in this pod and shared by every caller. What is
@@ -255,6 +258,11 @@ func (c *loadCache[V]) refresh(key string, call *cacheCall[V], gen uint64, load 
 	call.val, call.err = load()
 	c.release()
 	if call.err != nil {
+		var prep *apierror.PreparingError
+		if errors.As(call.err, &prep) {
+			slog.Debug("dashboard cache refresh: rates still loading, serving the previous data")
+			return
+		}
 		slog.Warn("dashboard cache refresh failed, serving the previous data", "err", call.err)
 		return
 	}

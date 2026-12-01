@@ -115,10 +115,14 @@ func (c *costSet) complete() bool {
 }
 
 // errCostPreparing is answered (503) while the figures are not yet complete.
-var errCostPreparing = &apierror.ServiceUnavailableError{Msg: "Travel costs are being prepared. Exchange rates are still loading, which can take a few minutes. This will update by itself."}
+var errCostPreparing = &apierror.PreparingError{
+	Msg: "Travel costs are being prepared. Exchange rates are still loading, which can take a few minutes. " +
+		"This will update by itself."}
 
 // errCostSourceDown is answered (503) when a cost source could not be read and no earlier complete figures are held.
-var errCostSourceDown = &apierror.ServiceUnavailableError{Msg: "Travel costs cannot be shown right now because part of the cost data could not be read. Try again in a minute."}
+var errCostSourceDown = &apierror.ServiceUnavailableError{
+	Msg: "Travel costs cannot be shown right now because part of the cost data could not be read. " +
+		"Try again in a minute."}
 
 // costSetFor returns the complete cost set of a date range, or errCostPreparing / errCostSourceDown.
 func (s *dashboardService) costSetFor(ctx context.Context, from, to string) (*costSet, error) {
@@ -162,7 +166,9 @@ func (s *dashboardService) preparing(key string) bool {
 }
 
 // finishInBackground builds and keeps the cost set once the rates of res are settled; one runs per key.
-func (s *dashboardService) finishInBackground(ctx context.Context, key string, res *engagemententity.DashboardCostLines, gen uint64) {
+func (s *dashboardService) finishInBackground(
+	ctx context.Context, key string, res *engagemententity.DashboardCostLines, gen uint64,
+) {
 	s.prepMu.Lock()
 	if s.prep[key] {
 		s.prepMu.Unlock()
@@ -181,7 +187,8 @@ func (s *dashboardService) finishInBackground(ctx context.Context, key string, r
 		}()
 		start := time.Now()
 		if !s.rates.settle(ctx, s.costPairs(res), costPrepareWithin) {
-			slog.WarnContext(ctx, "travel costs not ready: exchange rates did not all arrive", "range", key, "after", time.Since(start).String())
+			slog.WarnContext(ctx, "travel costs not ready: exchange rates did not all arrive",
+				"range", key, "after", time.Since(start).String())
 			return
 		}
 		set := s.buildCostSet(ctx, res)
@@ -189,7 +196,8 @@ func (s *dashboardService) finishInBackground(ctx context.Context, key string, r
 			return
 		}
 		s.costCache.put(key, set, gen)
-		slog.InfoContext(ctx, "travel costs ready", "range", key, "lines", len(set.lines), "after", time.Since(start).String())
+		slog.InfoContext(ctx, "travel costs ready", "range", key, "lines", len(set.lines),
+			"after", time.Since(start).String())
 	}()
 }
 
@@ -199,7 +207,8 @@ func (s *dashboardService) costPairs(res *engagemententity.DashboardCostLines) [
 	var pairs []ratePair
 	for _, e := range res.Items {
 		if usdNeedsRate(e.OriginalCurrency, e.CCCurrency) {
-			pairs = append(pairs, ratePair{strings.ToUpper(strings.TrimSpace(e.OriginalCurrency)), dashboardRateDate(monthOf(e.Date), today)})
+			cur := strings.ToUpper(strings.TrimSpace(e.OriginalCurrency))
+			pairs = append(pairs, ratePair{cur, dashboardRateDate(monthOf(e.Date), today)})
 		}
 	}
 	return pairs

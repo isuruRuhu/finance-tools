@@ -22,6 +22,7 @@ import (
 	"net/http/httptest"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/wso2-open-operations/finance-tools/entity/engagement-entity/internal/repository"
 )
@@ -34,12 +35,20 @@ func (f *fakeFxRepo) Save(_ context.Context, r []repository.FxRate) error {
 	return nil
 }
 
+// fxHandler is a handler whose clock reads 5 Nov 2026.
+func fxHandler(repo *fakeFxRepo) *FxRateHandler {
+	h := NewFxRateHandler(repo)
+	h.now = func() time.Time { return time.Date(2026, 11, 5, 9, 0, 0, 0, time.UTC) }
+	return h
+}
+
 func TestFxRates_SaveThenList(t *testing.T) {
 	repo := &fakeFxRepo{}
-	h := NewFxRateHandler(repo)
+	h := fxHandler(repo)
 	w := httptest.NewRecorder()
-	h.Save(w, httptest.NewRequest(http.MethodPut, "/dashboard/fx-rates", strings.NewReader(
-		`{"items":[{"currency":" lkr ","rateDate":"2026-10-31","rate":332.663},{"currency":"XXX","rateDate":"2026-10-31","rate":0}]}`)))
+	h.Save(w, httptest.NewRequest(http.MethodPost, "/dashboard/fx-rates", strings.NewReader(
+		`{"items":[{"currency":" lkr ","rateDate":"2026-10-31","rate":332.663},`+
+			`{"currency":"EUR","rateDate":"2026-09-30","rate":0.9}]}`)))
 	if w.Code != http.StatusNoContent {
 		t.Fatalf("save = %d %s", w.Code, w.Body)
 	}
@@ -59,10 +68,14 @@ func TestFxRates_SaveRejectsBadRates(t *testing.T) {
 		`{"items":[{"currency":"LKR","rateDate":"31-10-2026","rate":1}]}`,
 		`{"items":[{"currency":"L","rateDate":"2026-10-31","rate":1}]}`,
 		`{"items":[{"currency":"LKR","rateDate":"2026-10-31","rate":-1}]}`,
+		`{"items":[{"currency":"LKR","rateDate":"2026-10-31","rate":0}]}`,
+		`{"items":[{"currency":"LKR","rateDate":"2026-10-30","rate":1}]}`, // not a month end
+		`{"items":[{"currency":"LKR","rateDate":"2026-11-30","rate":1}]}`, // the current month
+		`{"items":[{"currency":"LKR","rateDate":"2026-12-31","rate":1}]}`, // a later month
 	} {
 		repo := &fakeFxRepo{}
 		w := httptest.NewRecorder()
-		NewFxRateHandler(repo).Save(w, httptest.NewRequest(http.MethodPut, "/dashboard/fx-rates", strings.NewReader(body)))
+		fxHandler(repo).Save(w, httptest.NewRequest(http.MethodPost, "/dashboard/fx-rates", strings.NewReader(body)))
 		if w.Code != http.StatusBadRequest || len(repo.kept) != 0 {
 			t.Errorf("%s: %d, kept %d; want 400 and nothing kept", body, w.Code, len(repo.kept))
 		}

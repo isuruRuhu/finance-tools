@@ -156,6 +156,31 @@ func TestDashboardCache_FailuresAndPartialSetsAreNotKeptLong(t *testing.T) {
 	waitFor(t, func() bool { got, _ := c.get(ctx, "ok", load(second)); return got == second })
 }
 
+// A set stored mid-hour expires at the next hour boundary, so every pod refreshes together.
+func TestDashboardCache_ExpiryIsAlignedToTheClock(t *testing.T) {
+	var mu sync.Mutex
+	clock := time.Date(2026, 11, 5, 9, 30, 0, 0, time.UTC)
+	at := func() time.Time { mu.Lock(); defer mu.Unlock(); return clock }
+	set := func(d time.Duration) { mu.Lock(); clock = clock.Add(d); mu.Unlock() }
+	c := newCostSetCache(4, time.Hour, at)
+	ctx := context.Background()
+	first := &costSet{}
+	_, _ = c.get(ctx, "k", func() (*costSet, error) { return first, nil })
+	set(29 * time.Minute) // 09:59
+	if got, _ := c.get(ctx, "k", func() (*costSet, error) { return &costSet{}, nil }); got != first {
+		t.Fatal("09:59: want the set stored at 09:30")
+	}
+	set(2 * time.Minute) // 10:01
+	second := &costSet{}
+	if got, _ := c.get(ctx, "k", func() (*costSet, error) { return second, nil }); got != first {
+		t.Fatal("10:01: want the old set served while the new one loads")
+	}
+	waitFor(t, func() bool {
+		got, _ := c.get(ctx, "k", func() (*costSet, error) { return second, nil })
+		return got == second
+	})
+}
+
 // waitFor polls cond for up to two seconds.
 func waitFor(t *testing.T, cond func() bool) {
 	t.Helper()

@@ -19,11 +19,12 @@ package service
 import (
 	"context"
 	"errors"
-	"github.com/wso2-open-operations/finance-tools/apps/engagement-app/backend/internal/apierror"
-	"github.com/wso2-open-operations/finance-tools/apps/engagement-app/backend/internal/clients/engagemententity"
 	"sync"
 	"testing"
 	"time"
+
+	"github.com/wso2-open-operations/finance-tools/apps/engagement-app/backend/internal/apierror"
+	"github.com/wso2-open-operations/finance-tools/apps/engagement-app/backend/internal/clients/engagemententity"
 )
 
 func TestDashboardRateDate(t *testing.T) {
@@ -209,7 +210,7 @@ func TestRateSetUSD(t *testing.T) {
 	}
 }
 
-func TestDashboardRates_AnswerWithNoUsableRateIsKeptAsLongAsARate(t *testing.T) {
+func TestDashboardRates_AnswerWithNoUsableRateIsRefusedNotKept(t *testing.T) {
 	f := &fakeRates{rates: map[string]float64{"LKR": 0}}
 	r := newDashboardRates(f, dashboardNow)
 	p := ratePair{"LKR", "2026-10-31"}
@@ -223,8 +224,11 @@ func TestDashboardRates_AnswerWithNoUsableRateIsKeptAsLongAsARate(t *testing.T) 
 	if _, short := r.failed.Get(r.key(p)); short {
 		t.Error("a settled answer must not sit in the 2 minute failure cache")
 	}
-	if _, kept := r.past.Get(r.key(p)); !kept {
-		t.Error("a settled answer must be kept in the rate cache for its normal TTL")
+	if _, kept := r.past.Get(r.key(p)); kept {
+		t.Error("no rate must not sit in the long-lived rate cache")
+	}
+	if _, no := r.refused.Get(r.key(p)); !no {
+		t.Error("no rate must be remembered in the refused cache, so it is asked again later")
 	}
 }
 
@@ -312,15 +316,19 @@ func TestDashboardRates_KeptRatesAreUsedWithoutAskingNetSuite(t *testing.T) {
 	ns := &fakeRates{rates: map[string]float64{"LKR": 999, "EUR": 0.9}}
 	st := &fakeRateStore{kept: []engagemententity.DashboardFxRate{
 		{Currency: "LKR", RateDate: "2026-10-31", Rate: 300},
-		{Currency: "XXX", RateDate: "2026-10-31", Rate: 0},   // NetSuite had no rate: settled, not asked again
+		{Currency: "XXX", RateDate: "2026-10-31", Rate: 0},   // not a usable rate: ignored
 		{Currency: "LKR", RateDate: "2026-11-05", Rate: 111}, // not final (this month): ignored
 	}}
 	r := newDashboardRates(ns, dashboardNow)
 	r.store = st
-	lkr, xxx, eur, today := ratePair{"LKR", "2026-10-31"}, ratePair{"XXX", "2026-10-31"}, ratePair{"EUR", "2026-09-30"}, ratePair{"LKR", "2026-11-05"}
-	got, unsettled := r.resolve(context.Background(), []ratePair{lkr, xxx})
+	lkr, xxx := ratePair{"LKR", "2026-10-31"}, ratePair{"XXX", "2026-10-31"}
+	eur, today := ratePair{"EUR", "2026-09-30"}, ratePair{"LKR", "2026-11-05"}
+	got, unsettled := r.resolve(context.Background(), []ratePair{lkr})
 	if unsettled || got[lkr] != 300 || len(got) != 1 || ns.count() != 0 {
-		t.Fatalf("kept rates: %v unsettled=%v after %d NetSuite calls, want LKR 300 only and no calls", got, unsettled, ns.count())
+		t.Fatalf("kept rates: %v unsettled=%v after %d calls, want LKR 300 only and no calls", got, unsettled, ns.count())
+	}
+	if r.isPending(xxx) != true {
+		t.Error("a stored 0 must be ignored, so XXX is asked again")
 	}
 	// A rate not kept yet is asked once and then kept; this month's is asked but never kept.
 	got, unsettled = r.resolve(context.Background(), []ratePair{eur, today})
@@ -329,7 +337,8 @@ func TestDashboardRates_KeptRatesAreUsedWithoutAskingNetSuite(t *testing.T) {
 	}
 	st.mu.Lock()
 	defer st.mu.Unlock()
-	if len(st.saved) != 1 || st.saved[0] != (engagemententity.DashboardFxRate{Currency: "EUR", RateDate: "2026-09-30", Rate: 0.9}) {
+	wantSaved := engagemententity.DashboardFxRate{Currency: "EUR", RateDate: "2026-09-30", Rate: 0.9}
+	if len(st.saved) != 1 || st.saved[0] != wantSaved {
 		t.Errorf("saved = %+v, want only the past month-end EUR rate", st.saved)
 	}
 	if st.reads != 1 {
@@ -359,4 +368,73 @@ func TestDashboardRates_FreshMonthEndIsNotFinal(t *testing.T) {
 	if !r.final(ratePair{"LKR", "2026-10-31"}) {
 		t.Error("31 Oct must be final on 1 Dec")
 	}
+}
+
+var lkrStored = engagemententity.DashboardFxRate{Currency: "LKR", RateDate: "2026-10-31", Rate: 300}
+
+// After a restart the rate table is warm, and the only pair missing is one the service always refuses.
+func TestDashboardRates_RefusedPairSettlesThroughTheHealthProbe(t *testing.T) {
+	refuse := &apierror.UpstreamError{Service: "currency-convert-service", StatusCode: 500, Msg: "Internal Server Error"}
+	f := &fakeRates{rates: map[string]float64{"LKR": 300}, errFor: map[string]error{"JPY": refuse}}
+	r := newDashboardRates(f, dashboardNow)
+	r.store = &fakeRateStore{kept: []engagemententity.DashboardFxRate{lkrStored}}
+	jpy := ratePair{"JPY", "2026-10-31"}
+	ctx := context.Background()
+	for i := 1; i <= dashboardRateRefusedAfter; i++ {
+		_, unsettled := r.resolve(ctx, []ratePair{jpy})
+		if want := i < dashboardRateRefusedAfter; unsettled != want {
+			t.Fatalf("refusal %d: unsettled = %v, want %v", i, unsettled, want)
+		}
+		r.failed.Delete(r.key(jpy))
+	}
+	if r.isPending(jpy) {
+		t.Error("JPY must be settled with no rate")
+	}
+	if last := f.calls[len(f.calls)-1]; last != "LKR|"+dashboardNow().UTC().Format(dashboardDateLayout) {
+		t.Errorf("last call = %s, want the probe: a stored currency for today", last)
+	}
+}
+
+// If the probe fails too, it is an outage and nothing is settled.
+func TestDashboardRates_FailedProbeSettlesNothing(t *testing.T) {
+	refuse := &apierror.UpstreamError{Service: "currency-convert-service", StatusCode: 500, Msg: "Internal Server Error"}
+	f := &fakeRates{errFor: map[string]error{"JPY": refuse, "LKR": errors.New("dial tcp: timeout")}}
+	r := newDashboardRates(f, dashboardNow)
+	r.store = &fakeRateStore{kept: []engagemententity.DashboardFxRate{lkrStored}}
+	jpy := ratePair{"JPY", "2026-10-31"}
+	for i := 1; i <= dashboardRateRefusedAfter+1; i++ {
+		if _, unsettled := r.resolve(context.Background(), []ratePair{jpy}); !unsettled {
+			t.Fatalf("refusal %d: settled although the probe failed", i)
+		}
+		r.failed.Delete(r.key(jpy))
+		r.probed = time.Time{}
+	}
+}
+
+// A second caller does not wait for a store read that is already running.
+func TestDashboardRates_StoreLoadDoesNotBlockOtherCallers(t *testing.T) {
+	release := make(chan struct{})
+	r := newDashboardRates(&fakeRates{}, dashboardNow)
+	r.store = &blockingRateStore{release: release}
+	go r.loadStored(context.Background())
+	time.Sleep(50 * time.Millisecond)
+	done := make(chan struct{})
+	go func() { r.loadStored(context.Background()); close(done) }()
+	select {
+	case <-done:
+	case <-time.After(2 * time.Second):
+		t.Fatal("a caller waited for the running store read")
+	}
+	close(release)
+}
+
+type blockingRateStore struct{ release chan struct{} }
+
+func (b *blockingRateStore) DashboardFxRates(context.Context) ([]engagemententity.DashboardFxRate, error) {
+	<-b.release
+	return nil, nil
+}
+
+func (b *blockingRateStore) SaveDashboardFxRates(context.Context, []engagemententity.DashboardFxRate) error {
+	return nil
 }
