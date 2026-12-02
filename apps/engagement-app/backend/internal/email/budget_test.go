@@ -112,7 +112,7 @@ func TestBudgetOverApprovalNeededMessage(t *testing.T) {
 	}
 	noAgency(t, m)
 	page := renderMessage(t, m)
-	for _, want := range []string{"Special Approval Needed", "USD 350.10", "Typical Cost of This Trip", "USD 450.10",
+	for _, want := range []string{"Special Approval Needed", "USD 350.10", "Spent So Far", "Typical Cost of This Trip", "USD 450.10",
 		"Awaiting Approval"} {
 		if !strings.Contains(page, want) {
 			t.Errorf("page lacks %q", want)

@@ -240,7 +240,7 @@ func budgetApprovalDetails(t BudgetApprovalTrip) string {
 		detailsSection("Budget",
 			row{"Budget Line", t.Line},
 			row{"Budget", budgetUSD(t.BudgetUSD)},
-			row{"Spent", budgetUSD(t.SpentUSD)},
+			row{"Spent So Far", budgetUSD(t.SpentUSD)},
 			row{"Upcoming Trips (estimate)", budgetUSD(t.UpcomingUSD)},
 			row{"Awaiting Approval (estimate)", budgetUSD(t.AwaitingUSD)},
 			row{"Left", budgetUSD(t.LeftUSD)},
