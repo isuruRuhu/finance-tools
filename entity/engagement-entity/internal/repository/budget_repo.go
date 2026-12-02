@@ -587,7 +587,7 @@ func (r *budgetRepo) Ledger(ctx context.Context, f domain.BudgetLedgerFilter) (d
 		Awaiting: []domain.BudgetLedgerAwaiting{}}
 	rows, err := r.travel.QueryContext(ctx, `SELECT t.job_number, tb.budget_line_id, t.status, `+dashboardTripCountry+`,
 			DATE_FORMAT(t.start_date, '%Y-%m-%d'), DATE_FORMAT(t.end_date, '%Y-%m-%d'),
-			DATE_FORMAT(COALESCE(tb.rate_date, DATE(t.start_date)), '%Y-%m-%d'), `+budgetTripFrom+`
+			DATE_FORMAT(COALESCE(tb.rate_date, DATE(t.start_date)), '%Y-%m-%d')`+budgetTripFrom+`
 		WHERE DATE(t.start_date) BETWEEN ? AND ? AND `+budgetTripCountsSQL+` ORDER BY t.start_date, t.job_number LIMIT ?`,
 		f.From, f.To, budgetLedgerTripMax+1)
 	if err != nil {
