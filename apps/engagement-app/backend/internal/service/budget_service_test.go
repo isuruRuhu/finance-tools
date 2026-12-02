@@ -375,7 +375,7 @@ func TestBudgetPreview(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !pv.InScope || pv.Year != 2027 || pv.Line == nil || pv.Line.LineID != 2 || !pv.ApprovalRequired || pv.NoLine {
+	if !pv.InScope || pv.Year != 2027 || pv.Line == nil || pv.Line.LineID != 2 || len(pv.Line.HolderEmails) != 1 || pv.Line.HolderEmails[0] != "o@wso2.com" || !pv.ApprovalRequired || pv.NoLine {
 		t.Fatalf("preview = %+v", pv)
 	}
 	if pv.TypicalCost.Basis != "country" || pv.TypicalCost.USD == nil || *pv.TypicalCost.USD != 3000 {

@@ -4927,6 +4927,7 @@ components:
           properties:
             lineId: { type: integer }
             name: { type: string }
+            holderEmails: { type: array, items: { type: string } }
             budgetUsd: { type: number }
             spentUsd: { type: number }
             upcomingUsd: { type: number }

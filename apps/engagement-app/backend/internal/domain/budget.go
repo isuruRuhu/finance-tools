@@ -156,10 +156,11 @@ type BudgetLineRef struct {
 
 // BudgetFigures are the money figures of one line. Left may be negative.
 type BudgetFigures struct {
-	LineID    int     `json:"lineId"`
-	Name      string  `json:"name"`
-	BudgetUSD float64 `json:"budgetUsd"`
-	SpentUSD  float64 `json:"spentUsd"`
+	LineID       int      `json:"lineId"`
+	Name         string   `json:"name"`
+	HolderEmails []string `json:"holderEmails"`
+	BudgetUSD    float64  `json:"budgetUsd"`
+	SpentUSD     float64  `json:"spentUsd"`
 	// UpcomingUSD is what approved trips still have to cost: their typical cost less what is processed.
 	UpcomingUSD float64 `json:"upcomingUsd"`
 	LeftUSD     float64 `json:"leftUsd"`

@@ -1201,7 +1201,7 @@ func (s *BudgetService) Preview(ctx context.Context, q BudgetPreviewQuery) (doma
 		}
 	}
 	out.Line = &domain.BudgetFigures{LineID: line.ID, Name: budgetLineName(*line),
-		BudgetUSD: line.AmountUSD, SpentUSD: f.SpentUSD, UpcomingUSD: f.UpcomingUSD, LeftUSD: f.LeftUSD, UsedPercent: f.UsedPercent}
+		HolderEmails: budgetEmails(line.HolderEmails), BudgetUSD: line.AmountUSD, SpentUSD: f.SpentUSD, UpcomingUSD: f.UpcomingUSD, LeftUSD: f.LeftUSD, UsedPercent: f.UsedPercent}
 	out.ApprovalRequired = requiresApproval(ctx, *line)
 	out.Warning = out.TypicalCost.USD != nil && *out.TypicalCost.USD > f.LeftUSD
 	return out, nil
