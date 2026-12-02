@@ -881,8 +881,6 @@ func (s *engagementService) Create(ctx context.Context, p domain.Perms, in domai
 		return domain.EngagementDetail{}, engagementValidation("The address can have at most 300 characters.")
 	}
 
-	// budgetLineCode is accepted and ignored: the allocation type decides the line.
-
 	c := engagemententity.EngagementCreateInput{
 		AllocationTypeID: at.ID, Address: in.Address, StartDate: in.StartDate, EndDate: in.EndDate,
 		EngagementScope: in.EngagementScope, EngagementStatus: domain.EngagementStatusPending, EngagementNature: in.Nature,

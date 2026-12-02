@@ -84,7 +84,7 @@ func BudgetLineNeededMessage(s BudgetSettings, t BudgetLineTrip) Message {
 		App: AppTravel,
 		To:  to,
 		CC:  budgetCC(to, t.Allocator),
-		Subject: subjectFor("Travel Budget Line Needed", "",
+		Subject: subjectFor("Travel Budget Line Needed", t.reference(),
 			joinNonEmpty(" ", t.AllocationType, tripName(t.TravellerName, t.Country))),
 		TemplateID: FinanceTemplate,
 		Content: map[string]string{
@@ -130,7 +130,7 @@ func BudgetLineRequestMessage(s BudgetSettings, r BudgetLineRequest) Message {
 		App:        AppTravel,
 		To:         to,
 		CC:         budgetCC(to, r.RequesterEmail),
-		Subject:    subjectFor("Travel Budget Line Needed", "", r.AllocationType),
+		Subject:    subjectFor("Travel Budget Line Needed", strconv.Itoa(r.AllocationTypeID), r.AllocationType),
 		TemplateID: FinanceTemplate,
 		Content: map[string]string{
 			"title": "Travel Budget Line Needed",
@@ -187,7 +187,9 @@ type BudgetApprovalTrip struct {
 	LeftUSD     *float64
 	TypicalUSD  *float64
 	OverBudget  bool
-	OverByUSD   float64
+	// OverByUSD is 0 when the amount is not known (no typical cost, or incomplete figures). Note says why.
+	OverByUSD float64
+	Note      string
 	// TravellerTeam is the traveller's team from HR, EngagementID and
 	// EngagementName and Customer split what Engagement joins, AllocatedBy is
 	// who allocated.
@@ -243,10 +245,18 @@ func budgetApprovalDetails(t BudgetApprovalTrip) string {
 			row{"Left", budgetUSD(t.LeftUSD)},
 			row{"Typical Cost of This Trip", budgetUSD(t.TypicalUSD)})
 	if t.OverBudget {
-		over := t.OverByUSD
-		out += detailsSection("Over Budget", row{"Note", "This trip would go over by " + budgetUSD(&over) + "."})
+		out += detailsSection("Over Budget", row{"Note", joinNonEmpty(" ", overText(t), t.Note)})
 	}
 	return out
+}
+
+// overText says how far over the line this trip would go, without an amount when it is not known.
+func overText(t BudgetApprovalTrip) string {
+	if t.OverByUSD > 0 {
+		over := t.OverByUSD
+		return "This trip would go over the budget by " + budgetUSD(&over) + "."
+	}
+	return "This trip would go over the budget."
 }
 
 // budgetCC lists the addresses once, leaving out blanks and the To.
@@ -273,11 +283,10 @@ func approvalLink(s BudgetApprovalSettings, t BudgetApprovalTrip) string {
 // approve it. To: the owners. CC: the allocator and the traveller.
 func BudgetApprovalNeededMessage(s BudgetApprovalSettings, t BudgetApprovalTrip) Message {
 	to := append([]string{}, t.Owners...)
-	subject := subjectFor("Travel Budget Approval Needed", "", tripName(t.TravellerName, t.Country))
+	subject := subjectFor("Travel Budget Approval Needed", t.reference(), tripName(t.TravellerName, t.Country))
 	desc := "This allocation needs your approval against the " + t.Line + " budget line. Any one owner of the line can approve or reject it. The travel request is created after the budget is approved."
 	if t.OverBudget {
-		over := t.OverByUSD
-		desc += " This trip would go over by " + budgetUSD(&over) + "."
+		desc += " " + overText(t)
 	}
 	return Message{
 		App:        AppTravel,
@@ -305,14 +314,13 @@ func BudgetApprovalNeededMessage(s BudgetApprovalSettings, t BudgetApprovalTrip)
 // To: the leadership approvers. CC: the line owners, the allocator, the traveller.
 func BudgetOverApprovalNeededMessage(s BudgetApprovalSettings, t BudgetApprovalTrip) Message {
 	to := append([]string{}, t.Leadership...)
-	over := t.OverByUSD
-	desc := "An owner of the " + t.Line + " budget line approved this allocation, but it would take the line over its budget by " + budgetUSD(&over) +
-		". Any one special approver can approve or reject it. The travel request is created after the budget is approved."
+	desc := "An owner of the " + t.Line + " budget line approved this allocation. " + overText(t) +
+		" Any one special approver can approve or reject it. The travel request is created after the budget is approved."
 	return Message{
 		App:        AppTravel,
 		To:         to,
 		CC:         budgetCC(to, append(append([]string{}, t.Owners...), t.Allocator, t.TravellerEmail)...),
-		Subject:    subjectFor("Travel Budget Special Approval", "", tripName(t.TravellerName, t.Country)),
+		Subject:    subjectFor("Travel Budget Special Approval", t.reference(), tripName(t.TravellerName, t.Country)),
 		TemplateID: FinanceTemplate,
 		Content: map[string]string{
 			"title":         "Travel Budget Special Approval",

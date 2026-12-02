@@ -369,7 +369,7 @@ func TestBudgetPreview(t *testing.T) {
 	}
 	f.lines[1].HolderEmails, f.lines[1].ApprovalRequired, f.lines[1].AmountUSD = []string{"o@wso2.com"}, true, 2000 // SALES_APAC, the line of type 12
 	svc := newBudgetSvc(f, &budgetRates{rate: 300}, &allocFakeSender{}, time.Minute)
-	q := BudgetPreviewQuery{EngagementID: "E07201", TravellerEmail: "jane@wso2.com", StartDate: "2027-02-01",
+	q := BudgetPreviewQuery{EngagementID: "E07201", StartDate: "2027-02-01",
 		EndDate: "2027-02-05", Country: "Germany"}
 	pv, err := svc.Preview(context.Background(), q)
 	if err != nil {
@@ -432,7 +432,7 @@ func TestBudgetPreview_CreatesAYearOnlyWhenATripNeedsIt(t *testing.T) {
 	f := summaryFake()
 	svc := newBudgetSvc(f, &budgetRates{rate: 300}, &allocFakeSender{}, time.Minute)
 	svc.now = func() time.Time { return time.Date(2026, 12, 1, 0, 0, 0, 0, time.UTC) }
-	q := BudgetPreviewQuery{EngagementID: "E07201", TravellerEmail: "jane@wso2.com", StartDate: "2027-02-01",
+	q := BudgetPreviewQuery{EngagementID: "E07201", StartDate: "2027-02-01",
 		EndDate: "2027-02-05", Country: "Germany"}
 	if pv, err := svc.Preview(ctx, q); err != nil || !pv.InScope || f.calls["EnsureBudgetYear"] != 0 {
 		t.Fatalf("a year that has lines: %+v %v calls %d", pv, err, f.calls["EnsureBudgetYear"])

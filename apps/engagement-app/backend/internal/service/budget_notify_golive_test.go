@@ -185,7 +185,7 @@ func TestEntityState_AMismatchIsSeenAndTheScreensSayNotActive(t *testing.T) {
 			f.bf.reconciles, f.bs.EntityNotApplying())
 	}
 	pv, err := f.bs.Preview(ctx,
-		BudgetPreviewQuery{EngagementID: "E07201", TravellerEmail: "jane@wso2.com", StartDate: "2027-02-01",
+		BudgetPreviewQuery{EngagementID: "E07201", StartDate: "2027-02-01",
 			EndDate: "2027-02-05"})
 	if err != nil || !pv.NotActive {
 		t.Errorf("preview = %+v err = %v", pv, err)
@@ -385,7 +385,7 @@ func TestGoLive_PreviewSummaryAndApprovalsCarryTheInstant(t *testing.T) {
 			t.Errorf("%s approvals: %+v %v", c.now, pg, err)
 		}
 		pv, err := bs.Preview(ctx,
-			BudgetPreviewQuery{EngagementID: "E07201", TravellerEmail: "jane@wso2.com", StartDate: "2027-02-01",
+			BudgetPreviewQuery{EngagementID: "E07201", StartDate: "2027-02-01",
 				EndDate: "2027-02-05"})
 		if err != nil || pv.NotActive || pv.Enforcing != c.want || pv.EffectiveFrom == nil {
 			t.Errorf("%s preview: notActive=%v enforcing=%v from=%v err=%v", c.now, pv.NotActive, pv.Enforcing,

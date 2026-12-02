@@ -18,7 +18,6 @@ package service
 
 import (
 	"context"
-	"fmt"
 	"log/slog"
 	"strings"
 
@@ -316,7 +315,7 @@ func (s *settingsService) UpdateAllocationType(ctx context.Context, p domain.Per
 	if change {
 		if err := s.typeLines.SaveTypeLine(ctx, p, id, code); err != nil {
 			if before == nil {
-				return domain.ReferenceAllocationType{}, errTypeSavedLineNot(err)
+				return domain.ReferenceAllocationType{}, errTypeSavedLineNot(ctx, id, err)
 			}
 			prev := settingsTypeFields(p, domain.SettingsAllocationTypeInput{EngagementTypeID: before.EngagementTypeID,
 				AllocationTypeName: before.AllocationTypeName, DefaultEngagementCode: engagementVal(before.DefaultEngagementCode),
@@ -325,7 +324,7 @@ func (s *settingsService) UpdateAllocationType(ctx context.Context, p domain.Per
 			if _, rerr := s.entity.SettingsUpdateAllocationType(ctx, id, prev); rerr != nil {
 				slog.ErrorContext(ctx, "allocation type changed and not restored after its budget line failed", "type", id, "err", rerr)
 				s.refs.Invalidate()
-				return domain.ReferenceAllocationType{}, errTypeSavedLineNot(err)
+				return domain.ReferenceAllocationType{}, errTypeSavedLineNot(ctx, id, err)
 			}
 			s.refs.Invalidate()
 			return domain.ReferenceAllocationType{}, err
@@ -334,9 +333,11 @@ func (s *settingsService) UpdateAllocationType(ctx context.Context, p domain.Per
 	return refAllocationType(t), nil
 }
 
-// errTypeSavedLineNot is the error when the type's changes stayed but its budget line was not saved.
-func errTypeSavedLineNot(err error) error {
-	return fmt.Errorf("the allocation type was saved but its budget line was not, set the line again: %w", err)
+// errTypeSavedLineNot is the error when the type's changes stayed but its budget line was not saved. The cause is
+// logged, the admin is told what happened.
+func errTypeSavedLineNot(ctx context.Context, id int, cause error) error {
+	slog.ErrorContext(ctx, "allocation type saved but its budget line was not", "type", id, "err", cause)
+	return &apierror.ConflictError{Msg: "The allocation type was saved but its budget line was not. Set the line again."}
 }
 
 func (s *settingsService) DeleteAllocationType(ctx context.Context, p domain.Perms, id int) error {

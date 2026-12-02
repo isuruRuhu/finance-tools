@@ -194,24 +194,30 @@ func (s *BudgetService) RequestLine(ctx context.Context, p domain.Perms, in doma
 	if len(to) == 0 {
 		return none, &apierror.ServiceUnavailableError{Msg: "There is nobody set to receive this request."}
 	}
+	// The slot is taken before sending, so two requests at once send one email, and freed if the send fails.
+	now := s.now()
 	s.askedMu.Lock()
 	last, asked := s.lineAsked[typ.ID]
-	s.askedMu.Unlock()
-	if asked && s.now().Sub(last) < budgetLineAskEvery {
+	if asked && now.Sub(last) < budgetLineAskEvery {
+		s.askedMu.Unlock()
 		return domain.BudgetLineRequestResult{Message: "The Travel Team was already informed about this allocation type."}, nil
 	}
+	if s.lineAsked == nil {
+		s.lineAsked = map[int]time.Time{}
+	}
+	s.lineAsked[typ.ID] = now
+	s.askedMu.Unlock()
 	if s.people != nil {
 		req.RequesterName = engagementVal(s.people.get(ctx, p.Email).Name)
 	}
 	if err := s.mail.Send(ctx, email.BudgetLineRequestMessage(email.BudgetSettings{Recipients: to, AppBaseURL: s.opts.AppBaseURL}, req)); err != nil {
 		slog.ErrorContext(ctx, "budget line request not sent", "allocationType", typ.ID, "errType", fmt.Sprintf("%T", err))
+		s.askedMu.Lock()
+		if s.lineAsked[typ.ID].Equal(now) {
+			delete(s.lineAsked, typ.ID)
+		}
+		s.askedMu.Unlock()
 		return none, err
 	}
-	s.askedMu.Lock()
-	if s.lineAsked == nil {
-		s.lineAsked = map[int]time.Time{}
-	}
-	s.lineAsked[typ.ID] = s.now()
-	s.askedMu.Unlock()
 	return domain.BudgetLineRequestResult{Sent: true}, nil
 }

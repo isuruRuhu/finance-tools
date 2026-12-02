@@ -456,8 +456,7 @@ func (s *BudgetService) domainLine(ctx context.Context, l engagemententity.Budge
 	return domain.BudgetLine{ID: l.ID, Year: l.Year, Code: l.Code, FunctionName: l.FunctionName,
 		SubFunction: l.SubFunction,
 		Name:        budgetLineName(l), HolderEmails: budgetEmails(l.HolderEmails), AmountUSD: l.AmountUSD,
-		ApprovalRequired: requiresApproval(ctx,
-			l), Status: l.Status, SortOrder: l.SortOrder, UpdatedBy: l.UpdatedBy, UpdatedAt: l.UpdatedAt}
+		ApprovalRequired: requiresApproval(l), Status: l.Status, SortOrder: l.SortOrder, UpdatedBy: l.UpdatedBy, UpdatedAt: l.UpdatedAt}
 }
 
 // budgetEmails is never nil, so JSON carries [] and not null.
@@ -557,24 +556,34 @@ func budgetHolders(in *[]string) (*[]string, error) {
 	if in == nil {
 		return nil, nil
 	}
+	out, err := budgetEmailList(*in, 10, "Every budget holder must have a valid email address.",
+		"A budget line can have at most 10 holders.")
+	if err != nil {
+		return nil, err
+	}
+	return &out, nil
+}
+
+// budgetEmailList trims, lower-cases, de-duplicates, validates and sorts a list of addresses.
+func budgetEmailList(in []string, max int, invalidMsg, tooManyMsg string) ([]string, error) {
 	seen := map[string]bool{}
 	out := []string{}
-	for _, raw := range *in {
+	for _, raw := range in {
 		e := strings.ToLower(strings.TrimSpace(raw))
 		if e == "" || seen[e] {
 			continue
 		}
 		if a, err := mail.ParseAddress(e); err != nil || a.Address != e || len(e) > 255 {
-			return nil, budgetBad("Every budget holder must have a valid email address.")
+			return nil, budgetBad(invalidMsg)
 		}
 		seen[e] = true
 		out = append(out, e)
 	}
-	if len(out) > 10 {
-		return nil, budgetBad("A budget line can have at most 10 holders.")
+	if len(out) > max {
+		return nil, budgetBad(tooManyMsg)
 	}
 	sort.Strings(out)
-	return &out, nil
+	return out, nil
 }
 
 // CreateLine validates and creates a budget line (super admins of both apps only).
@@ -634,7 +643,7 @@ func (s *BudgetService) UpdateLine(ctx context.Context, p domain.Perms, id int,
 			cur = l
 		}
 	}
-	owners, required := len(cur.HolderEmails), requiresApproval(ctx, cur)
+	owners, required := len(cur.HolderEmails), requiresApproval(cur)
 	if holders != nil {
 		owners = len(*holders)
 	}
@@ -1051,8 +1060,7 @@ func (s *BudgetService) buildSummaryWith(ctx context.Context, y engagemententity
 		}
 		spent, committed := dashboardRound(a.spent), dashboardRound(a.committed)
 		out.Lines = append(out.Lines, domain.BudgetSummaryLine{LineID: l.ID, Code: l.Code, FunctionName: l.FunctionName,
-			Name: l.SubFunction, HolderEmails: budgetEmails(l.HolderEmails), ApprovalRequired: requiresApproval(ctx,
-				l), Status: l.Status, BudgetUSD: l.AmountUSD, SpentUSD: spent,
+			Name: l.SubFunction, HolderEmails: budgetEmails(l.HolderEmails), ApprovalRequired: requiresApproval(l), Status: l.Status, BudgetUSD: l.AmountUSD, SpentUSD: spent,
 			UpcomingUSD: committed, AwaitingApprovalUSD: dashboardRound(a.awaitingUSD), AwaitingApprovalCount: a.awaiting,
 			LeftUSD: dashboardRound(l.AmountUSD - spent - committed), UsedPercent: budgetPercent(spent, committed, l.AmountUSD),
 			Trips: a.trips, OpenTripsWithoutCost: a.open, UnconvertedCount: a.unconverted,

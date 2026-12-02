@@ -36,7 +36,7 @@ func TestBudgetLineNeededMessage(t *testing.T) {
 	m := BudgetLineNeededMessage(s, lineTrip())
 	if m.App != AppTravel || m.TemplateID != FinanceTemplate || m.NotificationType != "travelBudgetLineNeeded" || m.ReferenceID != "A1" ||
 		strings.Join(m.To, ",") != "owner@example.com,alloc@example.com" || len(m.CC) != 0 ||
-		m.Subject != "[Engagement App] Travel Budget Line Needed: Pre-Sale Engagement Jane <Doe> to Sri Lanka" ||
+		m.Subject != "[Engagement App] Travel Budget Line Needed: A1 Pre-Sale Engagement Jane <Doe> to Sri Lanka" ||
 		m.Content["action_label"] != "Set Budget Line" ||
 		m.Content["action_link"] != "https://one.wso2.com/finance/engagement-app/settings/allocation-types?allocation=A1" {
 		t.Errorf("message = %+v", m)
@@ -82,7 +82,7 @@ func TestBudgetApprovalNeededMessage(t *testing.T) {
 	if m.NotificationType != BudgetApprovalNeeded || m.TemplateID != FinanceTemplate ||
 		strings.Join(m.To, ",") != "o1@example.com,o2@example.com" ||
 		strings.Join(m.CC, ",") != "alloc@example.com,jane@example.com" ||
-		m.Subject != "[Engagement App] Travel Budget Approval Needed: Jane <Doe> to Sri Lanka" ||
+		m.Subject != "[Engagement App] Travel Budget Approval Needed: TRV-2027-01-0042 Jane <Doe> to Sri Lanka" ||
 		m.Content["action_link"] != "https://one.wso2.com/finance/engagement-app/approvals/travel-budgets?allocation=A1" {
 		t.Errorf("message = %+v", m)
 	}
@@ -178,5 +178,18 @@ func TestBudgetDecisionMessage_IsAddressedToTheAllocator(t *testing.T) {
 	if ap := BudgetDecisionMessage(s, approvalTrip(), true); strings.Join(ap.To, ",") != "alloc@example.com" ||
 		ap.Content["action_label"] != "View Travel Request" || ap.Content["title"] != "Travel Budget Approved" {
 		t.Errorf("approved: %+v", ap)
+	}
+}
+
+// Without a known amount the overrun is stated without one, with the note.
+func TestOverTextWithoutAmount(t *testing.T) {
+	tr := approvalTrip()
+	tr.OverByUSD, tr.Note = 0, "Some costs could not be converted to USD."
+	m := BudgetOverApprovalNeededMessage(BudgetApprovalSettings{}, tr)
+	if d := m.Content["description"]; !strings.Contains(d, "This trip would go over the budget.") || strings.Contains(d, "USD 0.00") {
+		t.Errorf("description = %q", d)
+	}
+	if !strings.Contains(m.Content["details_html"], "could not be converted") {
+		t.Error("the note is missing from the details")
 	}
 }

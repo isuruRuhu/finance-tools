@@ -316,8 +316,8 @@ func (s *BudgetService) breakdownFrom(ctx context.Context, sum *domain.BudgetSum
 		note := "Some costs could not be converted to USD, so the figures may be too low. Treated as over budget."
 		b.IncompleteFigures, b.OverBudget, b.Note = true, true, &note
 	}
-	if b.OverBudget && b.TypicalCostUSD != nil {
-		b.OverByUSD = *b.TypicalCostUSD
+	if b.OverBudget && b.TypicalCostUSD != nil && !b.IncompleteFigures {
+		b.OverByUSD = *b.TypicalCostUSD - b.LeftUSD
 	}
 	return b, nil
 }
@@ -367,58 +367,59 @@ func (s *BudgetService) sendMailSync(mctx context.Context, kind string, t email.
 			return nil
 		}
 	}
-	{
-		if bd == nil && t.Year > 0 && kind != email.BudgetRejected { // a rejection shows no figures and is never held for them
-			country := t.Country
-			if lineID := s.lineIDOf(mctx, t.Year, t.Line); lineID > 0 {
-				var berr error
-				if bd, berr = s.breakdown(mctx, t.Year, lineID, &country); berr != nil {
-					// An approval email is not sent without its figures: the failed send is released and the sweep tries
-					// again (figures that cannot be read also stop approvals, so nobody could act on it meanwhile).
-					slog.WarnContext(mctx, "budget email not sent: its figures could not be read", "allocation", t.AllocationID, "err", berr)
-					return berr
-				}
+	if bd == nil && t.Year > 0 && kind != email.BudgetRejected { // a rejection shows no figures and is never held for them
+		country := t.Country
+		if lineID := s.lineIDOf(mctx, t.Year, t.Line); lineID > 0 {
+			var berr error
+			if bd, berr = s.breakdown(mctx, t.Year, lineID, &country); berr != nil {
+				// An approval email is not sent without its figures: the failed send is released and the sweep tries
+				// again (figures that cannot be read also stop approvals, so nobody could act on it meanwhile).
+				slog.WarnContext(mctx, "budget email not sent: its figures could not be read", "allocation", t.AllocationID, "err", berr)
+				return berr
 			}
 		}
-		if bd != nil {
-			t.BudgetUSD, t.SpentUSD, t.UpcomingUSD, t.AwaitingUSD, t.LeftUSD, t.TypicalUSD = &bd.LineBudgetUSD, &bd.SpentUSD,
-				&bd.UpcomingUSD, &bd.AwaitingApprovalUSD, &bd.LeftUSD, bd.TypicalCostUSD
-			t.OverBudget, t.OverByUSD = bd.OverBudget, bd.OverByUSD
+	}
+	if bd != nil {
+		t.BudgetUSD, t.SpentUSD, t.UpcomingUSD, t.AwaitingUSD, t.LeftUSD, t.TypicalUSD = &bd.LineBudgetUSD, &bd.SpentUSD,
+			&bd.UpcomingUSD, &bd.AwaitingApprovalUSD, &bd.LeftUSD, bd.TypicalCostUSD
+		t.OverBudget, t.OverByUSD = bd.OverBudget, bd.OverByUSD
+		if bd.Note != nil {
+			t.Note = *bd.Note
 		}
-		if s.people != nil && t.TravellerName == "" {
-			t.TravellerName = engagementVal(s.people.get(mctx, t.TravellerEmail).Name)
+	}
+	if s.people != nil && t.TravellerName == "" {
+		t.TravellerName = engagementVal(s.people.get(mctx, t.TravellerEmail).Name)
+	}
+	if t.TravellerTeam == "" {
+		t.TravellerTeam = s.teamOf(mctx, t.TravellerEmail)
+	}
+	if t.EngagementID != "" && t.EngagementName == "" {
+		if eng, err := s.entity.AllocationEngagement(mctx, t.EngagementID); err == nil {
+			t.EngagementName = allocStr(eng.Title)
 		}
-		if t.TravellerTeam == "" {
-			t.TravellerTeam = s.teamOf(mctx, t.TravellerEmail)
-		}
-		if t.EngagementID != "" && t.EngagementName == "" {
-			if eng, err := s.entity.AllocationEngagement(mctx, t.EngagementID); err == nil {
-				t.EngagementName = allocStr(eng.Title)
-			}
-		}
-		if s.people != nil && t.AllocatedBy == "" && t.Allocator != "" {
-			t.AllocatedBy = s.nameOrEmail(mctx, t.Allocator)
-		}
-		if s.people != nil && t.Allocator != "" {
-			t.AllocatorName = engagementVal(s.people.get(mctx, t.Allocator).Name)
-		}
-		set := email.BudgetApprovalSettings{AppBaseURL: s.opts.AppBaseURL, TravelGroup: s.opts.TravelGroup,
-			AllocationsGroup: s.opts.AllocationsGroup}
-		var m email.Message
-		switch kind {
-		case email.BudgetApprovalNeeded:
-			m = email.BudgetApprovalNeededMessage(set, t)
-		case email.BudgetOverApprovalNeeded:
-			m = email.BudgetOverApprovalNeededMessage(set, t)
-		default:
-			m = email.BudgetDecisionMessage(set, t, kind == email.BudgetApproved)
-		}
-		if err := s.mail.Send(mctx, m); err != nil {
-			// The SMTP error may carry an address: log the kind and the allocation only.
-			slog.ErrorContext(mctx, "budget email not sent", "allocation", t.AllocationID, "kind", kind, "errType",
-				fmt.Sprintf("%T", err))
-			return err
-		}
+	}
+	if s.people != nil && t.AllocatedBy == "" && t.Allocator != "" {
+		t.AllocatedBy = s.nameOrEmail(mctx, t.Allocator)
+	}
+	if s.people != nil && t.Allocator != "" {
+		t.AllocatorName = engagementVal(s.people.get(mctx, t.Allocator).Name)
+	}
+	set := email.BudgetApprovalSettings{AppBaseURL: s.opts.AppBaseURL, TravelGroup: s.opts.TravelGroup,
+		AllocationsGroup: s.opts.AllocationsGroup}
+	var m email.Message
+	switch kind {
+	case email.BudgetApprovalNeeded:
+		m = email.BudgetApprovalNeededMessage(set, t)
+	case email.BudgetOverApprovalNeeded:
+		m = email.BudgetOverApprovalNeededMessage(set, t)
+	default:
+		m = email.BudgetDecisionMessage(set, t, kind == email.BudgetApproved)
+	}
+	if err := s.mail.Send(mctx, m); err != nil {
+		// The SMTP error may carry an address: log the kind and the allocation only.
+		slog.ErrorContext(mctx, "budget email not sent", "allocation", t.AllocationID, "kind", kind, "errType",
+			fmt.Sprintf("%T", err))
+		return err
 	}
 	return nil
 }
@@ -477,6 +478,11 @@ func (s *BudgetService) SaveLeadershipApprovers(ctx context.Context, p domain.Pe
 	if !budgetAdmin(p) {
 		return nil, engagementForbidden()
 	}
+	emails, err := budgetEmailList(emails, budgetLeadershipMax, "Every special approver must have a valid email address.",
+		fmt.Sprintf("There can be at most %d special approvers.", budgetLeadershipMax))
+	if err != nil {
+		return nil, err
+	}
 	out, err := s.entity.SaveLeadershipApprovers(ctx, emails, p.Email)
 	if err != nil {
 		return nil, err
@@ -505,7 +511,7 @@ func (s *BudgetService) lineOfRecord(ctx context.Context,
 	return nil, nil
 }
 
-// view is the budget of an allocation for the response of a decision.
+// viewOfRecord is the budget of an allocation for the response of a decision.
 func (s *BudgetService) viewOfRecord(ctx context.Context,
 	rec engagemententity.AllocationBudget) domain.AllocationBudgetView {
 	return s.viewOfRecordWith(ctx, rec, nil)
@@ -1092,10 +1098,9 @@ func (s *BudgetService) Approvals(ctx context.Context, p domain.Perms, decided b
 
 // BudgetPreviewQuery is GET /budgets/preview.
 type BudgetPreviewQuery struct {
-	EngagementID   string
-	TravellerEmail string
-	StartDate      string
-	EndDate        string
+	EngagementID string
+	StartDate    string
+	EndDate      string
 	// Country and AllocationTypeID default to the engagement's.
 	Country          string
 	AllocationTypeID int
@@ -1106,8 +1111,8 @@ type BudgetPreviewQuery struct {
 // be chosen: the line is read-only.
 func (s *BudgetService) Preview(ctx context.Context, q BudgetPreviewQuery) (domain.BudgetPreview, error) {
 	none := domain.BudgetPreview{}
-	if strings.TrimSpace(q.EngagementID) == "" || strings.TrimSpace(q.TravellerEmail) == "" {
-		return none, budgetBad("engagementId and travellerEmail are required.")
+	if strings.TrimSpace(q.EngagementID) == "" {
+		return none, budgetBad("engagementId is required.")
 	}
 	start, okS := allocParseDate(q.StartDate)
 	end, okE := allocParseDate(q.EndDate)
@@ -1186,7 +1191,7 @@ func (s *BudgetService) Preview(ctx context.Context, q BudgetPreviewQuery) (doma
 	}
 	out.Line = &domain.BudgetFigures{LineID: line.ID, Name: budgetLineName(*line),
 		HolderEmails: budgetEmails(line.HolderEmails), BudgetUSD: line.AmountUSD, SpentUSD: f.SpentUSD, UpcomingUSD: f.UpcomingUSD, LeftUSD: f.LeftUSD, UsedPercent: f.UsedPercent}
-	out.ApprovalRequired = requiresApproval(ctx, *line)
+	out.ApprovalRequired = requiresApproval(*line)
 	if out.ApprovalRequired {
 		bd, err := s.breakdownFrom(ctx, sum, y, line.ID, &country)
 		out.NeedsSpecialApproval = err == nil && bd.OverBudget

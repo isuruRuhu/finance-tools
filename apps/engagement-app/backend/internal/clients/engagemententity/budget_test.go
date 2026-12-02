@@ -103,8 +103,6 @@ func TestBudgetClient(t *testing.T) {
 	}
 }
 
-// The travelBudget of an allocation write is left out unless set, so the
-// payload of an app with budgets off is what it always was.
 // The backend sends the entity nothing budget related: the entity decides from its database.
 func TestAllocationWritesCarryNoBudgetFields(t *testing.T) {
 	for _, v := range []any{AllocationBulkRequest{}, AllocationUpdateRequest{}} {

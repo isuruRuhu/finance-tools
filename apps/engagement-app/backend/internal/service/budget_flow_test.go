@@ -265,6 +265,8 @@ func TestFlow_LeadershipOnlyWhenNothingIsLeft(t *testing.T) {
 		}
 		if bd := f.bf.alDecided[0].Breakdown; bd.TypicalCostUSD == nil {
 			t.Errorf("%s: the breakdown still shows the typical cost: %+v", name, bd)
+		} else if bd.OverBudget && bd.OverByUSD != *bd.TypicalCostUSD-bd.LeftUSD {
+			t.Errorf("%s: over by %v, want the typical cost minus what is left", name, bd.OverByUSD)
 		}
 	}
 }
@@ -522,6 +524,14 @@ func TestFlow_LeadershipApproversAreMaintainedBySuperAdmins(t *testing.T) {
 	if err != nil || len(got) != 1 || !f.bs.IsLeader(ctx, "L@wso2.com") || f.bs.IsLeader(ctx, "x@wso2.com") {
 		t.Errorf("got %v %v", got, err)
 	}
+	// Cleaned like line holders: trimmed, lower-cased, once each, and checked.
+	if _, err := f.bs.SaveLeadershipApprovers(ctx, budgetAdminPerms(), []string{" B@wso2.com", "a@wso2.com", "b@wso2.com"}); err != nil ||
+		strings.Join(f.bf.leaders, ",") != "a@wso2.com,b@wso2.com" {
+		t.Errorf("saved %v %v", f.bf.leaders, err)
+	}
+	if _, err := f.bs.SaveLeadershipApprovers(ctx, budgetAdminPerms(), []string{"not an email"}); err == nil {
+		t.Error("an invalid address was accepted")
+	}
 }
 
 // The approvals list: owners see the owner stage of their lines with the
@@ -639,6 +649,7 @@ type settingsFake struct {
 	created, updated, deleted int
 	types                     []engagemententity.AllocationType
 	lastFields                engagemententity.SettingsAllocationTypeFields
+	failUpdate                int // the update with this number fails, 0 never
 }
 
 func (f *settingsFake) SettingsDeleteAllocationType(context.Context, int, string) error {
@@ -655,6 +666,9 @@ func (f *settingsFake) SettingsCreateAllocationType(context.Context,
 func (f *settingsFake) SettingsUpdateAllocationType(_ context.Context, id int,
 	in engagemententity.SettingsAllocationTypeFields) (engagemententity.AllocationType, error) {
 	f.updated++
+	if f.updated == f.failUpdate {
+		return engagemententity.AllocationType{}, errors.New("entity down")
+	}
 	f.lastFields = in
 	return engagemententity.AllocationType{ID: id}, nil
 }

@@ -2684,7 +2684,6 @@ paths:
       x-privileges: { allocations: [6, 16, 20, 21, 32, 33] }
       parameters:
         - { name: engagementId, in: query, required: true, schema: { type: string } }
-        - { name: travellerEmail, in: query, required: true, schema: { type: string } }
         - { name: startDate, in: query, required: true, schema: { type: string, format: date } }
         - { name: endDate, in: query, required: true, schema: { type: string, format: date } }
         - { name: country, in: query, schema: { type: string }, description: "Default: the engagement's country." }
@@ -2915,7 +2914,7 @@ paths:
         '404': { $ref: '#/components/responses/NotFound' }
         '409': { description: 'The allocation is not waiting for a budget decision (decided already, rejected, withdrawn), it changed after the approver was asked (the row was started again and the owners are asked once more), budgets are not active (switched off, or the tables missing), or the stateKey sent is not the row''s current one ("This allocation changed. Review it again.").' }
         '503':
-          description: 'Retryable, nothing changed: exchange rates are still being fetched or the cost ledger is too large to read in full, so the figures are not complete. The body is the usual error with reason "preparing" and the response carries Retry-After. A rejection never depends on the figures and is not refused for this.'
+          description: 'Nothing changed. With reason "preparing" the figures are not complete yet (exchange rates are still being fetched, or the cost ledger is too large to read in full), and the response carries Retry-After. A dependency failure returns a plain 503 with no reason and no Retry-After, so read reason before using Retry-After. A rejection never depends on the figures and is not refused for this.'
           headers:
             Retry-After: { schema: { type: integer }, description: Seconds to wait before trying again. }
           content:
@@ -3148,7 +3147,7 @@ components:
       properties:
         code: { type: integer }
         message: { type: string }
-        reason: { type: string, description: 'Only on some budget errors: "preparing" (a retryable 503, figures still being prepared) or "budget_line_missing" (a 409, the allocation type has no budget line).' }
+        reason: { type: string, description: 'Only on some budget errors: "preparing" (a retryable 503, figures still being prepared), "budget_line_missing" (a 409, the allocation type has no budget line) or "budget_rejected" (a 409, the allocation''s travel budget was rejected so it cannot be confirmed again).' }
 
     App:
       type: string
@@ -4274,7 +4273,7 @@ components:
         budget:
           allOf: [{ $ref: '#/components/schemas/AllocationBudgetView' }]
           nullable: true
-          description: 'Only when BUDGETS_ENABLED. null when no budget year holds the trip. travelRequest is null and jobNumber empty while the budget is pending: the trip is created after approval. State NoLine says "Budget line to be decided" and the allocation is saved without a trip.'
+          description: 'Only when BUDGETS_ENABLED. null when no budget year holds the trip. travelRequest is null and jobNumber empty while the budget is pending: the trip is created after approval. State NoLine says "Budget line to be decided" and the allocation is saved without a trip. While budgets are enforced, confirming an allocation that needs travel and has no line is refused with 409 budget_line_missing instead, and nothing is saved.'
     OverlapError:
       allOf:
         - $ref: '#/components/schemas/Error'
@@ -4850,7 +4849,7 @@ components:
         leftUsd: { type: number }
         typicalCostUsd: { type: number, nullable: true }
         overBudget: { type: boolean }
-        overByUsd: { type: number }
+        overByUsd: { type: number, description: 'How far over the line this trip would go (its typical cost minus leftUsd). 0 when there is no typical cost or the figures are incomplete.' }
         incompleteFigures: { type: boolean, description: 'Some costs of the line could not be converted to USD (no rate exists, retrying cannot help). The figures may be too low, so the line is treated as over budget and note says why.' }
         note: { type: string, nullable: true }
     BudgetLeadership:
@@ -4899,7 +4898,7 @@ components:
         country: { type: string }
         approvalRequired: { type: boolean, description: 'The type''s line needs its owners'' approval: the trip is created only after it.' }
         needsSpecialApproval: { type: boolean, description: 'A decision made now on this line would also need the special approval (the line has nothing left, or some cost could not be converted to USD and is treated as over budget), by the same rule as the decision. False without owner approval, without a line, or while the figures are not ready. The breakdown carries the amount over (overByUsd).' }
-        noLine: { type: boolean, description: 'The type has no line: the allocation is saved without a trip and one email goes out.' }
+        noLine: { type: boolean, description: 'The type has no line. While budgets are enforced, confirming the allocation is refused with 409 budget_line_missing. Otherwise the allocation is saved without a trip and one email goes out.' }
         line:
           type: object
           nullable: true

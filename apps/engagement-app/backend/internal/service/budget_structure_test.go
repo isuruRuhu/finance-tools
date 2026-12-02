@@ -27,6 +27,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/wso2-open-operations/finance-tools/apps/engagement-app/backend/internal/apierror"
 	"github.com/wso2-open-operations/finance-tools/apps/engagement-app/backend/internal/clients/engagemententity"
 	"github.com/wso2-open-operations/finance-tools/apps/engagement-app/backend/internal/domain"
 	"github.com/wso2-open-operations/finance-tools/apps/engagement-app/backend/internal/email"
@@ -298,5 +299,18 @@ func TestStructure_AFailedLineSaveRestoresTheType(t *testing.T) {
 	}
 	if ent.updated != 2 || ent.lastFields.AllocationTypeName != "Consulting" || ent.lastFields.Color != "blue" {
 		t.Errorf("updated %d times, last fields %+v: want the type restored", ent.updated, ent.lastFields)
+	}
+}
+
+// When the type cannot be put back either, the admin is told the type was saved without its line.
+func TestStructure_AFailedRestoreSaysTheLineWasNotSaved(t *testing.T) {
+	f := newFlow(true, false)
+	ent := &settingsFake{failUpdate: 2, types: []engagemententity.AllocationType{{ID: 77, EngagementTypeID: 1, AllocationTypeName: "Consulting"}}}
+	on := &settingsService{entity: ent, refs: noRefs{}, typeLines: f.bs}
+	in := domain.SettingsAllocationTypeInput{EngagementTypeID: 1, AllocationTypeName: "Consulting Plus", BudgetLineCode: sp("SALES_EU")}
+	_, err := on.UpdateAllocationType(context.Background(), budgetAdminPerms(), 77, in)
+	var c *apierror.ConflictError
+	if !errors.As(err, &c) || c.Msg != "The allocation type was saved but its budget line was not. Set the line again." {
+		t.Errorf("err = %v", err)
 	}
 }

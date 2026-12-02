@@ -41,8 +41,8 @@ func (h *BudgetHandler) Preview(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	resp, err := h.svc.Preview(r.Context(), service.BudgetPreviewQuery{
-		EngagementID: strings.TrimSpace(q.Get("engagementId")), TravellerEmail: strings.TrimSpace(q.Get("travellerEmail")),
-		StartDate: strings.TrimSpace(q.Get("startDate")), EndDate: strings.TrimSpace(q.Get("endDate")),
+		EngagementID: strings.TrimSpace(q.Get("engagementId")),
+		StartDate:    strings.TrimSpace(q.Get("startDate")), EndDate: strings.TrimSpace(q.Get("endDate")),
 		Country: strings.TrimSpace(q.Get("country")), AllocationTypeID: typeID})
 	if err != nil {
 		writeServiceError(w, r, err)

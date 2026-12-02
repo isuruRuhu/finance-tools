@@ -18,7 +18,6 @@ package service
 
 import (
 	"context"
-	"log/slog"
 	"strings"
 
 	"github.com/wso2-open-operations/finance-tools/apps/engagement-app/backend/internal/clients/engagemententity"
@@ -26,13 +25,15 @@ import (
 )
 
 // Budget owner approval. A trip on a line that requires approval needs the
-// approval of any one owner of the line (its holderEmails). A line never
-// requires approval without an owner.
+// approval of any one owner of the line (its holderEmails). A line that
+// requires approval but has no owner still does, and super admins decide.
 
 const (
 	budgetApprovalOwnerFirst = "Add an owner before turning approval on."
 	budgetApprovalKeepOwner  = "Add another owner or turn off approval first."
 	budgetReasonMax          = 500
+	// budgetLeadershipMax matches the entity's limit on special approvers.
+	budgetLeadershipMax = 20
 )
 
 // budgetListStates validates the Budget filter of the Travel Requests and
@@ -65,13 +66,9 @@ func budgetOwns(l engagemententity.BudgetLine, addr string) bool {
 }
 
 // requiresApproval is the line's switch. A line that requires approval but has
-// no owner still does: nobody can be asked, so the budget line recipients are
-// told and super admins of both apps decide (logged). It is never read as "no
-// approval needed", which would let trips through unchecked.
-func requiresApproval(ctx context.Context, l engagemententity.BudgetLine) bool {
-	if l.ApprovalRequired && len(l.HolderEmails) == 0 {
-		slog.WarnContext(ctx, "budget line requires approval but has no owner: super admins decide", "line", l.Code)
-	}
+// no owner still does: the budget line recipients are told and super admins of
+// both apps decide (readiness lists such lines).
+func requiresApproval(l engagemententity.BudgetLine) bool {
 	return l.ApprovalRequired
 }
 

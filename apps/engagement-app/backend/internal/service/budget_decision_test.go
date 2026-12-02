@@ -83,7 +83,7 @@ func TestDecision_ACurrencyWithNoRateMeansOverBudgetAndSaysSo(t *testing.T) {
 		t.Fatalf("view = %+v %v", v, err)
 	}
 	bd := f.bf.alDecided[0].Breakdown
-	if bd == nil || !bd.IncompleteFigures || !bd.OverBudget || bd.Note == nil || !strings.Contains(*bd.Note,
+	if bd == nil || !bd.IncompleteFigures || !bd.OverBudget || bd.OverByUSD != 0 || bd.Note == nil || !strings.Contains(*bd.Note,
 		"could not be converted") {
 		t.Errorf("breakdown = %+v", bd)
 	}
@@ -371,8 +371,7 @@ func TestPreview_NeedsSpecialApprovalAgreesWithTheDecision(t *testing.T) {
 		f.bf.leaders = []string{"lead1@wso2.com"}
 		f.bf.engagement = allocTestEngagement(2)
 		spentOn(f.bf, c.spent, "USD")
-		pv, err := f.bs.Preview(ctx, BudgetPreviewQuery{EngagementID: f.bf.engagement.ID, TravellerEmail: "jane@wso2.com",
-			StartDate: "2027-02-01", EndDate: "2027-02-05", Country: "Germany"})
+		pv, err := f.bs.Preview(ctx, BudgetPreviewQuery{EngagementID: f.bf.engagement.ID, StartDate: "2027-02-01", EndDate: "2027-02-05", Country: "Germany"})
 		if err != nil || pv.Line == nil || !pv.ApprovalRequired {
 			t.Fatalf("%s: preview %+v %v", c.name, pv, err)
 		}
@@ -390,8 +389,7 @@ func TestPreview_NeedsSpecialApprovalAgreesWithTheDecision(t *testing.T) {
 	f := newFlow(true, false)
 	f.bf.engagement = allocTestEngagement(2)
 	spentOn(f.bf, 6000, "USD")
-	if pv, err := f.bs.Preview(ctx, BudgetPreviewQuery{EngagementID: f.bf.engagement.ID, TravellerEmail: "jane@wso2.com",
-		StartDate: "2027-02-01", EndDate: "2027-02-05", Country: "Germany"}); err != nil || pv.ApprovalRequired || pv.NeedsSpecialApproval {
+	if pv, err := f.bs.Preview(ctx, BudgetPreviewQuery{EngagementID: f.bf.engagement.ID, StartDate: "2027-02-01", EndDate: "2027-02-05", Country: "Germany"}); err != nil || pv.ApprovalRequired || pv.NeedsSpecialApproval {
 		t.Errorf("no owner approval: %+v %v", pv, err)
 	}
 }
