@@ -4814,6 +4814,12 @@ components:
       properties:
         lineId: { type: integer }
         name: { type: string }
+    BudgetApprovalLine:
+      type: object
+      properties:
+        lineId: { type: integer }
+        name: { type: string }
+        holderEmails: { type: array, items: { type: string }, description: 'The line''s owners as the entity has them now.' }
     TripBudgetView:
       type: object
       properties:
@@ -4874,7 +4880,7 @@ components:
         endDate: { type: string, nullable: true }
         allocationType: { type: string, nullable: true }
         customerName: { type: string, nullable: true }
-        line: { $ref: '#/components/schemas/BudgetLineRef' }
+        line: { $ref: '#/components/schemas/BudgetApprovalLine' }
         leftUsd: { type: number, nullable: true, description: Pending list only. }
         typicalCostUsd: { type: number, nullable: true, description: Pending list only. }
         allocatorEmail: { type: string, nullable: true }

@@ -148,6 +148,13 @@ type BudgetRuleInput struct {
 	LineCode *string `json:"lineCode"`
 }
 
+// BudgetApprovalLine is the line of an approval item: its name and its owners (the ones to name in the popup).
+type BudgetApprovalLine struct {
+	LineID       int      `json:"lineId"`
+	Name         string   `json:"name"`
+	HolderEmails []string `json:"holderEmails"`
+}
+
 // BudgetLineRef names a line.
 type BudgetLineRef struct {
 	LineID int    `json:"lineId"`
@@ -364,22 +371,22 @@ type BudgetApprovalItem struct {
 	// an item of a pre-existing trip AllocationID is empty.
 	AllocationID string `json:"allocationId"`
 	// StateKey identifies the state of the row this item shows; send it back with the decision.
-	StateKey       string             `json:"stateKey"`
-	Stage          string             `json:"stage"`
-	JobNumber      *string            `json:"jobNumber"`
-	TravellerEmail *string            `json:"travellerEmail"`
-	TravellerName  *string            `json:"travellerName"`
-	Country        *string            `json:"country"`
-	StartDate      *string            `json:"startDate"`
-	EndDate        *string            `json:"endDate"`
-	AllocationType *string            `json:"allocationType"`
-	CustomerName   *string            `json:"customerName"`
-	Line           *BudgetLineRef     `json:"line"`
-	LeftUSD        *float64           `json:"leftUsd"`
-	TypicalCostUSD *float64           `json:"typicalCostUsd"`
-	AllocatorEmail *string            `json:"allocatorEmail"`
-	AllocatorName  *string            `json:"allocatorName"`
-	Approval       BudgetApprovalView `json:"approval"`
+	StateKey       string              `json:"stateKey"`
+	Stage          string              `json:"stage"`
+	JobNumber      *string             `json:"jobNumber"`
+	TravellerEmail *string             `json:"travellerEmail"`
+	TravellerName  *string             `json:"travellerName"`
+	Country        *string             `json:"country"`
+	StartDate      *string             `json:"startDate"`
+	EndDate        *string             `json:"endDate"`
+	AllocationType *string             `json:"allocationType"`
+	CustomerName   *string             `json:"customerName"`
+	Line           *BudgetApprovalLine `json:"line"`
+	LeftUSD        *float64            `json:"leftUsd"`
+	TypicalCostUSD *float64            `json:"typicalCostUsd"`
+	AllocatorEmail *string             `json:"allocatorEmail"`
+	AllocatorName  *string             `json:"allocatorName"`
+	Approval       BudgetApprovalView  `json:"approval"`
 	// Breakdown is what the approver sees: the line's figures and this trip's
 	// typical cost, nil on the Decided list or when the figures cannot be read.
 	Breakdown *BudgetBreakdown `json:"breakdown"`

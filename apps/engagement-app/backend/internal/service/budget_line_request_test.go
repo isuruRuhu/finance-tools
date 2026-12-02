@@ -394,3 +394,29 @@ func TestRequestLine_AllowedWhenAYearLacksTheLine(t *testing.T) {
 		t.Errorf("a line in every year: %v", err)
 	}
 }
+
+// Each approval item names the line's owners, read from the entity now (not from the pod's cache), always as an array.
+func TestApprovals_TheItemLineNamesTheCurrentOwners(t *testing.T) {
+	flowBudgetTTL = time.Hour
+	t.Cleanup(func() { flowBudgetTTL = 0 })
+	ctx := context.Background()
+	f := newFlow(true, true)
+	f.bf.addAlloc(rec("Pending", 2))
+	pg, err := f.bs.Approvals(ctx, ownerPerms("owner1@wso2.com"), false, "", 50, 0)
+	if err != nil || len(pg.Items) != 1 || pg.Items[0].Line == nil || len(pg.Items[0].Line.HolderEmails) != 2 {
+		t.Fatalf("owners of the line: %+v %v", pg, err)
+	}
+	f.bf.lines[1].HolderEmails = []string{"owner1@wso2.com", "new@wso2.com"} // changed elsewhere
+	pg, _ = f.bs.Approvals(ctx, ownerPerms("owner1@wso2.com"), false, "", 50, 0)
+	if got := pg.Items[0].Line.HolderEmails; len(got) != 2 || got[1] != "new@wso2.com" {
+		t.Errorf("owners = %v, want the current ones", got)
+	}
+	b, _ := json.Marshal(pg.Items[0].Line)
+	if !strings.Contains(string(b), `"holderEmails":["owner1@wso2.com","new@wso2.com"]`) {
+		t.Errorf("line json = %s", b)
+	}
+	f.bf.lines[1].HolderEmails, f.bf.lines[1].ApprovalRequired = nil, false
+	if pg, _ = f.bs.Approvals(ctx, budgetAdminPerms(), false, "", 50, 0); pg.Items[0].Line.HolderEmails == nil {
+		t.Error("holderEmails is an array even with no owner")
+	}
+}

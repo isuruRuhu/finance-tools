@@ -1027,8 +1027,8 @@ func (s *BudgetService) Approvals(ctx context.Context, p domain.Perms, decided b
 		it := domain.BudgetApprovalItem{AllocationID: r.AllocationID, StateKey: r.StateKey, Stage: stage, JobNumber: r.JobNumber,
 			TravellerEmail: &tr,
 			TravellerName:  name(tr), Country: r.Country, StartDate: &r.StartDate, EndDate: &r.EndDate, AllocationType: r.AllocationType,
-			CustomerName: r.CustomerName, Line: &domain.BudgetLineRef{LineID: l.ID,
-				Name: budgetLineName(l)}, AllocatorEmail: &al,
+			CustomerName: r.CustomerName, Line: &domain.BudgetApprovalLine{LineID: l.ID,
+				Name: budgetLineName(l), HolderEmails: budgetEmails(l.HolderEmails)}, AllocatorEmail: &al,
 			AllocatorName: name(al), Approval: domain.BudgetApprovalView{Status: r.Status, Reason: r.Reason}}
 		switch r.Status {
 		case engagemententity.AllocationBudgetPending:
