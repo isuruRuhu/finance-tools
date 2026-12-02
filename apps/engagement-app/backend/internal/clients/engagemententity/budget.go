@@ -256,8 +256,9 @@ func (c *HTTPClient) UpdateBudgetLine(ctx context.Context, id int, in BudgetLine
 
 // RetireBudgetLine calls DELETE /budgets/lines/{id}.
 func (c *HTTPClient) RetireBudgetLine(ctx context.Context, id int, updatedBy string) error {
-	path := withQuery("/budgets/lines/"+strconv.Itoa(id), url.Values{"updatedBy": {updatedBy}})
-	return c.rest.Do(ctx, http.MethodDelete, path, nil, nil)
+	return c.rest.Do(ctx, http.MethodDelete, "/budgets/lines/"+strconv.Itoa(id), struct {
+		UpdatedBy string `json:"updatedBy"`
+	}{updatedBy}, nil)
 }
 
 // BudgetAllocationTypeRules calls GET /budgets/allocation-type-rules.

@@ -76,7 +76,7 @@ func TestBudgetClient(t *testing.T) {
 
 	c, got = budgetServer(t, "")
 	if err := c.RetireBudgetLine(ctx, 8,
-		"a@wso2.com"); err != nil || got.method != "DELETE" || got.uri != "/budgets/lines/8?updatedBy=a%40wso2.com" {
+		"a@wso2.com"); err != nil || got.method != "DELETE" || got.uri != "/budgets/lines/8" || !strings.Contains(got.body, `"updatedBy":"a@wso2.com"`) {
 		t.Errorf("retire %v %s %s", err, got.method, got.uri)
 	}
 
