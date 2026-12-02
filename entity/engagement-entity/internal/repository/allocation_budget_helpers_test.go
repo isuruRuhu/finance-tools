@@ -89,10 +89,7 @@ func anyArgs(n int) []driver.Value {
 
 func withAllocationBudget(t *testing.T, present bool) {
 	t.Helper()
-	was := HasBudgetTables()
-	SetBudgetTables(present)
-	t.Cleanup(func() { SetBudgetTables(was) })
-	withBudgetTables(t, true)
+	withBudgetTables(t, present)
 }
 
 func newAllocationBudgetRepo(t *testing.T) (*allocationBudgetRepo, allocationMocks) {

@@ -27,6 +27,7 @@ import (
 
 func TestReconcile_ACommittedAllocationWithoutTripOrRowIsEnsured(t *testing.T) {
 	withAllocationBudget(t, true)
+	inYear(t, 2025) // 2027 is past the rollover limit: no year after it is looked at
 	withBudgetsEnabled(t, true)
 	a, m := newAllocationBudgetRepo(t)
 	m.travel.ExpectQuery(re("FROM budget_line GROUP BY budget_year")).WillReturnRows(sqlmock.NewRows([]string{"s",
@@ -182,6 +183,7 @@ func TestReconcile_TooManyOrphansAbortsTheWithdrawals(t *testing.T) {
 
 func TestReconcile_DryRunWritesNothing(t *testing.T) {
 	withAllocationBudget(t, true)
+	inYear(t, 2025) // 2027 is past the rollover limit: no year after it is looked at
 	withBudgetsEnabled(t, true)
 	a, m := newAllocationBudgetRepo(t)
 	m.travel.ExpectQuery(re("FROM budget_line GROUP BY budget_year")).WillReturnRows(sqlmock.NewRows([]string{"s",
@@ -202,6 +204,7 @@ func TestReconcile_DryRunWritesNothing(t *testing.T) {
 
 func TestReconcile_AScopeLimitsEveryPhase(t *testing.T) {
 	withAllocationBudget(t, true)
+	inYear(t, 2025) // 2027 is past the rollover limit: no year after it is looked at
 	withBudgetsEnabled(t, true)
 	a, m := newAllocationBudgetRepo(t)
 	m.travel.ExpectQuery(re("FROM budget_line GROUP BY budget_year")).WillReturnRows(sqlmock.NewRows([]string{"s",
@@ -311,6 +314,26 @@ func TestReconcile_MarksStaleRowsOnlyInAFullPass(t *testing.T) {
 	m.travel.ExpectQuery(re("FROM allocation_budget\n\t\t\tWHERE allocation_id > ?")).WillReturnRows(sqlmock.NewRows([]string{"a", "s", "j"}))
 	m.travel.ExpectQuery(re("SELECT allocation_id FROM allocation_budget WHERE allocation_id > ? AND status = ?")).WillReturnRows(sqlmock.NewRows([]string{"a"}))
 	if _, err := a.Reconcile(ctx(), domain.BudgetReconcileRequest{UpdatedBy: "x", DryRun: true}); err != nil {
+		t.Fatal(err)
+	}
+	m.verify(t)
+}
+
+func TestReconcile_LooksAtYearsWithoutLinesUpToTheRolloverLimit(t *testing.T) {
+	withAllocationBudget(t, true)
+	withBudgetsEnabled(t, true)
+	inYear(t, 2027)
+	a, m := newAllocationBudgetRepo(t)
+	m.travel.ExpectQuery(re("FROM budget_line GROUP BY budget_year")).WillReturnRows(sqlmock.NewRows([]string{"s",
+		"e"}).AddRow("2027-01-01", "2027-12-31"))
+	for _, y := range []string{"2027", "2028", "2029"} {
+		m.alloc.ExpectQuery(re("SELECT a.id, a.engagement_id, a.email FROM allocation AS a")).
+			WithArgs(append([]driver.Value{"", "Confirmed", "Confirmed - Visa Pending", y + "-01-01", y + "-12-31"}, anyArgs(2)...)...).
+			WillReturnRows(sqlmock.NewRows([]string{"id", "e", "m"}))
+	}
+	m.travel.ExpectQuery(re("FROM allocation_budget\n\t\t\tWHERE allocation_id > ?")).WillReturnRows(sqlmock.NewRows([]string{"a", "s", "j"}))
+	m.travel.ExpectQuery(re("SELECT allocation_id FROM allocation_budget WHERE allocation_id > ? AND status = ?")).WillReturnRows(sqlmock.NewRows([]string{"a"}))
+	if _, err := a.Reconcile(ctx(), domain.BudgetReconcileRequest{UpdatedBy: "budget-sweep"}); err != nil {
 		t.Fatal(err)
 	}
 	m.verify(t)

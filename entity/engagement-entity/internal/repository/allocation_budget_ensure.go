@@ -23,6 +23,7 @@ import (
 	"errors"
 	"fmt"
 	"log"
+	"slices"
 	"time"
 
 	"github.com/wso2-open-operations/finance-tools/entity/engagement-entity/internal/audit"
@@ -202,8 +203,11 @@ func refreshSnapshotTx(ctx context.Context, tx *sql.Tx, id string, trip allocati
 // its open row instead. Existing rows keep holding when budgets are switched
 // off: a row is never released by this step, only decided afresh while budgets
 // apply.
+//
+// expect, when given, are the only row statuses this call may act on, checked under the lock: a
+// row that moved on meanwhile (reconcile picked it as NoLine, then it was approved) is left alone.
 func (r *allocationRepo) ensureAllocationBudget(ctx context.Context, id,
-	actor string) (*domain.AllocationBudgetDecision, error) {
+	actor string, expect ...string) (*domain.AllocationBudgetDecision, error) {
 	if !HasBudgetTables() {
 		return nil, nil
 	}
@@ -228,6 +232,9 @@ func (r *allocationRepo) ensureAllocationBudget(ctx context.Context, id,
 		old, err := a.getWith(ctx, tx, id, true)
 		if err != nil {
 			return err
+		}
+		if len(expect) > 0 && (old == nil || !slices.Contains(expect, old.Status)) {
+			return nil
 		}
 		placeholder := false
 		if old == nil {

@@ -111,3 +111,17 @@ func TestEnsure_ThePlaceholderIsDroppedWhenTheAllocationIsNotGoverned(t *testing
 }
 
 // --- go-live by default: 1 January 2027, with the clock before and after it ---
+
+// Reconcile picks a row as NoLine; if it moved on before the lock (approved, a trip made), ensure leaves it alone.
+func TestEnsure_ARowThatMovedOnFromTheExpectedStateIsLeftAlone(t *testing.T) {
+	withAllocationBudget(t, true)
+	withBudgetsEnabled(t, true)
+	m := newAllocationMocks(t)
+	expectAllocationRead(m, "Tentative", "Yes")
+	m.travel.ExpectBegin()
+	expectLockedRow(m, abRow("Approved", "TRV-2027-02-0001"))
+	m.travel.ExpectCommit()
+	if out, err := m.repo.ensureAllocationBudget(ctx(), "A0000000001", "budget-sweep", "NoLine"); err != nil || out != nil {
+		t.Fatalf("out = %+v err = %v", out, err)
+	}
+}

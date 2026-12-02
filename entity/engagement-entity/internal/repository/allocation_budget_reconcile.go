@@ -21,6 +21,7 @@ import (
 	"database/sql"
 	"fmt"
 	"log"
+	"strconv"
 	"sync"
 
 	"github.com/wso2-open-operations/finance-tools/entity/engagement-entity/internal/domain"
@@ -154,7 +155,7 @@ func (p *reconcilePass) scopedPass() bool {
 
 // ensure runs ensure for one allocation and keeps what it changed. It reports
 // false when the pass has no ensures left.
-func (p *reconcilePass) ensure(ctx context.Context, id string, counter *int) bool {
+func (p *reconcilePass) ensure(ctx context.Context, id string, counter *int, expect ...string) bool {
 	if p.ensures <= 0 || p.attempts >= p.lim.attemptCap {
 		p.out.Capped = true
 		return false
@@ -165,7 +166,7 @@ func (p *reconcilePass) ensure(ctx context.Context, id string, counter *int) boo
 		*counter++
 		return true
 	}
-	res, err := p.a.r.ensureAllocationBudget(ctx, id, p.in.UpdatedBy)
+	res, err := p.a.r.ensureAllocationBudget(ctx, id, p.in.UpdatedBy, expect...)
 	if err != nil {
 		logReconcile("ensure", id, err)
 		p.out.Failed++
@@ -212,6 +213,14 @@ func (p *reconcilePass) missing(ctx context.Context) error {
 	rows.Close()
 	if err != nil {
 		return err
+	}
+	// A year without lines up to the rollover limit is looked at too: ensure rolls it over before
+	// it decides, so an allocation moved into such a year is not left without a decision.
+	if len(years) > 0 {
+		last, _ := strconv.Atoi(years[len(years)-1].from[:4])
+		for y := last + 1; y <= budgetNow().UTC().Year()+BudgetYearMaxAhead; y++ {
+			years = append(years, span{fmt.Sprintf("%d-01-01", y), fmt.Sprintf("%d-12-31", y)})
+		}
 	}
 	scope, scopeArgs := p.inScope("a.id")
 	for _, y := range years {
@@ -536,7 +545,7 @@ func (p *reconcilePass) noLine(ctx context.Context) error {
 		}
 		for _, id := range ids {
 			done++
-			if !p.ensure(ctx, id, &p.out.Evaluated) {
+			if !p.ensure(ctx, id, &p.out.Evaluated, domain.AllocationBudgetNoLine) {
 				if !p.scopedPass() {
 					p.cursors.set("c", attempted)
 				}

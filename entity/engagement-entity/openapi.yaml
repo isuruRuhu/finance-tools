@@ -6723,7 +6723,7 @@ components:
           nullable: true
         addedBy:
           type: string
-          description: The allocator, the only person who may choose another line after a rejection.
+          description: The person who added the allocation.
         overBudget:
           type: boolean
         breakdown:

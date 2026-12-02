@@ -17,6 +17,7 @@
 package repository
 
 import (
+	"errors"
 	"testing"
 
 	sqlmock "github.com/DATA-DOG/go-sqlmock"
@@ -86,5 +87,22 @@ func TestBudgetLedger_AwaitingTruncationIsReported(t *testing.T) {
 	l, err := r.Ledger(ctx(), domain.BudgetLedgerFilter{From: "2027-01-01", To: "2027-12-31"})
 	if err != nil || !l.AwaitingTruncated || len(l.Awaiting) != budgetLedgerTripMax {
 		t.Fatalf("truncated = %v, len = %d, err = %v", l.AwaitingTruncated, len(l.Awaiting), err)
+	}
+}
+
+func TestTravelRequestCancel_BudgetsOffAFailedBudgetCloseKeepsTheCancellation(t *testing.T) {
+	withAllocationBudget(t, true)
+	withBudgetsEnabled(t, false)
+	db, tm := mockDB(t)
+	r := &travelRequestRepo{db: db}
+	cancelled := "Cancelled"
+	tm.ExpectBegin()
+	tm.ExpectExec(re("UPDATE travel SET last_updated_by = ?, last_updated_date = NOW(), status = ? WHERE job_number = ?")).
+		WillReturnResult(sqlmock.NewResult(0, 1))
+	tm.ExpectExec(re("UPDATE allocation_budget SET status = ?")).WillReturnError(errors.New("table locked"))
+	tm.ExpectCommit()
+	if ok, err := r.Update(ctx(), "TRV-2027-02-0001",
+		domain.UpdateTravelRequestInput{Status: &cancelled, UpdatedBy: "fin@example.com"}); err != nil || !ok {
+		t.Fatalf("ok = %v, err = %v", ok, err)
 	}
 }

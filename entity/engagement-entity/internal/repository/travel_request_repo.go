@@ -287,8 +287,16 @@ func (r *travelRequestRepo) Update(ctx context.Context, jobNumber string, in dom
 			return err
 		}
 		if in.Status != nil && *in.Status == domain.TravelStatusCancelled && n > 0 {
-			// A cancelled trip spends its budget approval.
-			return closeApprovedOfTrip(ctx, tx, jobNumber, in.UpdatedBy)
+			// A cancelled trip spends its budget approval. While budgets are off a failure here must not
+			// undo the cancellation: a row left Approved on a cancelled trip counts for nothing, as the
+			// ledger leaves cancelled trips out.
+			if err := closeApprovedOfTrip(ctx, tx, jobNumber, in.UpdatedBy); err != nil {
+				if BudgetsApply() {
+					return err
+				}
+				log.Printf("travel %s: budgets are off, the budget row was not closed: %v", jobNumber, err)
+			}
+			return nil
 		}
 		return nil
 	})
