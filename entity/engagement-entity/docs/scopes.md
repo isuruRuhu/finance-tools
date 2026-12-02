@@ -169,9 +169,10 @@ A few rows need explaining:
 - `POST /audit-events` sits under `engagement:admin` because a forged event
   defeats the audit trail. The backend holds `engagement:admin`, so its audit
   calls keep working.
-- `POST /budgets/allocations/{allocationId}/decision` has its own
-  `budgets:approve`, as invoice decisions do, but sits under
-  `engagement:write`: it approves a trip, it does not move money.
+- `POST /budgets/allocations/{allocationId}/decision` has its own fine scope
+  `budgets:approve`, as invoice decisions have `invoices:approve`, but its
+  coarse scope is `engagement:write`, not `engagement:finance`: it approves a
+  trip, it does not move money.
 - There is no separate `reports` collection. The backend builds its report
   downloads from the reads above (`allocations:read`, `invoices:read` and
   `per-diem-payments:read`).
