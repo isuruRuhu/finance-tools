@@ -268,6 +268,26 @@ type BudgetUnconverted struct {
 	Currencies []string `json:"currencies"`
 }
 
+// BudgetYear is a budget year: the calendar year, which exists when it has lines.
+type BudgetYear struct {
+	Year      int    `json:"year"`
+	StartDate string `json:"startDate"`
+	EndDate   string `json:"endDate"`
+	IsActive  bool   `json:"isActive"`
+}
+
+// BudgetYearsResponse is GET /budgets/years. Startable are the years a budget admin may start now (empty for
+// anyone else).
+type BudgetYearsResponse struct {
+	Years     []BudgetYear `json:"years"`
+	Startable []int        `json:"startable"`
+}
+
+// BudgetYearStart is the body of POST /budgets/years.
+type BudgetYearStart struct {
+	Year int `json:"year"`
+}
+
 // BudgetSummary is GET /budgets/summary.
 type BudgetSummary struct {
 	BudgetGoLive

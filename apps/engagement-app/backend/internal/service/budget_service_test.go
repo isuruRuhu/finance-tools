@@ -18,6 +18,7 @@ package service
 
 import (
 	"context"
+	"slices"
 	"testing"
 	"time"
 
@@ -464,5 +465,77 @@ func TestBudgetDefaultYear(t *testing.T) {
 	}
 	if _, ok := budgetDefaultYear(nil, "2027-01-01"); ok {
 		t.Error("no years, no default")
+	}
+}
+
+func yearsOf(r domain.BudgetYearsResponse) []int {
+	out := []int{}
+	for _, y := range r.Years {
+		out = append(out, y.Year)
+	}
+	return out
+}
+
+// A budget admin can start this year and next, each only when it has no lines and an earlier year has some to copy.
+func TestBudgetYears_StartableOnlyForAdminsAndOnlyWhenThereIsSomethingToCopy(t *testing.T) {
+	ctx := context.Background()
+	at := func(f *budgetFake, now time.Time) *BudgetService {
+		svc := newBudgetSvc(f, &budgetRates{rate: 300}, &allocFakeSender{}, time.Minute)
+		svc.now = func() time.Time { return now }
+		return svc
+	}
+	f := summaryFake() // lines of 2027 only
+	r, err := at(f, time.Date(2026, 12, 1, 0, 0, 0, 0, time.UTC)).Years(ctx, budgetAdminPerms())
+	if err != nil || !slices.Equal(yearsOf(r), []int{2027}) || len(r.Startable) != 0 || r.Startable == nil {
+		t.Fatalf("2026: %+v %v (startable is an empty array)", r, err)
+	}
+	svc := at(f, time.Date(2027, 12, 1, 0, 0, 0, 0, time.UTC))
+	if r, _ = svc.Years(ctx, budgetAdminPerms()); !slices.Equal(r.Startable, []int{2028}) {
+		t.Fatalf("2027: %+v", r)
+	}
+	if r, _ = svc.Years(ctx, ownerPerms("owner1@wso2.com")); len(r.Startable) != 0 || r.Startable == nil || len(r.Years) != 1 {
+		t.Fatalf("a caller who is not a budget admin: %+v", r)
+	}
+	f2 := summaryFake()
+	f2.years = append(f2.years, engagemententity.BudgetYear{Year: 2028, StartDate: "2028-01-01", EndDate: "2028-12-31", IsActive: true})
+	if r, _ = at(f2, time.Date(2027, 12, 1, 0, 0, 0, 0, time.UTC)).Years(ctx, budgetAdminPerms()); len(r.Startable) != 0 {
+		t.Fatalf("2028 already exists: %+v", r)
+	}
+}
+
+// POST /budgets/years: 201 when it started the year, 200 when it already had lines, 400 outside the rule, 403 for others.
+func TestBudgetStartYear_Outcomes(t *testing.T) {
+	ctx := context.Background()
+	f := summaryFake()
+	svc := newBudgetSvc(f, &budgetRates{rate: 300}, &allocFakeSender{}, time.Minute)
+	svc.now = func() time.Time { return time.Date(2027, 12, 1, 0, 0, 0, 0, time.UTC) }
+	if _, _, err := svc.StartYear(ctx, ownerPerms("owner1@wso2.com"), 2028); !isForbidden(err) {
+		t.Fatalf("not a budget admin: %v", err)
+	}
+	if _, _, err := svc.StartYear(ctx, budgetAdminPerms(), 2030); !isAllocValidation(err, "Only this year or next year can be started.") {
+		t.Fatalf("out of bounds: %v", err)
+	}
+	if _, _, err := svc.StartYear(ctx, budgetAdminPerms(), 2026); !isAllocValidation(err, "Only this year or next year can be started.") {
+		t.Fatalf("a past year: %v", err)
+	}
+	if _, err := svc.Years(ctx, budgetAdminPerms()); err != nil { // warm the cache: it must be dropped by the start
+		t.Fatal(err)
+	}
+	y, created, err := svc.StartYear(ctx, budgetAdminPerms(), 2028)
+	if err != nil || !created || y.Year != 2028 || y.StartDate != "2028-01-01" || y.EndDate != "2028-12-31" || !y.IsActive {
+		t.Fatalf("start 2028: %+v %v %v", y, created, err)
+	}
+	if ls, err := svc.lines(ctx, 2028); err != nil || len(ls) == 0 {
+		t.Fatalf("the next read shows the copied lines: %v %v", ls, err)
+	}
+	if y, created, err = svc.StartYear(ctx, budgetAdminPerms(), 2028); err != nil || created || y.Year != 2028 {
+		t.Fatalf("repeat: %+v %v %v", y, created, err)
+	}
+	empty := newBudgetFake() // no lines anywhere: nothing to copy from
+	empty.years = nil
+	svc2 := newBudgetSvc(empty, &budgetRates{rate: 300}, &allocFakeSender{}, time.Minute)
+	svc2.now = svc.now
+	if _, _, err := svc2.StartYear(ctx, budgetAdminPerms(), 2027); !isAllocValidation(err, "There is no earlier year with budget lines to copy from.") {
+		t.Fatalf("nothing to copy: %v", err)
 	}
 }

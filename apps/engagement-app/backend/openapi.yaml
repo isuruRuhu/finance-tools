@@ -2598,6 +2598,51 @@ paths:
 
   # ── Travel budgets (BUDGETS_ENABLED; not registered, so 404, when off) ───
 
+  /budgets/years:
+    get:
+      tags: [Budgets]
+      summary: The budget years, and the years a budget admin can start now
+      description: 'years are the calendar years that have budget lines, ascending. startable (always an array; empty for anyone who is not a budget admin) are the current UTC year and the next, each only when it has no lines and an earlier year has lines to copy from.'
+      operationId: listBudgetYears
+      x-privileges: { allocations: [1, 23], travel: [1, 5, 29, 35, 49] }
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/BudgetYearsResponse' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '503': { $ref: '#/components/responses/ServiceUnavailable' }
+    post:
+      tags: [Budgets]
+      summary: Start a budget year from the latest earlier one (super admin of both apps)
+      description: 'Copies the Active lines of the latest earlier year, with amounts, owners and approval settings, into the year. 201 when it started the year, 200 with the same body when the year already had lines (safe to repeat). 400 when the year is not this year or next, or nothing earlier has lines to copy.'
+      operationId: startBudgetYear
+      x-privileges: { allocations: [23], travel: [29] }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [year]
+              properties:
+                year: { type: integer }
+      responses:
+        '200':
+          description: The year already had lines
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/BudgetYear' }
+        '201':
+          description: The year was started
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/BudgetYear' }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '503': { $ref: '#/components/responses/ServiceUnavailable' }
+
   /budgets/preview:
     get:
       tags: [Budgets]
@@ -4861,6 +4906,19 @@ components:
             sampleSize: { type: integer }
         warning: { type: boolean, description: 'The typical cost is over what the line has left.' }
         ratesPending: { type: boolean }
+    BudgetYear:
+      type: object
+      properties:
+        year: { type: integer }
+        startDate: { type: string, format: date }
+        endDate: { type: string, format: date }
+        isActive: { type: boolean }
+    BudgetYearsResponse:
+      type: object
+      required: [years, startable]
+      properties:
+        years: { type: array, items: { $ref: '#/components/schemas/BudgetYear' } }
+        startable: { type: array, items: { type: integer } }
     BudgetSummary:
       type: object
       properties:

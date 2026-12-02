@@ -88,6 +88,9 @@ func registerBudgetRoutes(a *area) {
 		domain.AppAllocations: {6, 11, 12, 15, 16, 20, 21, 23, 25, 27, 30, 32, 33},
 		domain.AppTravel:      {1, 4, 5, 6, 29, 35},
 	}, h.Lines)
+	// Years the budgets cover, and (for a budget admin) the ones that can be started now.
+	a.handle("GET /budgets/years", domain.Gate{domain.AppAllocations: {1, 23}, domain.AppTravel: {1, 5, 29, 35, 49}}, h.Years)
+	a.handle("POST /budgets/years", adminGate, h.StartYear)
 	a.handleIdem("POST /budgets/lines", adminGate, h.CreateLine)
 	a.handle("PUT /budgets/lines/{id}", adminGate, h.UpdateLine)
 	a.handle("DELETE /budgets/lines/{id}", adminGate, h.RetireLine)

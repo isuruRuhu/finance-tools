@@ -51,6 +51,42 @@ func (h *BudgetHandler) Preview(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, resp)
 }
 
+// Years handles GET /budgets/years.
+func (h *BudgetHandler) Years(w http.ResponseWriter, r *http.Request) {
+	p, ok := permsFrom(w, r)
+	if !ok {
+		return
+	}
+	resp, err := h.svc.Years(r.Context(), p)
+	if err != nil {
+		writeServiceError(w, r, err)
+		return
+	}
+	writeJSON(w, resp)
+}
+
+// StartYear handles POST /budgets/years: 201 when the year was started, 200 when it already had lines.
+func (h *BudgetHandler) StartYear(w http.ResponseWriter, r *http.Request) {
+	p, ok := permsFrom(w, r)
+	if !ok {
+		return
+	}
+	var in domain.BudgetYearStart
+	if !decodeJSON(w, r, &in) {
+		return
+	}
+	y, created, err := h.svc.StartYear(r.Context(), p, in.Year)
+	if err != nil {
+		writeServiceError(w, r, err)
+		return
+	}
+	status := http.StatusOK
+	if created {
+		status = http.StatusCreated
+	}
+	writeJSONStatus(w, status, y)
+}
+
 // Summary handles GET /budgets/summary?year=.
 func (h *BudgetHandler) Summary(w http.ResponseWriter, r *http.Request) {
 	p, ok := permsFrom(w, r)

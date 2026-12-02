@@ -122,6 +122,8 @@ var budgetRoutes = []struct{ method, path, body string }{
 	{http.MethodGet, "/budgets/readiness", ""},
 	{http.MethodGet, "/budgets/leadership-approvers", ""},
 	{http.MethodPut, "/budgets/leadership-approvers", `{"emails":["l@wso2.com"]}`},
+	{http.MethodGet, "/budgets/years", ""},
+	{http.MethodPost, "/budgets/years", `{"year":2099}`},
 }
 
 func TestBudgetRoutes_OffRegistersNothing(t *testing.T) {
@@ -140,7 +142,7 @@ func TestBudgetRoutes_Gates(t *testing.T) {
 		// Every employee passes the owner routes: the service says who owns a line.
 		want := http.StatusForbidden
 		switch {
-		case c.path == "/budgets/approvals":
+		case c.path == "/budgets/approvals", c.method == http.MethodGet && c.path == "/budgets/years":
 			want = http.StatusOK
 		case strings.HasSuffix(c.path, "/approval"):
 			want = http.StatusConflict // the allocation is not waiting (the line is unknown to this fake)
@@ -191,6 +193,15 @@ func TestBudgetRoutes_Gates(t *testing.T) {
 	}
 	if got := status(agent, http.MethodPost, "/budgets/allocations/A1/approval", `{"decision":"Approved"}`); got != http.StatusForbidden {
 		t.Errorf("agent decision = %d", got)
+	}
+	// Starting a year is for a budget admin; a year that cannot be started is a plain 400, and the list always carries
+	// an array of startable years (empty for everyone else).
+	both0 := newBudgetRouter(true, "app-travel-admin-super", "app-allocations-admin-super")
+	if got := status(both0, http.MethodPost, "/budgets/years", `{"year":2099}`); got != http.StatusBadRequest {
+		t.Errorf("start 2099 = %d, want 400", got)
+	}
+	if rec := allocDo(employee, http.MethodGet, "/budgets/years", ""); !strings.Contains(rec.Body.String(), `"startable":[]`) {
+		t.Errorf("employee years = %s", rec.Body)
 	}
 	one := newBudgetRouter(true, "app-travel-admin-super")
 	if got := status(one, http.MethodDelete, "/budgets/lines/1", ""); got != http.StatusForbidden {

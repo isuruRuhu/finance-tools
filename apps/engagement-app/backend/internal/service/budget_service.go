@@ -23,6 +23,7 @@ import (
 	"log/slog"
 	"net/mail"
 	"regexp"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -69,6 +70,9 @@ type BudgetOptions struct {
 type BudgetScreen interface {
 	Preview(ctx context.Context, q BudgetPreviewQuery) (domain.BudgetPreview, error)
 	Summary(ctx context.Context, p domain.Perms, year int) (domain.BudgetSummary, error)
+	Years(ctx context.Context, p domain.Perms) (domain.BudgetYearsResponse, error)
+	// StartYear copies the latest earlier year into a year (budget admins); created is false when it already had lines.
+	StartYear(ctx context.Context, p domain.Perms, year int) (y domain.BudgetYear, created bool, err error)
 	Lines(ctx context.Context, p domain.Perms, year int, includeRetired bool) ([]domain.BudgetLine, error)
 	CreateLine(ctx context.Context, p domain.Perms, in domain.BudgetLineInput) (domain.BudgetLine, error)
 	UpdateLine(ctx context.Context, p domain.Perms, id int, in domain.BudgetLineInput) (domain.BudgetLine, error)
@@ -284,6 +288,77 @@ func (s *BudgetService) typeRules(ctx context.Context) (map[int]budgetRule, erro
 		}
 		return m, nil
 	})
+}
+
+// Years lists the years that have lines and, for a budget admin, the years that can be started now: this year and
+// next, each only when it has no lines and an earlier year has lines to copy from.
+func (s *BudgetService) Years(ctx context.Context, p domain.Perms) (domain.BudgetYearsResponse, error) {
+	years, err := s.years(ctx)
+	if err != nil {
+		return domain.BudgetYearsResponse{}, err
+	}
+	out := domain.BudgetYearsResponse{Years: []domain.BudgetYear{}, Startable: []int{}}
+	have, earliest := map[int]bool{}, 0
+	for _, y := range years {
+		out.Years = append(out.Years, domain.BudgetYear(y))
+		have[y.Year] = true
+		if earliest == 0 || y.Year < earliest {
+			earliest = y.Year
+		}
+	}
+	if budgetAdmin(p) {
+		for _, y := range s.startCandidates() {
+			if !have[y] && earliest != 0 && earliest < y {
+				out.Startable = append(out.Startable, y)
+			}
+		}
+	}
+	return out, nil
+}
+
+// startCandidates are the years a budget admin may start: the current UTC year and the next.
+func (s *BudgetService) startCandidates() []int {
+	y := s.now().UTC().Year()
+	return []int{y, y + 1}
+}
+
+// StartYear starts a budget year from the latest earlier one. A year that already has lines is returned as it is
+// (created false); a year that cannot be started is a 400.
+func (s *BudgetService) StartYear(ctx context.Context, p domain.Perms, year int) (domain.BudgetYear, bool, error) {
+	none := domain.BudgetYear{}
+	if !budgetAdmin(p) {
+		return none, false, engagementForbidden()
+	}
+	find := func() (domain.BudgetYearsResponse, domain.BudgetYear, bool, error) {
+		r, err := s.Years(ctx, p)
+		for _, y := range r.Years {
+			if y.Year == year {
+				return r, y, true, err
+			}
+		}
+		return r, none, false, err
+	}
+	r, y, ok, err := find()
+	if err != nil || ok {
+		return y, false, err
+	}
+	if !slices.Contains(s.startCandidates(), year) {
+		return none, false, budgetBad("Only this year or next year can be started.")
+	}
+	if !slices.Contains(r.Startable, year) {
+		return none, false, budgetBad("There is no earlier year with budget lines to copy from.")
+	}
+	if err := s.entity.EnsureBudgetYear(ctx, year); err != nil {
+		return none, false, err
+	}
+	s.dropCache()
+	if _, y, ok, err = find(); err != nil || !ok {
+		if err == nil {
+			err = budgetBad("There is no earlier year with budget lines to copy from.")
+		}
+		return none, false, err
+	}
+	return y, true, nil
 }
 
 // yearToEnsure is the budget year of a start date for the preview of a trip about to be allocated: its calendar year
