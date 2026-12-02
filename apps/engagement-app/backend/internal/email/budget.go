@@ -196,11 +196,6 @@ type BudgetApprovalTrip struct {
 	EngagementName string
 	Customer       string
 	AllocatedBy    string
-	// AfterRejection: the line was changed after a rejection. PreviousLine and
-	// RejectionReason say what was rejected and why.
-	AfterRejection  bool
-	PreviousLine    string
-	RejectionReason string
 	// Owners, Leadership are To or CC as each email says. Allocator is the CC.
 	Owners     []string
 	Leadership []string
@@ -280,15 +275,6 @@ func BudgetApprovalNeededMessage(s BudgetApprovalSettings, t BudgetApprovalTrip)
 	to := append([]string{}, t.Owners...)
 	subject := subjectFor("Travel Budget Approval Needed", "", tripName(t.TravellerName, t.Country))
 	desc := "This allocation needs your approval against the " + t.Line + " budget line. Any one owner of the line can approve or reject it. The travel request is created after the budget is approved."
-	if t.AfterRejection {
-		subject = "[Engagement App] Travel Budget Approval Needed: line changed after rejection " + tripName(t.TravellerName,
-			t.Country)
-		desc = "The budget line was changed to " + t.Line + " after the budget of " + t.PreviousLine + " was rejected."
-		if t.RejectionReason != "" {
-			desc += " The reason was: " + t.RejectionReason + "."
-		}
-		desc += " Any one owner of the new line can approve or reject it. The travel request is created after the budget is approved."
-	}
 	if t.OverBudget {
 		over := t.OverByUSD
 		desc += " This trip would go over by " + budgetUSD(&over) + "."
@@ -393,7 +379,7 @@ func BudgetDecisionMessage(s BudgetApprovalSettings, t BudgetApprovalTrip, appro
 			detailsSection("What You Can Do",
 				row{"Right Now", "No travel request has been created for this allocation."},
 				row{"Talk It Through", "Talk to " + who + ", named above, about the reason."},
-				row{"Ask Again", "If the trip is still needed, cancel this allocation and add the person again. That starts a new request for approval, with the same dates or different ones."})
+				row{"Ask Again", "If the trip is still needed, add the person to the engagement again. That starts a new request for approval."})
 	}
 	return Message{
 		App:        AppTravel,

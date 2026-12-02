@@ -60,6 +60,11 @@ type AllocationRowBudget struct {
 	// Reason is the rejection's reason, only for the traveller, the allocator, the
 	// line's owners, leadership and people who may view budgets (else null).
 	Reason *string `json:"reason"`
+	// Stage ("owner" or "special"), DecidedBy and DecidedAt say who rejected the budget and when; shown to the same
+	// people as Reason and only for a Rejected state.
+	Stage     string  `json:"stage,omitempty"`
+	DecidedBy *string `json:"decidedBy,omitempty"`
+	DecidedAt *string `json:"decidedAt,omitempty"`
 }
 
 // Allocation is an engagement allocation (openapi Allocation).

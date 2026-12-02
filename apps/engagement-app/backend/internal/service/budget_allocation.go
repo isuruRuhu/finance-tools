@@ -59,7 +59,7 @@ func (s *BudgetService) Settle(ctx context.Context, p domain.Perms, res TripResu
 		return nil
 	}
 	s.dropFigures()
-	s.notifyRow(ctx, res.Budget.Record, notifyHint{})
+	s.notifyRow(ctx, res.Budget.Record)
 	v := s.viewOfRecord(ctx, res.Budget.Record)
 	if res.JobNumber != nil {
 		v.JobNumber = *res.JobNumber
@@ -205,6 +205,12 @@ func (s *BudgetService) RowBudgetFunc(ctx context.Context,
 		}
 		if reasonVisible {
 			v.Reason = a.Budget.Reason
+			if v.State == domain.BudgetStateRejected {
+				v.DecidedBy, v.DecidedAt = a.Budget.DecidedBy, a.Budget.DecidedAt
+				if st := a.Budget.RejectedStage; st != nil {
+					v.Stage = map[string]string{domain.BudgetStageOwner: "owner", domain.BudgetStageLeadership: "special"}[*st]
+				}
+			}
 		}
 		return v
 	}
@@ -658,7 +664,7 @@ func (s *BudgetService) DecideAllocation(ctx context.Context, p domain.Perms, al
 	// The state the entity left the row in has its email sent once, whoever gets there first (this
 	// call, a retry or the sweep). A refused decision leaves the row decided afresh, with a state of
 	// its own: its emails (the owners asked again, or even the trip's) follow the same rule.
-	s.notifyRow(ctx, res.Record, notifyHint{})
+	s.notifyRow(ctx, res.Record)
 	if res.Refused != "" {
 		return none, &apierror.ConflictError{Msg: res.Refused}
 	}
@@ -679,74 +685,6 @@ func containsFold(list []string, addr string) bool {
 		}
 	}
 	return false
-}
-
-// ChangeAllocationLine sets another line on a Rejected allocation. Only a
-// super admin of both apps may, and only here: a rejection is final for
-// everyone else. The flow restarts on the new line. The previous decision is
-// kept by the entity in the audit trail.
-func (s *BudgetService) ChangeAllocationLine(ctx context.Context, p domain.Perms, allocationID string,
-	lineID int) (domain.AllocationBudgetView, error) {
-	none := domain.AllocationBudgetView{}
-	if !budgetAdmin(p) {
-		return none, engagementForbidden()
-	}
-	rec, err := s.entity.AllocationBudget(ctx, allocationID)
-	if allocUpstreamNotFound(err) {
-		return none, &apierror.NotFoundError{Msg: "No budget decision was found for allocation " + allocationID + "."}
-	}
-	if budgetUnavailable(err) {
-		return none, errBudgetsNotActive
-	}
-	if err != nil {
-		return none, err
-	}
-	if rec.Status != engagemententity.AllocationBudgetRejected {
-		return none, &apierror.ConflictError{Msg: "The budget of this allocation was not rejected."}
-	}
-	if rec.BudgetYear == nil {
-		return none, &apierror.ConflictError{Msg: "This allocation has no budget year."}
-	}
-	lines, err := s.lines(ctx, *rec.BudgetYear)
-	if err != nil {
-		return none, err
-	}
-	var line *engagemententity.BudgetLine
-	for i := range lines {
-		if lines[i].ID == lineID && lines[i].Status == domain.BudgetLineActive {
-			line = &lines[i]
-		}
-	}
-	if line == nil {
-		return none, budgetBad("Choose an Active budget line of the allocation's year.")
-	}
-	res, err := s.entity.ChangeAllocationBudgetLine(ctx, allocationID, lineID, p.Email)
-	var up *apierror.UpstreamError
-	if errors.As(err, &up) && up.StatusCode == http.StatusConflict {
-		return none, &apierror.ConflictError{Msg: up.Msg}
-	}
-	if err != nil {
-		return none, err
-	}
-	slog.InfoContext(ctx, "budget line set after rejection", "allocation", allocationID, "previousLine",
-		intOr(rec.BudgetLineID), "newLine", lineID)
-	s.dropFigures()
-	s.notifyRow(ctx, res.Record, notifyHint{before: &rec})
-	return s.viewOfRecord(ctx, res.Record), nil
-}
-
-// lineName is the display name of a line by id, "" when unknown.
-func (s *BudgetService) lineName(ctx context.Context, id int) string {
-	lines, err := s.allLines(ctx)
-	if err != nil {
-		return ""
-	}
-	for _, l := range lines {
-		if l.ID == id {
-			return budgetLineName(l)
-		}
-	}
-	return ""
 }
 
 // ── Continuation and reconciliation ─────────────────────────────────────────
@@ -780,7 +718,7 @@ func (s *BudgetService) reconcileNow(ctx context.Context, allocationTypeID int,
 	}
 	for _, r := range res.Results {
 		s.dropFigures()
-		s.notifyRow(ctx, r.Record, notifyHint{})
+		s.notifyRow(ctx, r.Record)
 	}
 	if res.Missing+res.Evaluated+res.Withdrawn+res.NeedsAttention+res.Failed > 0 || res.Capped || res.Aborted {
 		slog.InfoContext(ctx, "budget reconciliation", "type", allocationTypeID, "missing", res.Missing, "evaluated",

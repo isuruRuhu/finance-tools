@@ -84,6 +84,15 @@ func (s *BudgetService) RequireLine(ctx context.Context, allocationTypeID int, s
 	return nil
 }
 
+// BudgetRejectedReason is the `reason` of the 409 that refuses to confirm an allocation whose budget was rejected.
+const BudgetRejectedReason = "budget_rejected"
+
+// BudgetRejected is the check behind that refusal (see BudgetHooks).
+func (s *BudgetService) BudgetRejected(ctx context.Context, allocationID string) bool {
+	rec, err := s.entity.AllocationBudget(ctx, allocationID)
+	return err == nil && rec.Status == engagemententity.AllocationBudgetRejected
+}
+
 // TypeLines answers the line of an allocation type for the lists that carry it, from the cached lines and rules:
 // ok is false (and the lists carry nothing) unless approval is enforced now.
 func (s *BudgetService) TypeLines(ctx context.Context) (lookup func(allocationTypeID int) *domain.EngagementBudgetLine, ok bool) {

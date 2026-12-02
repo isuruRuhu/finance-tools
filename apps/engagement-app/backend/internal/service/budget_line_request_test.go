@@ -291,3 +291,69 @@ func TestRequestLine_AnAllocationTypeOfAnotherEngagementTypeIsForbiddenAndLeaves
 		t.Fatalf("an authorised caller is not told it was already asked: %+v %v", r, err)
 	}
 }
+
+func rejectedAllocation(f *flow, travel, clearance string) {
+	f.ent.allocations["A0000000099"] = engagemententity.AllocationRecord{ID: "A0000000099", Email: "jane@wso2.com",
+		StartDate: "2027-02-01", EndDate: "2027-02-05", ClearanceStatus: sp(clearance), IsTravelRequired: sp(travel),
+		AddedBy: sp("mgr@wso2.com"), AllocationTypeID: ip(12), EngagementID: sp("E07201"),
+		Engagement: &engagemententity.AllocationEngagementRef{ID: "E07201", EngagementTypeID: 1}}
+}
+
+func isBudgetRejected(err error) bool {
+	var ce *apierror.ConflictError
+	return errors.As(err, &ce) && ce.Reason == BudgetRejectedReason &&
+		ce.Msg == "The travel budget for this allocation was not approved. Add the person to the engagement again to request a new approval."
+}
+
+// An allocation whose travel budget was rejected cannot be moved back to a status that needs a trip (it would never
+// get one); other changes stay allowed, and allocations without travel or without a rejected budget are not affected.
+func TestUpdateStatus_ARejectedBudgetCannotBeReconfirmed(t *testing.T) {
+	ctx := context.Background()
+	perms := allocPerms(6, 16, 20, 21, 32, 33)
+	f := newFlow(true, true)
+	f.bf.addAlloc(rec("Rejected", 2))
+	rejectedAllocation(f, "Yes", "Rejected - Other")
+	for _, to := range []string{"Confirmed", "Confirmed - Visa Pending"} {
+		if _, err := f.alloc.UpdateStatus(ctx, perms, "A0000000099", domain.AllocationStatusUpdate{ClearanceStatus: sp(to)}); !isBudgetRejected(err) {
+			t.Errorf("to %s: %v", to, err)
+		}
+	}
+	if _, err := f.alloc.UpdateStatus(ctx, perms, "A0000000099", domain.AllocationStatusUpdate{ClearanceStatus: sp("Allocation Cancelled")}); err != nil {
+		t.Errorf("cancelling stays allowed: %v", err)
+	}
+	f = newFlow(true, true)
+	f.bf.addAlloc(rec("Rejected", 2))
+	rejectedAllocation(f, "No", "Rejected - Other")
+	if _, err := f.alloc.UpdateStatus(ctx, perms, "A0000000099", domain.AllocationStatusUpdate{ClearanceStatus: sp("Confirmed")}); err != nil {
+		t.Errorf("no travel needed: %v", err)
+	}
+	f = newFlow(true, true) // rejected for a non-budget reason: no budget row at all
+	rejectedAllocation(f, "Yes", "Rejected - Other")
+	if _, err := f.alloc.UpdateStatus(ctx, perms, "A0000000099", domain.AllocationStatusUpdate{ClearanceStatus: sp("Confirmed")}); isBudgetRejected(err) {
+		t.Errorf("a non-budget rejection is not final: %v", err)
+	}
+}
+
+// The allocation's budget object says who rejected it and when, under the names the webapp reads.
+func TestRowBudget_SaysWhoRejectedAndWhen(t *testing.T) {
+	svc, _, _ := lineRequestSvc(t, "owner@example.com")
+	line := 2
+	rec := engagemententity.AllocationRecord{Email: "jane@wso2.com", Budget: &engagemententity.AllocationBudgetRef{Status: "Rejected",
+		BudgetLineID: &line, BudgetYear: ip(2027), Reason: sp("No"), AddedBy: "mgr@wso2.com", RejectedStage: sp("LEADERSHIP"),
+		DecidedBy: sp("lead@wso2.com"), DecidedAt: sp("2027-01-05T10:00:00")}}
+	v := svc.RowBudget(context.Background(), budgetAdminPerms(), rec)
+	b, _ := json.Marshal(v)
+	if v == nil || v.Stage != "special" || !strings.Contains(string(b), `"stage":"special"`) ||
+		!strings.Contains(string(b), `"decidedBy":"lead@wso2.com"`) || !strings.Contains(string(b), `"decidedAt":"2027-01-05T10:00:00"`) {
+		t.Errorf("rejected row = %s", b)
+	}
+	rec.Budget.RejectedStage = sp("OWNER")
+	if v = svc.RowBudget(context.Background(), budgetAdminPerms(), rec); v.Stage != "owner" {
+		t.Errorf("owner stage = %q", v.Stage)
+	}
+	rec.Budget.Status = "Pending"
+	b, _ = json.Marshal(svc.RowBudget(context.Background(), budgetAdminPerms(), rec))
+	if strings.Contains(string(b), "stage") || strings.Contains(string(b), "decidedBy") {
+		t.Errorf("a row that is not rejected carries no decision: %s", b)
+	}
+}

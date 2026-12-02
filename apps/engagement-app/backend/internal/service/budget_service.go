@@ -84,8 +84,6 @@ type BudgetScreen interface {
 	Approvals(ctx context.Context, p domain.Perms, decided bool, allocationID string, limit, offset int) (domain.BudgetApprovalPage, error)
 	DecideAllocation(ctx context.Context, p domain.Perms, allocationID string,
 		in domain.BudgetApprovalDecide) (domain.AllocationBudgetView, error)
-	ChangeAllocationLine(ctx context.Context, p domain.Perms, allocationID string,
-		lineID int) (domain.AllocationBudgetView, error)
 	// Readiness lists what is missing before approval is enforced (budget admins only).
 	Readiness(ctx context.Context, p domain.Perms) (domain.BudgetReadiness, error)
 	LeadershipApprovers(ctx context.Context, p domain.Perms) ([]string, error)
@@ -122,6 +120,9 @@ type BudgetHooks interface {
 	// enforced and its allocation type has no line for the year of startDate. added is when the allocation was
 	// added ("" for one being added now); one added before go-live is never refused.
 	RequireLine(ctx context.Context, allocationTypeID int, startDate, added string) error
+	// BudgetRejected reports whether the allocation's travel budget was rejected (final): such an allocation cannot be
+	// moved back to a status that needs a trip. Anything unreadable says no.
+	BudgetRejected(ctx context.Context, allocationID string) bool
 	// SetTripCreatedHook sets what sends the allocation's own email once its trip exists
 	// (the confirmation). It is the ONLY place that email is sent for a budgeted trip, and
 	// it returns an error when it could not (the state is then retried).

@@ -416,11 +416,6 @@ type BudgetApprovalDecide struct {
 	StateKey string `json:"stateKey"`
 }
 
-// TripBudgetSet is the body of PUT /budgets/allocations/{allocationId}/line.
-type TripBudgetSet struct {
-	BudgetLineID *int `json:"budgetLineId"`
-}
-
 // EngagementBudgetLine is the line set on an engagement.
 type EngagementBudgetLine struct {
 	Code string `json:"code"`

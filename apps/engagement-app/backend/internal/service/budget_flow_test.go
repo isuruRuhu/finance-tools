@@ -363,62 +363,6 @@ func TestFlow_OnlyOwnersAndSuperAdminsDecide(t *testing.T) {
 	}
 }
 
-// Nobody but a super admin of both apps changes a line, in any state. From
-// Rejected the flow restarts on the new line and its owners are asked.
-func TestFlow_OnlySuperAdminSetsAnotherLineAfterARejection(t *testing.T) {
-	ctx := context.Background()
-	for _, status := range []string{"Pending", "PendingLeadership", "Rejected", "Approved", "NoLine"} {
-		f := newFlow(true, true)
-		f.bf.addAlloc(rec(status, 2))
-		creator := domain.Perms{Email: "mgr@wso2.com", Alloc: domain.NewPrivilegeSet([]int{6, 16, 21}),
-			Travel: domain.NewPrivilegeSet([]int{1, 5, 29})}
-		for name, p := range map[string]domain.Perms{"creator": creator, "owner": ownerPerms("owner1@wso2.com"),
-			"only the allocations group": {Email: "x@wso2.com", Alloc: domain.NewPrivilegeSet([]int{23}),
-				Travel:     domain.NewPrivilegeSet([]int{29}),
-				AllocRoles: []string{domain.AllocationsSuperAdminGroup}}} {
-			if _, err := f.bs.ChangeAllocationLine(ctx, p, "A0000000099", 1); !isForbidden(err) {
-				t.Errorf("%s (%s): %v", name, status, err)
-			}
-		}
-		if len(f.bf.resolved) != 0 {
-			t.Errorf("%s: a forbidden change reached the entity", status)
-		}
-	}
-	// A super admin from Rejected: another line that needs approval asks its owners.
-	f := newFlow(true, true)
-	f.bf.lines[0].HolderEmails, f.bf.lines[0].ApprovalRequired = []string{"eu-owner@wso2.com"}, true
-	f.bf.addAlloc(func() engagemententity.AllocationBudget { r := rec("Rejected", 2); r.Reason = sp("No"); return r }())
-	v, err := f.bs.ChangeAllocationLine(ctx, budgetAdminPerms(), "A0000000099", 1)
-	f.bs.wait()
-	if err != nil || v.State != "PendingApproval" || v.Line == nil || v.Line.LineID != 1 {
-		t.Fatalf("view = %+v %v", v, err)
-	}
-	if len(f.budget.sent) != 1 || joined(f.budget.sent[0].To) != "eu-owner@wso2.com" || joined(f.budget.sent[0].CC) != "mgr@wso2.com,jane@wso2.com" {
-		t.Errorf("mails = %+v", f.budget.sent)
-	}
-	// A line that needs no approval creates the trip (and sends the allocation email).
-	f = newFlow(true, true)
-	f.bf.addAlloc(rec("Rejected", 2))
-	if v, err = f.bs.ChangeAllocationLine(ctx, budgetAdminPerms(), "A0000000099",
-		3); err != nil || v.State != "Approved" || v.JobNumber == "" {
-		t.Fatalf("no approval line: %+v %v", v, err)
-	}
-	f.bs.wait()
-	if len(f.mail.sent) == 0 {
-		t.Error("the allocation email was not sent for the created trip")
-	}
-	// Only a Rejected allocation, only an Active line of its year.
-	f = newFlow(true, true)
-	f.bf.addAlloc(rec("Pending", 2))
-	if _, err := f.bs.ChangeAllocationLine(ctx, budgetAdminPerms(), "A0000000099", 1); !isConflict(err) {
-		t.Errorf("not rejected: %v", err)
-	}
-	f.bf.addAlloc(rec("Rejected", 2))
-	if _, err := f.bs.ChangeAllocationLine(ctx, budgetAdminPerms(), "A0000000099", 99); !isAllocValidation(err, "") {
-		t.Errorf("unknown line: %v", err)
-	}
-}
-
 // The fallback for a race: the check saw a line, the line was gone when the entity decided. The allocation is
 // saved, no trip, the client is told, and one email goes to the recipients with the allocator in CC, once.
 func TestFlow_NoLineSavesTheAllocationAndEmailsOnce(t *testing.T) {

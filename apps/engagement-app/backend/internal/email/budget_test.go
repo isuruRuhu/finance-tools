@@ -92,15 +92,6 @@ func TestBudgetApprovalNeededMessage(t *testing.T) {
 			t.Errorf("%s has a semicolon: %q", k, v)
 		}
 	}
-	// After a rejection the new owners are told what was rejected and why.
-	tr := approvalTrip()
-	tr.AfterRejection, tr.PreviousLine, tr.RejectionReason = true, "Sales: EU", "Too late"
-	m = BudgetApprovalNeededMessage(s, tr)
-	if !strings.Contains(m.Content["description"], "Sales: EU") || !strings.Contains(m.Content["description"],
-		"Too late") ||
-		strings.Join(m.CC, ",") != "alloc@example.com,jane@example.com" {
-		t.Errorf("after rejection = %+v", m)
-	}
 }
 
 // Special Approval Needed: To the special approvers, CC the owners, the allocator and the traveller, with the breakdown.
@@ -163,7 +154,7 @@ func TestBudgetDecisionMessage_IsAddressedToTheAllocator(t *testing.T) {
 		t.Errorf("rejection: %+v", m.Content)
 	}
 	for _, want := range []string{"Unfortunately, the budget owner has not approved the travel budget for this allocation.", "Reason Given",
-		"No travel request has been created", "cancel this allocation and add the person again"} {
+		"No travel request has been created", "add the person to the engagement again. That starts a new request for approval."} {
 		if !strings.Contains(page, want) {
 			t.Errorf("rejection page lacks %q", want)
 		}

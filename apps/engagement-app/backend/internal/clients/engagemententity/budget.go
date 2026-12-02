@@ -51,10 +51,6 @@ type BudgetAPI interface {
 	// creates the trip when the decision completes the budget.
 	DecideAllocationBudget(ctx context.Context, allocationID string,
 		in AllocationBudgetDecisionRequest) (AllocationBudgetDecision, error)
-	// ChangeAllocationBudgetLine sets another line on a Rejected allocation (a
-	// super admin's act) and restarts the flow on it.
-	ChangeAllocationBudgetLine(ctx context.Context, allocationID string, lineID int,
-		updatedBy string) (AllocationBudgetDecision, error)
 	LeadershipApprovers(ctx context.Context) ([]string, error)
 	SaveLeadershipApprovers(ctx context.Context, emails []string, updatedBy string) ([]string, error)
 	// ReconcileAllocationBudgets asks the entity to repair what a crash or failure left behind (see

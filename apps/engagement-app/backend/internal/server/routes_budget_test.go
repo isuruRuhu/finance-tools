@@ -118,7 +118,6 @@ var budgetRoutes = []struct{ method, path, body string }{
 	{http.MethodPut, "/budgets/allocation-type-rules/12", `{"ruleKind":"NONE"}`},
 	{http.MethodGet, "/budgets/approvals", ""},
 	{http.MethodPost, "/budgets/allocations/A1/approval", `{"decision":"Approved"}`},
-	{http.MethodPut, "/budgets/allocations/A1/line", `{"budgetLineId":1}`},
 	{http.MethodGet, "/budgets/readiness", ""},
 	{http.MethodGet, "/budgets/leadership-approvers", ""},
 	{http.MethodPut, "/budgets/leadership-approvers", `{"emails":["l@wso2.com"]}`},
@@ -181,11 +180,9 @@ func TestBudgetRoutes_Gates(t *testing.T) {
 	if got := status(allocator, http.MethodGet, "/budgets/summary", ""); got != http.StatusForbidden {
 		t.Errorf("allocator summary = %d", got)
 	}
-	// Nobody but a super admin of both apps changes a line on an allocation: the creator, the Travel Team, an owner.
-	for _, who := range []string{"allocator", "travel-team", "travel-agent", "wso2-employees"} {
-		if got := status(newBudgetRouter(true, who), http.MethodPut, "/budgets/allocations/A1/line", `{"budgetLineId":1}`); got != http.StatusForbidden {
-			t.Errorf("%s change allocation line = %d", who, got)
-		}
+	// There is no route to give a rejected allocation another line.
+	if got := status(newBudgetRouter(true, "app-travel-admin-super", "app-allocations-admin-super"), http.MethodPut, "/budgets/allocations/A1/line", `{"budgetLineId":1}`); got != http.StatusNotFound && got != http.StatusMethodNotAllowed {
+		t.Errorf("change allocation line = %d, want it gone", got)
 	}
 	// Travel Agents neither see budgets nor decide.
 	agent := newBudgetRouter(true, "travel-agent")

@@ -42,12 +42,6 @@ import (
 // the stragglers. A send that succeeded but could not be marked done is sent
 // again by a later pass: delivery is at least once, never concurrent.
 
-// notifyHint is what only the request that moved the row knows.
-type notifyHint struct {
-	// before is the row as it was before a super admin gave a rejected allocation another line.
-	before *engagemententity.AllocationBudget
-}
-
 // notifiable are the states that have an email.
 func notifiable(status string) bool {
 	switch status {
@@ -74,14 +68,14 @@ func newClaimID() string {
 const budgetNotifyMaxFailures = 6
 
 // notifyRow sends the emails of the row's current state in the background.
-func (s *BudgetService) notifyRow(ctx context.Context, rec engagemententity.AllocationBudget, hint notifyHint) {
+func (s *BudgetService) notifyRow(ctx context.Context, rec engagemententity.AllocationBudget) {
 	if !notifiable(rec.Status) || rec.StateKey == "" || (rec.NotifiedKey == rec.StateKey && !s.confirmDue(rec)) {
 		return
 	}
 	goSafe(ctx, &s.bg, nil, func() {
 		mctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 60*time.Second)
 		defer cancel()
-		s.notifyRowSync(mctx, rec, hint)
+		s.notifyRowSync(mctx, rec)
 	})
 }
 
@@ -155,12 +149,11 @@ func (s *BudgetService) unit(ctx context.Context, id, key string, send func() er
 
 // notifyRowSync sends what the row's state still needs: the state's own email (marker notified_key) and, for an
 // Approved state with a trip, the allocation confirmation (marker confirm_notified_key), each on its own.
-func (s *BudgetService) notifyRowSync(ctx context.Context, rec engagemententity.AllocationBudget,
-	hint notifyHint) notifyResult {
+func (s *BudgetService) notifyRowSync(ctx context.Context, rec engagemententity.AllocationBudget) notifyResult {
 	var out notifyResult
 	add := func(r notifyResult) { out.sent += r.sent; out.gaveUp += r.gaveUp }
 	if rec.NotifiedKey != rec.StateKey {
-		add(s.unit(ctx, rec.AllocationID, rec.StateKey, func() error { return s.sendState(ctx, rec, hint) }))
+		add(s.unit(ctx, rec.AllocationID, rec.StateKey, func() error { return s.sendState(ctx, rec) }))
 	}
 	if s.confirmDue(rec) {
 		add(s.unit(ctx, rec.AllocationID, rec.StateKey+confirmSuffix,
@@ -171,7 +164,7 @@ func (s *BudgetService) notifyRowSync(ctx context.Context, rec engagemententity.
 
 // sendState sends the email a state needs, built from the row alone (so the sweep
 // sends exactly what the request would have).
-func (s *BudgetService) sendState(ctx context.Context, rec engagemententity.AllocationBudget, hint notifyHint) error {
+func (s *BudgetService) sendState(ctx context.Context, rec engagemententity.AllocationBudget) error {
 	switch rec.Status {
 	case engagemententity.AllocationBudgetNoLine:
 		year := 0
@@ -196,12 +189,6 @@ func (s *BudgetService) sendState(ctx context.Context, rec engagemententity.Allo
 			t.Leadership = leaders
 			t.Decider, t.Stage = allocStr(rec.OwnerDecidedBy), domain.BudgetStageOwner
 			return s.sendMailSync(ctx, email.BudgetOverApprovalNeeded, t, domainBreakdown(rec.Breakdown))
-		}
-		if b := hint.before; b != nil && b.Status == engagemententity.AllocationBudgetRejected {
-			t.AfterRejection, t.RejectionReason = true, allocStr(b.Reason)
-			if b.BudgetLineID != nil {
-				t.PreviousLine = s.lineName(ctx, *b.BudgetLineID)
-			}
 		}
 		return s.sendMailSync(ctx, email.BudgetApprovalNeeded, t, nil)
 	case engagemententity.AllocationBudgetApproved:
@@ -249,7 +236,7 @@ func (s *BudgetService) notifyPending(ctx context.Context) (notifyResult, error)
 	}
 	var out notifyResult
 	for _, r := range rows {
-		x := s.notifyRowSync(ctx, r, notifyHint{})
+		x := s.notifyRowSync(ctx, r)
 		out.sent += x.sent
 		out.gaveUp += x.gaveUp
 	}

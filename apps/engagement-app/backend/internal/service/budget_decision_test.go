@@ -358,24 +358,6 @@ func TestDecision_NoDuplicateAddressesInEmails(t *testing.T) {
 	}
 }
 
-// The rate date of a trip created after approval is the allocation's, in the entity (see the repository tests);
-// here the backend's part: the line change after a rejection names the super admin, never the allocator.
-func TestDecision_LineChangedAfterRejectionTextNamesASuperAdmin(t *testing.T) {
-	f := newFlow(true, true)
-	f.bf.lines[0].HolderEmails, f.bf.lines[0].ApprovalRequired = []string{"eu-owner@wso2.com"}, true
-	r := rec("Rejected", 2)
-	r.Reason = sp("No")
-	f.bf.addAlloc(r)
-	if _, err := f.bs.ChangeAllocationLine(context.Background(), budgetAdminPerms(), "A0000000099", 1); err != nil {
-		t.Fatal(err)
-	}
-	f.bs.wait()
-	if d := f.budget.sent[0].Content["description"]; !strings.Contains(d, "The budget line was changed to") || strings.Contains(d,
-		"allocator chose") {
-		t.Errorf("description = %q", d)
-	}
-}
-
 // The preview's needsSpecialApproval is the rule of the decision: it agrees with what an owner's approval does with
 // left above zero, at exactly zero and below zero, and is false when the line needs no owner approval.
 func TestPreview_NeedsSpecialApprovalAgreesWithTheDecision(t *testing.T) {

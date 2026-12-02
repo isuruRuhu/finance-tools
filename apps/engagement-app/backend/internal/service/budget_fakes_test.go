@@ -53,13 +53,11 @@ type budgetFake struct {
 	allocs    map[string]engagemententity.AllocationBudget
 	leaders   []string
 	alDecided []engagemententity.AllocationBudgetDecisionRequest
-	resolved  []string
 	nextJob   int
 	// failYears makes BudgetYears fail (an outage or the tables-missing marker).
 	failYears error
-	// failResolve makes the first n resolves fail. staleOnDecide answers a decision with the 409 of an
-	// allocation that changed and leaves the record restarted (NoLine), as the entity does.
-	failResolve   int
+	// staleOnDecide answers a decision with the 409 of an allocation that changed and leaves the record
+	// restarted (NoLine), as the entity does.
 	staleOnDecide bool
 	// failReconcile makes the first n reconciliation calls fail with reconcileErr; unensured are the
 	// confirmed allocations whose budget step was lost (the process died after the commit).
@@ -425,41 +423,6 @@ func (f *budgetFake) DecideAllocationBudget(_ context.Context, id string,
 		a.LeadershipDecidedBy = &by
 	}
 	a.Breakdown = in.Breakdown
-	f.put(&a)
-	res.Record = a
-	return res, nil
-}
-
-func (f *budgetFake) ChangeAllocationBudgetLine(_ context.Context, id string, lineID int,
-	_ string) (engagemententity.AllocationBudgetDecision, error) {
-	return f.restart(id, lineID, "Rejected")
-}
-
-func (f *budgetFake) restart(id string, lineID int, from string) (engagemententity.AllocationBudgetDecision, error) {
-	f.mu.Lock()
-	defer f.mu.Unlock()
-	if f.failResolve > 0 {
-		f.failResolve--
-		return engagemententity.AllocationBudgetDecision{}, upstream(500)
-	}
-	a := f.allocs[id]
-	if a.Status != from {
-		return engagemententity.AllocationBudgetDecision{}, upstream(409)
-	}
-	f.resolved = append(f.resolved, id)
-	a.BudgetLineID, a.Reason, a.OwnerDecidedBy, a.OverBudget = &lineID, nil, nil, false
-	res := engagemententity.AllocationBudgetDecision{}
-	a.Status = "Approved"
-	for _, l := range f.lines {
-		if l.ID == lineID && l.ApprovalRequired && len(l.HolderEmails) > 0 {
-			a.Status = "Pending"
-		}
-	}
-	if a.Status == "Approved" {
-		job := "TRV-2027-02-0002"
-		a.JobNumber = &job
-		res.JobNumber, res.TripCreated = &job, true
-	}
 	f.put(&a)
 	res.Record = a
 	return res, nil

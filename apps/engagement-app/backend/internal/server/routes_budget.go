@@ -105,7 +105,6 @@ func registerBudgetRoutes(a *area) {
 	// Owners (then leadership) decide an allocation. The service checks who.
 	a.handle("POST /budgets/allocations/{allocationId}/approval", ownerGate, h.DecideAllocation)
 	// A super admin of both apps sets another line on a rejected allocation.
-	a.handle("PUT /budgets/allocations/{allocationId}/line", adminGate, h.ChangeAllocationLine)
 	a.handle("GET /budgets/readiness", adminGate, h.Readiness)
 	a.handle("GET /budgets/leadership-approvers", adminGate, h.LeadershipApprovers)
 	a.handle("PUT /budgets/leadership-approvers", adminGate, h.SaveLeadershipApprovers)

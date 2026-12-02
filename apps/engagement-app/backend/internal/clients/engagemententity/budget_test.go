@@ -146,10 +146,6 @@ func TestAllocationBudgetClient(t *testing.T) {
 	if sent["stage"] != "OWNER" || sent["overBudget"] != true || sent["breakdown"] == nil || sent["decidedBy"] != "o@wso2.com" {
 		t.Errorf("decision body = %s", got.body)
 	}
-	if _, err := c.ChangeAllocationBudgetLine(ctx, "A1", 9,
-		"sa@wso2.com"); err != nil || got.method != "PUT" || got.uri != "/budgets/allocations/A1/line" {
-		t.Errorf("change line %v %s %s", err, got.method, got.uri)
-	}
 	c, got = budgetServer(t, `{"emails":["l@wso2.com"]}`)
 	if e, err := c.SaveLeadershipApprovers(ctx, []string{"l@wso2.com"},
 		"sa@wso2.com"); err != nil || len(e) != 1 || got.method != "PUT" || got.uri != "/budgets/leadership-approvers" {

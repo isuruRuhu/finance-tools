@@ -1247,7 +1247,7 @@ paths:
         '403': { $ref: '#/components/responses/Forbidden' }
         '404': { $ref: '#/components/responses/NotFound' }
         '409':
-          description: 'Another active allocation of the person overlaps (OverlapError). Confirming an allocation that needs travel is also refused with reason `budget_line_missing` while budgets are enforced and its allocation type has no budget line; it stays as it was.'
+          description: 'Another active allocation of the person overlaps (OverlapError). Confirming an allocation that needs travel is also refused with reason `budget_line_missing` while budgets are enforced and its allocation type has no budget line; it stays as it was. Moving an allocation whose travel budget was rejected back to Confirmed or Confirmed - Visa Pending is refused with reason `budget_rejected` ("The travel budget for this allocation was not approved. Add the person to the engagement again to request a new approval."); cancelling or other rejections stay allowed.'
           content:
             application/json:
               schema: { $ref: '#/components/schemas/OverlapError' }
@@ -2922,36 +2922,6 @@ paths:
             application/json:
               schema: { $ref: '#/components/schemas/Error' }
 
-  /budgets/allocations/{allocationId}/line:
-    put:
-      tags: [Budgets]
-      summary: Set another budget line on a rejected allocation (super admin of both apps)
-      description: 'The only way out of a rejection, and the only change of a line anywhere: nobody else (not the creator, not the Travel Team, not an owner) may. Any Active line of the allocation''s year. The flow restarts on it: its owners are asked when it requires approval, else the travel request is created. The previous decision stays in the audit trail.'
-      operationId: budgetChangeAllocationLine
-      x-privileges: { allocations: [23], travel: [29] }
-      parameters:
-        - { name: allocationId, in: path, required: true, schema: { type: string } }
-      requestBody:
-        required: true
-        content:
-          application/json:
-            schema:
-              type: object
-              required: [budgetLineId]
-              properties:
-                budgetLineId: { type: integer }
-      responses:
-        '200':
-          description: The allocation's budget
-          content:
-            application/json:
-              schema: { $ref: '#/components/schemas/AllocationBudgetView' }
-        '400': { $ref: '#/components/responses/BadRequest' }
-        '403': { $ref: '#/components/responses/Forbidden' }
-        '404': { $ref: '#/components/responses/NotFound' }
-        '409': { description: The budget of this allocation was not rejected. }
-        '503': { $ref: '#/components/responses/ServiceUnavailable' }
-
   /budgets/readiness:
     get:
       tags: [Budgets]
@@ -4236,6 +4206,9 @@ components:
             line: { allOf: [{ $ref: '#/components/schemas/BudgetLineRef' }], nullable: true, description: Only for people who may view budgets. }
             year: { type: integer, nullable: true, description: The budget year of the decision. }
             reason: { type: string, nullable: true, description: 'The rejection''s reason, only for the traveller, the allocator, the line''s owners, leadership and people who may view budgets, else null.' }
+            stage: { type: string, enum: [owner, special], description: 'Only for a rejected state: who rejected it (the budget owner or the special approver), shown to the same people as reason.' }
+            decidedBy: { type: string, description: 'Only for a rejected state: who rejected it.' }
+            decidedAt: { type: string, description: 'Only for a rejected state: when (YYYY-MM-DDTHH:MM:SS).' }
         actions: { $ref: '#/components/schemas/AllocationActions' }
     AllocationWithEngagement:
       allOf:

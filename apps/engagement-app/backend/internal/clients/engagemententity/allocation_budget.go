@@ -97,6 +97,10 @@ type AllocationBudgetRef struct {
 	BudgetYear   *int    `json:"budgetYear"`
 	Reason       *string `json:"reason"`
 	AddedBy      string  `json:"addedBy"`
+	// RejectedStage (OWNER or LEADERSHIP), DecidedBy and DecidedAt: who rejected it and when (a Rejected row).
+	RejectedStage *string `json:"rejectedStage"`
+	DecidedBy     *string `json:"decidedBy"`
+	DecidedAt     *string `json:"decidedAt"`
 }
 
 // AllocationBudgetFilter selects the decisions. Statuses are row statuses,
@@ -222,21 +226,6 @@ func (c *HTTPClient) DecideAllocationBudget(ctx context.Context, allocationID st
 	in AllocationBudgetDecisionRequest) (AllocationBudgetDecision, error) {
 	var out AllocationBudgetDecision
 	err := c.rest.Post(ctx, "/budgets/allocations/"+pathSegment(allocationID)+"/decision", in, &out)
-	return out, err
-}
-
-// allocationBudgetLine is the body of a line change of an allocation.
-type allocationBudgetLine struct {
-	BudgetLineID int    `json:"budgetLineId"`
-	UpdatedBy    string `json:"updatedBy"`
-}
-
-// ChangeAllocationBudgetLine calls PUT /budgets/allocations/{allocationId}/line.
-func (c *HTTPClient) ChangeAllocationBudgetLine(ctx context.Context, allocationID string, lineID int,
-	updatedBy string) (AllocationBudgetDecision, error) {
-	var out AllocationBudgetDecision
-	err := c.rest.Do(ctx, http.MethodPut, "/budgets/allocations/"+pathSegment(allocationID)+"/line",
-		allocationBudgetLine{lineID, updatedBy}, &out)
 	return out, err
 }
 

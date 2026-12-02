@@ -257,28 +257,6 @@ func (h *BudgetHandler) DecideAllocation(w http.ResponseWriter, r *http.Request)
 	writeJSON(w, resp)
 }
 
-// ChangeAllocationLine handles PUT /budgets/allocations/{allocationId}/line.
-func (h *BudgetHandler) ChangeAllocationLine(w http.ResponseWriter, r *http.Request) {
-	p, ok := permsFrom(w, r)
-	if !ok {
-		return
-	}
-	var in domain.TripBudgetSet
-	if !decodeJSON(w, r, &in) {
-		return
-	}
-	if in.BudgetLineID == nil {
-		writeServiceError(w, r, &apierror.ValidationError{Msg: "budgetLineId is required."})
-		return
-	}
-	resp, err := h.svc.ChangeAllocationLine(r.Context(), p, r.PathValue("allocationId"), *in.BudgetLineID)
-	if err != nil {
-		writeServiceError(w, r, err)
-		return
-	}
-	writeJSON(w, resp)
-}
-
 // LeadershipApprovers handles GET /budgets/leadership-approvers.
 func (h *BudgetHandler) LeadershipApprovers(w http.ResponseWriter, r *http.Request) {
 	p, ok := permsFrom(w, r)
