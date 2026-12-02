@@ -36,8 +36,6 @@ type AllocationBudgetService interface {
 	Get(ctx context.Context, allocationID string) (domain.AllocationBudget, error)
 	Decide(ctx context.Context, allocationID string,
 		in domain.AllocationBudgetDecisionRequest) (domain.AllocationBudgetDecision, error)
-	ChangeLine(ctx context.Context, allocationID string,
-		in domain.AllocationBudgetLineRequest) (domain.AllocationBudgetDecision, error)
 	Reconcile(ctx context.Context, in domain.BudgetReconcileRequest) (domain.BudgetReconcile, error)
 	LeadershipApprovers(ctx context.Context) (domain.BudgetLeadershipApprovers, error)
 	State() domain.BudgetsState
@@ -147,19 +145,6 @@ func (s *allocationBudgetService) Decide(ctx context.Context, id string,
 		in.OverBudget = false // only the owner stage sends a trip to leadership
 	}
 	out, err := s.repo.Decide(ctx, id, in)
-	return out, allocationBudgetMapErr(err)
-}
-
-// ChangeLine validates the line and restarts a Rejected allocation on it (a super admin's act, checked by the backend).
-func (s *allocationBudgetService) ChangeLine(ctx context.Context, id string,
-	in domain.AllocationBudgetLineRequest) (domain.AllocationBudgetDecision, error) {
-	if err := allocationBudgetReady(); err != nil {
-		return domain.AllocationBudgetDecision{}, err
-	}
-	if in.BudgetLineID <= 0 {
-		return domain.AllocationBudgetDecision{}, budgetBad("budgetLineId is required.")
-	}
-	out, err := s.repo.ChangeLine(ctx, id, in.BudgetLineID, in.UpdatedBy)
 	return out, allocationBudgetMapErr(err)
 }
 

@@ -3014,7 +3014,7 @@ paths:
       tags:
       - Budgets
       summary: Approve or reject at the owner or leadership stage
-      description: Applies only while the row is Pending (OWNER) or PendingLeadership (LEADERSHIP) on budgetLineId, so a decision happens once. An approval that does not go to leadership creates the trip in the same transaction, the way the allocation confirmation does.
+      description: 'Applies only while the row is Pending (OWNER) or PendingLeadership (LEADERSHIP) on budgetLineId, so a decision happens once. An approval that does not go to leadership creates the trip in the same transaction, the way the allocation confirmation does. A rejection also turns the allocation (still Active and Confirmed or Confirmed - Visa Pending) into Rejected - Other, Inactive, with Travel budget not approved: <reason> appended on a new line to its comment, in the allocation database before the rejection commits; if that fails the decision fails and is retried.'
       operationId: budgetAllocationDecide
       parameters:
       - name: allocationId
@@ -3049,56 +3049,6 @@ paths:
                 $ref: '#/components/schemas/ErrorResponse'
         '409':
           description: The allocation is not waiting for that decision (decided already, line changed), it changed after the decision was asked for (fingerprint of traveller, dates, engagement, destination and allocation type differs), or it no longer qualifies for a trip and was Withdrawn, or the request's stateKey is not the row's current one ("This allocation changed. Review it again.")
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/ErrorResponse'
-        '503':
-          description: The budget tables do not exist yet (run Resources/travelapp_table_update_v1.2.0.sql)
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/ErrorResponse'
-  /budgets/allocations/{allocationId}/line:
-    put:
-      tags:
-      - Budgets
-      summary: Set another line on a Rejected allocation
-      description: The act of a super admin of both apps (the backend checks, the entity has no privilege checks). Only while Rejected. The line is validated against the budget year of the allocation's current start date. A line that requires approval makes the row Pending, any other line creates the trip. Earlier decisions are cleared, the previous decision stays in the audit trail. A rejection is final otherwise, and edits of the allocation never clear it.
-      operationId: budgetAllocationChangeLine
-      parameters:
-      - name: allocationId
-        in: path
-        required: true
-        schema:
-          type: string
-      requestBody:
-        required: true
-        content:
-          application/json:
-            schema:
-              $ref: '#/components/schemas/AllocationBudgetLineRequest'
-      responses:
-        '200':
-          description: OK
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/AllocationBudgetDecision'
-        '400':
-          description: Missing budgetLineId
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/ErrorResponse'
-        '404':
-          description: No budget decision for that allocation
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/ErrorResponse'
-        '409':
-          description: The budget of this allocation was not rejected
           content:
             application/json:
               schema:
@@ -6871,15 +6821,6 @@ components:
         refused:
           type: string
           description: Set (status 200) when a decision was refused because the allocation changed after the approvers were asked. The row was decided afresh in the same transaction (record, created) and the caller asks the owners again.
-    AllocationBudgetLineRequest:
-      type: object
-      required:
-      - budgetLineId
-      properties:
-        budgetLineId:
-          type: integer
-        updatedBy:
-          type: string
     AllocationBudgetRef:
       type: object
       properties:
@@ -6896,6 +6837,16 @@ components:
           nullable: true
         addedBy:
           type: string
+        rejectedStage:
+          type: string
+          enum: [OWNER, LEADERSHIP]
+          description: Only on a Rejected row.
+        decidedBy:
+          type: string
+          description: Only on a Rejected row.
+        decidedAt:
+          type: string
+          description: Only on a Rejected row (local time, YYYY-MM-DDTHH:MM:SS).
     BudgetReconcileRequest:
       type: object
       properties:

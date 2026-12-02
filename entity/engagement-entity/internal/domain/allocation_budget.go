@@ -101,6 +101,10 @@ type AllocationBudgetRef struct {
 	BudgetYear   *int    `json:"budgetYear"`
 	Reason       *string `json:"reason"`
 	AddedBy      string  `json:"addedBy"`
+	// RejectedStage (OWNER or LEADERSHIP), DecidedBy and DecidedAt say who rejected it and when; left out otherwise.
+	RejectedStage *string `json:"rejectedStage,omitempty"`
+	DecidedBy     *string `json:"decidedBy,omitempty"`
+	DecidedAt     *string `json:"decidedAt,omitempty"`
 }
 
 // AllocationBudgetFilter selects GET /budgets/allocations.
@@ -153,13 +157,6 @@ type AllocationBudgetDecision struct {
 	// afresh in the same transaction (Record, Created) and the caller asks the
 	// owners again.
 	Refused string `json:"refused,omitempty"`
-}
-
-// AllocationBudgetLineRequest is PUT /budgets/allocations/{allocationId}/line
-// and POST .../resolve.
-type AllocationBudgetLineRequest struct {
-	BudgetLineID int    `json:"budgetLineId"`
-	UpdatedBy    string `json:"updatedBy"`
 }
 
 // BudgetLeadershipApprovers is GET and PUT /budgets/leadership-approvers.

@@ -43,10 +43,6 @@ type AllocationBudgetRepository interface {
 	// that cannot apply is a ConflictError and changes nothing.
 	Decide(ctx context.Context, allocationID string,
 		in domain.AllocationBudgetDecisionRequest) (domain.AllocationBudgetDecision, error)
-	// ChangeLine sets another line on a Rejected row (a super admin's act, the
-	// backend checks) and restarts the flow on it: Pending when the line needs
-	// approval, else the trip is created. The rejection stays in the audit trail.
-	ChangeLine(ctx context.Context, allocationID string, lineID int, actor string) (domain.AllocationBudgetDecision, error)
 	// PendingNotifications lists rows whose current state has not been emailed, is not being
 	// sent and has been that way for at least graceSeconds (the inline sender goes first).
 	PendingNotifications(ctx context.Context, limit, graceSeconds int) ([]domain.AllocationBudget, error)

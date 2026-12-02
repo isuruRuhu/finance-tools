@@ -579,7 +579,9 @@ func budgetRefsOf(ctx context.Context, travel *sql.DB, ids []string) (map[string
 	if !HasBudgetTables() || len(ids) == 0 {
 		return out, nil
 	}
-	rows, err := travel.QueryContext(ctx, `SELECT allocation_id, status, budget_line_id, budget_year, decision_reason, added_by FROM allocation_budget
+	rows, err := travel.QueryContext(ctx, `SELECT allocation_id, status, budget_line_id, budget_year, decision_reason, added_by, rejected_stage,
+			COALESCE(leadership_decided_by, owner_decided_by),
+			DATE_FORMAT(COALESCE(leadership_decided_at, owner_decided_at), '%Y-%m-%dT%H:%i:%s') FROM allocation_budget
 		WHERE allocation_id IN (`+Placeholders(len(ids))+`) AND status != ?`, append(Args(ids), domain.AllocationBudgetWithdrawn)...)
 	if err != nil {
 		return nil, fmt.Errorf("allocation.Search budget refs: %w", err)
@@ -587,15 +589,19 @@ func budgetRefsOf(ctx context.Context, travel *sql.DB, ids []string) (map[string
 	defer rows.Close()
 	for rows.Next() {
 		var (
-			id, st, by string
-			line, year sql.NullInt64
-			reason     sql.NullString
+			id, st, by     string
+			line, year     sql.NullInt64
+			reason         sql.NullString
+			stage, who, at sql.NullString
 		)
-		if err := rows.Scan(&id, &st, &line, &year, &reason, &by); err != nil {
+		if err := rows.Scan(&id, &st, &line, &year, &reason, &by, &stage, &who, &at); err != nil {
 			return nil, fmt.Errorf("allocation.Search budget refs scan: %w", err)
 		}
 		out[id] = &domain.AllocationBudgetRef{Status: st, BudgetLineID: nullInt(line), BudgetYear: nullInt(year),
 			Reason: nullStr(reason), AddedBy: by}
+		if st == domain.AllocationBudgetRejected {
+			out[id].RejectedStage, out[id].DecidedBy, out[id].DecidedAt = nullStr(stage), nullStr(who), nullStr(at)
+		}
 	}
 	return out, rows.Err()
 }

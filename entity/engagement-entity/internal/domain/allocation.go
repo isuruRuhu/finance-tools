@@ -24,6 +24,7 @@ const (
 
 	AllocationClearanceConfirmed            = "Confirmed"
 	AllocationClearanceConfirmedVisaPending = "Confirmed - Visa Pending"
+	AllocationClearanceRejectedOther        = "Rejected - Other"
 
 	// AllocationPartnerEmailPrefix starts every partner consultant's
 	// pseudo-email (partner-allocations-group+PARTNER+FIRST+LAST@wso2.com).

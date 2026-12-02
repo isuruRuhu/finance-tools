@@ -111,20 +111,6 @@ func (h *AllocationBudgetHandler) Decide(w http.ResponseWriter, r *http.Request)
 	h.reply(w, r, resp, err)
 }
 
-// ChangeLine handles PUT /budgets/allocations/{allocationId}/line (a super admin sets another line on a Rejected allocation).
-func (h *AllocationBudgetHandler) ChangeLine(w http.ResponseWriter, r *http.Request) {
-	id, ok := budgetPathText(w, r, "allocationId")
-	if !ok {
-		return
-	}
-	var req domain.AllocationBudgetLineRequest
-	if !decodeRequest(w, r, &req) {
-		return
-	}
-	resp, err := h.svc.ChangeLine(r.Context(), id, req)
-	h.reply(w, r, resp, err)
-}
-
 // LeadershipApprovers handles GET /budgets/leadership-approvers.
 func (h *AllocationBudgetHandler) LeadershipApprovers(w http.ResponseWriter, r *http.Request) {
 	resp, err := h.svc.LeadershipApprovers(r.Context())

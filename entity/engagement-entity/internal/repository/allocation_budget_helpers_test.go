@@ -441,13 +441,6 @@ func decideTx(m allocationMocks, status string, fp string, clearance string) {
 
 // A display field renamed outside an allocation edit is not in the fingerprint: the approval goes through.
 
-func changeLineTx(m allocationMocks) {
-	expectAB(m, "Rejected", nil)
-	m.travel.ExpectBegin()
-	expectLockedRow(m, abRow("Rejected", nil))
-	expectAllocationRead(m, "Confirmed", "Yes")
-}
-
 // The trip itself refuses a second one.
 
 // (a) The process died after the allocation committed: no trip and no row. The pass ensures it, and the

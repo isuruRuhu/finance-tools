@@ -48,7 +48,6 @@ func registerBudgetRoutes(mux *http.ServeMux, d Deps) {
 	mux.HandleFunc("GET /budgets/allocations", ah.List)
 	mux.HandleFunc("GET /budgets/allocations/{allocationId}", ah.Get)
 	mux.HandleFunc("POST /budgets/allocations/{allocationId}/decision", ah.Decide)
-	mux.HandleFunc("PUT /budgets/allocations/{allocationId}/line", ah.ChangeLine)
 	mux.HandleFunc("POST /budgets/reconcile", ah.Reconcile)
 	mux.HandleFunc("GET /budgets/state", ah.State)
 	mux.HandleFunc("GET /budgets/notifications/pending", ah.PendingNotifications)

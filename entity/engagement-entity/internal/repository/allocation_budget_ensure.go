@@ -394,87 +394,6 @@ func (a *allocationBudgetRepo) read(ctx context.Context, tx *sql.Tx, id string, 
 	return &domain.AllocationBudgetDecision{Record: *rec, Created: created, JobNumber: job, TripCreated: job != nil}, nil
 }
 
-// ChangeLine sets another line on a Rejected allocation: a super admin's act,
-// checked by the backend. The line is validated against the budget year of the
-// allocation's CURRENT start date. The flow restarts on it: Pending when it
-// needs approval, else the trip is created. The rejection stays in the audit
-// trail.
-func (a *allocationBudgetRepo) ChangeLine(ctx context.Context, id string, lineID int,
-	actor string) (domain.AllocationBudgetDecision, error) {
-	none := domain.AllocationBudgetDecision{}
-	notRejected := conflict("This allocation's budget was not rejected.")
-	row, err := a.Get(ctx, id)
-	if err != nil {
-		return none, err
-	}
-	if row == nil {
-		return none, ErrBudgetNotFound
-	}
-	if row.Status != domain.AllocationBudgetRejected {
-		return none, notRejected
-	}
-	var out *domain.AllocationBudgetDecision
-	var after error
-	err = WithTx(ctx, a.r.travel, func(tx *sql.Tx) error {
-		lock, err := a.getWith(ctx, tx, id, true)
-		if err != nil {
-			return err
-		}
-		if lock == nil || lock.Status != domain.AllocationBudgetRejected {
-			return notRejected
-		}
-		trip, ok, err := a.r.allocationTrip(ctx, id)
-		if err != nil {
-			return err
-		}
-		if !ok {
-			if err := withdrawTx(ctx, tx, id, actor); err != nil {
-				return err
-			}
-			after = conflict("The allocation changed, so no travel request was created.")
-			return nil
-		}
-		year, err := governedYear(ctx, tx, trip)
-		if err != nil {
-			return err
-		}
-		if year == nil {
-			after = conflict("No budget year holds the allocation's dates.")
-			return nil
-		}
-		needs, err := lineApproval(ctx, tx, lineID, year)
-		if err != nil {
-			return err
-		}
-		status := domain.AllocationBudgetPending
-		if !needs {
-			status = domain.AllocationBudgetApproved
-		}
-		if err := writeRowTx(ctx, tx, id, trip, status, &lineID, actor, "budget_line_set_after_rejection"); err != nil {
-			return err
-		}
-		var job *string
-		if !needs {
-			row := *lock
-			row.BudgetLineID = &lineID
-			j, err := a.createTrip(ctx, tx, row, trip)
-			if err != nil {
-				return err
-			}
-			job = &j
-		}
-		out, err = a.read(ctx, tx, id, true, job)
-		return err
-	})
-	if err != nil {
-		return none, err
-	}
-	if after != nil {
-		return none, after
-	}
-	return *out, nil
-}
-
 // Decide applies one owner or leadership decision. Under the row lock it
 // re-reads the COMMITTED allocation, so a decision can never race an edit or a
 // cancel: an allocation that no longer qualifies is withdrawn and the decision
@@ -634,6 +553,13 @@ func (a *allocationBudgetRepo) Decide(ctx context.Context, id string,
 				ParentID: id, Actor: in.DecidedBy, Metadata: map[string]any{"stage": in.Stage,
 					"decision": in.Decision}}); err != nil {
 			return err
+		}
+		if next == domain.AllocationBudgetRejected {
+			// The allocation stops looking booked, in its own database and before the rejection commits: if this
+			// fails the rejection is not recorded and the approver tries again, so the two cannot disagree for good.
+			if err := a.rejectAllocation(ctx, id, in.Reason, in.DecidedBy); err != nil {
+				return err
+			}
 		}
 		if next == domain.AllocationBudgetApproved {
 			lock.BudgetLineID = &in.BudgetLineID

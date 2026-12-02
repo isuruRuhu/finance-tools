@@ -150,11 +150,15 @@ func TestAllocationSearch_BudgetRefsAndFilterIds(t *testing.T) {
 	m := newAllocationMocks(t)
 	m.travel.ExpectQuery(re("FROM allocation_budget WHERE allocation_id IN (?, ?) AND status != ?")).WithArgs("A1", "A2",
 		"Withdrawn").
-		WillReturnRows(sqlmock.NewRows([]string{"a", "s", "l", "y", "r", "b"}).AddRow("A1", "Pending", 7, 2027, "Not now",
-			"mgr@example.com"))
+		WillReturnRows(sqlmock.NewRows([]string{"a", "s", "l", "y", "r", "b", "st", "who", "at"}).
+			AddRow("A1", "Pending", 7, 2027, "Not now", "mgr@example.com", nil, nil, nil).
+			AddRow("A2", "Rejected", 7, 2027, "Not now", "mgr@example.com", "LEADERSHIP", "l@example.com", "2027-01-05T10:00:00"))
 	refs, err := m.repo.allocationBudgetRefs(ctx(), []string{"A1", "A2"})
-	if err != nil || len(refs) != 1 || refs["A1"].Status != "Pending" || *refs["A1"].BudgetLineID != 7 {
+	if err != nil || len(refs) != 2 || refs["A1"].Status != "Pending" || *refs["A1"].BudgetLineID != 7 || refs["A1"].DecidedBy != nil {
 		t.Fatalf("refs = %+v, err = %v", refs, err)
+	}
+	if r := refs["A2"]; r.RejectedStage == nil || *r.RejectedStage != "LEADERSHIP" || *r.DecidedBy != "l@example.com" || *r.DecidedAt != "2027-01-05T10:00:00" {
+		t.Errorf("who and when of the rejection: %+v", r)
 	}
 	m.travel.ExpectQuery(re("SELECT allocation_id FROM allocation_budget WHERE status IN (?, ?, ?)")).WithArgs("NoLine",
 		"Pending", "PendingLeadership").

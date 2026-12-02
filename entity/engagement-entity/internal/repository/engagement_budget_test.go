@@ -43,8 +43,8 @@ func TestEngagementRoster_CarriesTheBudgetState(t *testing.T) {
 		WillReturnRows(sqlmock.NewRows([]string{"job", "alloc", "email", "status"}).AddRow("TRV-1", "A1",
 			"A1@example.com", "New"))
 	travelMock.ExpectQuery(re(`FROM allocation_budget WHERE allocation_id IN (?, ?, ?) AND status != ?`)).
-		WillReturnRows(sqlmock.NewRows([]string{"id", "status", "line", "year", "reason", "by"}).AddRow("A2", "Pending", 7,
-			2027, nil, "mgr@example.com"))
+		WillReturnRows(sqlmock.NewRows([]string{"id", "status", "line", "year", "reason", "by", "stage", "who", "at"}).AddRow("A2", "Pending", 7,
+			2027, nil, "mgr@example.com", nil, nil, nil))
 	expectBudgetYearOn(travelMock, 2027) // A3: no row, no trip
 	allocs, err := repo.Allocations(context.Background(), "E1", true)
 	if err != nil || len(allocs) != 3 {

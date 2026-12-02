@@ -97,6 +97,7 @@ func TestAllocationBudgetDecide_RejectionCreatesNoTrip(t *testing.T) {
 		WithArgs("Rejected", false, nil, "l@example.com", "l@example.com", "LEADERSHIP", "Not now", "A0000000001",
 			"PendingLeadership", 7).
 		WillReturnResult(sqlmock.NewResult(0, 1))
+	expectRejectAllocation(m, "Confirmed", "Active", "", "Travel budget not approved: Not now", "l@example.com")
 	expectAB(m, "Rejected", nil)
 	m.travel.ExpectCommit()
 	out, err := a.Decide(ctx(), "A0000000001",
@@ -220,61 +221,6 @@ func TestAllocationBudgetDecide_RenamedDisplayFieldsDoNotBlockTheApproval(t *tes
 }
 
 // --- a super admin sets another line on a Rejected allocation ---
-
-func TestAllocationBudgetChangeLine_RejectedRestartsTheFlowOnTheNewLine(t *testing.T) {
-	withAllocationBudget(t, true)
-	withBudgetsEnabled(t, true)
-	a, m := newAllocationBudgetRepo(t)
-	changeLineTx(m)
-	expectBudgetYear(m, 2026) // the year of the allocation's CURRENT start date, not of the stored row
-	m.travel.ExpectQuery(re("FROM budget_line AS l WHERE l.id = ?")).WithArgs(9, 2026,
-		2026).WillReturnRows(sqlmock.NewRows([]string{"n"}).AddRow(1))
-	m.travel.ExpectExec(re("UPDATE allocation_budget SET status = ?, state_seq = state_seq + 1, budget_line_id = ?, traveller_email = ?")).
-		WithArgs(append([]driver.Value{"Pending", 9},
-			append(anyArgs(snapshotArgCount), sqlmock.AnyArg(), "A0000000001")...)...).WillReturnResult(sqlmock.NewResult(0, 1))
-	m.travel.ExpectQuery(re("FROM allocation_budget WHERE allocation_id = ?")).WillReturnRows(sqlmock.NewRows(allocationBudgetTestCols).AddRow(abRow("Pending", nil)...))
-	m.travel.ExpectCommit()
-	if out, err := a.ChangeLine(ctx(), "A0000000001", 9,
-		"sa@example.com"); err != nil || out.TripCreated || out.Record.Status != "Pending" {
-		t.Fatalf("out = %+v, err = %v", out, err)
-	}
-	// A line without approval: the trip is created.
-	a, m = newAllocationBudgetRepo(t)
-	changeLineTx(m)
-	expectBudgetYear(m, 2026)
-	m.travel.ExpectQuery(re("FROM budget_line AS l WHERE l.id = ?")).WillReturnRows(sqlmock.NewRows([]string{"n"}).AddRow(0))
-	m.travel.ExpectExec(re("UPDATE allocation_budget SET status = ?, state_seq = state_seq + 1, budget_line_id = ?")).WillReturnResult(sqlmock.NewResult(0, 1))
-	expectTripInsert(m, nil)
-	m.travel.ExpectQuery(re("FROM allocation_budget WHERE allocation_id = ?")).WillReturnRows(sqlmock.NewRows(allocationBudgetTestCols).AddRow(abRow("Approved", "TRV-2027-02-0001")...))
-	m.travel.ExpectCommit()
-	if out, err := a.ChangeLine(ctx(), "A0000000001", 7, "sa@example.com"); err != nil || !out.TripCreated {
-		t.Fatalf("no approval: out = %+v, err = %v", out, err)
-	}
-	// A line of another year than the dates' is a 400, never "no approval".
-	a, m = newAllocationBudgetRepo(t)
-	changeLineTx(m)
-	expectBudgetYear(m, 2026)
-	m.travel.ExpectQuery(re("FROM budget_line AS l WHERE l.id = ?")).WillReturnRows(sqlmock.NewRows([]string{"n"}))
-	m.travel.ExpectRollback()
-	if _, err := a.ChangeLine(ctx(), "A0000000001", 99, "sa@example.com"); !errors.As(err,
-		new(*apierror.ValidationError)) {
-		t.Errorf("invalid line: err = %v", err)
-	}
-	// No budget year holds the new dates: a conflict.
-	a, m = newAllocationBudgetRepo(t)
-	changeLineTx(m)
-	expectBudgetYear(m, nil)
-	m.travel.ExpectCommit()
-	if _, err := a.ChangeLine(ctx(), "A0000000001", 9, "sa@example.com"); !isConflictErr(err) {
-		t.Errorf("no year: err = %v", err)
-	}
-	// Not Rejected: a conflict and nothing runs.
-	a, m = newAllocationBudgetRepo(t)
-	expectAB(m, "Pending", nil)
-	if _, err := a.ChangeLine(ctx(), "A0000000001", 9, "sa@example.com"); !isConflictErr(err) {
-		t.Errorf("pending: err = %v", err)
-	}
-}
 
 func TestAllocationBudgetCreateTrip_NeverASecondLiveTrip(t *testing.T) {
 	withAllocationBudget(t, true)
@@ -452,4 +398,92 @@ func TestAllocationBudgetDecide_AStateKeyOfAnotherStateIsRefused(t *testing.T) {
 		t.Fatalf("first read: err = %v, want the changed conflict", err)
 	}
 	m.verify(t)
+}
+
+// expectRejectAllocation expects the allocation database step of a rejection: the allocation is read under a lock
+// and, when it still waits on the budget, becomes Rejected - Other with the reason appended to its comment (newComment
+// "" when it is left alone).
+func expectRejectAllocation(m allocationMocks, clearance, status, comment, newComment, decidedBy string) {
+	m.alloc.ExpectBegin()
+	var c any
+	if comment != "" {
+		c = comment
+	}
+	m.alloc.ExpectQuery(re("SELECT clearance_status, status, comment FROM allocation WHERE Id = ? FOR UPDATE")).
+		WillReturnRows(sqlmock.NewRows([]string{"c", "s", "m"}).AddRow(clearance, status, c))
+	if newComment != "" {
+		m.alloc.ExpectExec(re("UPDATE allocation SET clearance_status = ?, status = 'Inactive', comment = ?, updated_by = ? WHERE Id = ?")).
+			WithArgs("Rejected - Other", newComment, decidedBy, "A0000000001").WillReturnResult(sqlmock.NewResult(0, 1))
+	}
+	m.alloc.ExpectCommit()
+}
+
+// A rejection by the owner or by the special approver turns the allocation into Rejected - Other (Inactive) in the
+// same step, keeps the comment the allocator wrote, and leaves one that was cancelled or rejected meanwhile alone.
+func TestAllocationBudgetDecide_ARejectionRejectsTheAllocation(t *testing.T) {
+	withAllocationBudget(t, true)
+	why := "Not this quarter"
+	for name, c := range map[string]struct {
+		stage, status, clearance, allocStatus, comment, want string
+	}{
+		"owner":               {"OWNER", "Pending", "Confirmed", "Active", "", "Travel budget not approved: Not this quarter"},
+		"special approver":    {"LEADERSHIP", "PendingLeadership", "Confirmed - Visa Pending", "Active", "", "Travel budget not approved: Not this quarter"},
+		"the comment is kept": {"OWNER", "Pending", "Confirmed", "Active", "Needs a visa", "Needs a visa\nTravel budget not approved: Not this quarter"},
+		"already cancelled":   {"OWNER", "Pending", "Allocation Cancelled", "Inactive", "", ""},
+		"rejected by another": {"OWNER", "Pending", "Rejected - Other", "Inactive", "", ""},
+	} {
+		a, m := newAllocationBudgetRepo(t)
+		expectAB(m, c.status, nil)
+		m.travel.ExpectBegin()
+		expectLockedRow(m, abRow(c.status, nil))
+		m.travel.ExpectExec(re("rejected_stage = ?, decision_reason = ? WHERE allocation_id = ? AND status = ? AND budget_line_id = ?")).
+			WillReturnResult(sqlmock.NewResult(0, 1))
+		expectRejectAllocation(m, c.clearance, c.allocStatus, c.comment, c.want, "d@example.com")
+		expectAB(m, "Rejected", nil)
+		m.travel.ExpectCommit()
+		out, err := a.Decide(ctx(), "A0000000001", domain.AllocationBudgetDecisionRequest{Stage: c.stage, Decision: "Rejected",
+			BudgetLineID: 7, DecidedBy: "d@example.com", Reason: &why})
+		if err != nil || out.Record.Status != "Rejected" {
+			t.Errorf("%s: out = %+v err = %v", name, out, err)
+		}
+		m.verify(t)
+	}
+}
+
+// If the allocation cannot be updated the rejection is not recorded (the approver tries again): the two never
+// disagree for good, and a repeat is a plain retry because nothing was decided.
+func TestAllocationBudgetDecide_ARejectionIsNotRecordedWhenTheAllocationUpdateFails(t *testing.T) {
+	withAllocationBudget(t, true)
+	a, m := newAllocationBudgetRepo(t)
+	expectAB(m, "Pending", nil)
+	m.travel.ExpectBegin()
+	expectLockedRow(m, abRow("Pending", nil))
+	m.travel.ExpectExec(re("rejected_stage = ?, decision_reason = ? WHERE allocation_id = ? AND status = ? AND budget_line_id = ?")).
+		WillReturnResult(sqlmock.NewResult(0, 1))
+	m.alloc.ExpectBegin()
+	m.alloc.ExpectQuery(re("SELECT clearance_status, status, comment FROM allocation")).WillReturnError(errors.New("allocation_db down"))
+	m.alloc.ExpectRollback()
+	m.travel.ExpectRollback() // the rejection is rolled back with it
+	if _, err := a.Decide(ctx(), "A0000000001", domain.AllocationBudgetDecisionRequest{Stage: "OWNER", Decision: "Rejected",
+		BudgetLineID: 7, DecidedBy: "d@example.com"}); err == nil {
+		t.Fatal("the decision must fail so that it is retried")
+	}
+	m.verify(t)
+}
+
+func TestAppendComment(t *testing.T) {
+	for _, c := range []struct {
+		comment, note string
+		max           int
+		want          string
+	}{
+		{"", "Note", 20, "Note"},
+		{"Mine", "Note", 20, "Mine\nNote"},
+		{"Mine", "A long note", 10, "Mine\nA lon"},
+		{"Fills it up", "Note", 11, "Fills it up"},
+	} {
+		if got := appendComment(c.comment, c.note, c.max); got != c.want {
+			t.Errorf("appendComment(%q, %q, %d) = %q, want %q", c.comment, c.note, c.max, got, c.want)
+		}
+	}
 }
