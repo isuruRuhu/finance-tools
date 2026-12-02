@@ -171,8 +171,8 @@ func TestFlow_OwnerApprovalCreatesTheTripAndSendsWhatConfirmationSends(t *testin
 		t.Fatalf("budget mails = %d", len(f.budget.sent))
 	}
 	m := f.budget.sent[0]
-	if m.NotificationType != "travelBudgetApproved" || joined(m.To) != "owner1@wso2.com,owner2@wso2.com" ||
-		joined(m.CC) != "mgr@wso2.com,jane@wso2.com,travel@example.com" {
+	if m.NotificationType != "travelBudgetApproved" || joined(m.To) != "mgr@wso2.com" ||
+		joined(m.CC) != "owner1@wso2.com,owner2@wso2.com,jane@wso2.com,travel@example.com" {
 		t.Errorf("approved: to %v cc %v", m.To, m.CC)
 	}
 	for _, a := range append(m.To, m.CC...) {
@@ -284,7 +284,7 @@ func TestFlow_NoLeadershipApproverRefusesTheOwnersApproval(t *testing.T) {
 	}
 }
 
-// Rejection (owner or leadership) is final: no trip, "Budget Rejected" with the
+// Rejection (owner or leadership) is final: no trip, "Travel Budget Rejected" with the
 // reason to the owners (CC allocator, traveller, Travel Team).
 func TestFlow_RejectionIsFinalAndMailed(t *testing.T) {
 	f := newFlow(true, true)
@@ -296,9 +296,10 @@ func TestFlow_RejectionIsFinalAndMailed(t *testing.T) {
 		t.Fatalf("view = %+v %v", v, err)
 	}
 	m := f.budget.sent[0]
-	if m.NotificationType != "travelBudgetRejected" || joined(m.To) != "owner1@wso2.com,owner2@wso2.com" ||
-		joined(m.CC) != "mgr@wso2.com,jane@wso2.com,travel@example.com" ||
-		!strings.Contains(m.Content["details_html"], "Not this quarter") || m.Content["action_label"] != "" {
+	if m.NotificationType != "travelBudgetRejected" || joined(m.To) != "mgr@wso2.com" ||
+		joined(m.CC) != "owner1@wso2.com,owner2@wso2.com,jane@wso2.com,travel@example.com" ||
+		!strings.Contains(m.Content["details_html"], "Not this quarter") || m.Content["action_label"] != "View Allocation" ||
+		m.Content["action_link"] != "https://one.example/finance/engagement-app/engagements/E07201/allocations" {
 		t.Errorf("rejected mail: %+v", m)
 	}
 	// Nobody can decide it again.

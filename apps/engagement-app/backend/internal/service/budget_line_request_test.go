@@ -132,7 +132,7 @@ func TestRequestLine_Outcomes(t *testing.T) {
 		t.Fatalf("first request: %+v %v", r, err)
 	}
 	m := snd.sent[0]
-	if m.Subject != "[Engagement App] Budget Line Needed: Training" || joined(m.To) != "owner@example.com" || joined(m.CC) != "asker@wso2.com" ||
+	if m.Subject != "[Engagement App] Travel Budget Line Needed: Training" || joined(m.To) != "owner@example.com" || joined(m.CC) != "asker@wso2.com" ||
 		m.Content["action_label"] != "Set Budget Line" ||
 		m.Content["action_link"] != "https://one.example/finance/engagement-app/settings/allocation-types?type=99" ||
 		!strings.Contains(m.Content["description"], "Training") || !strings.Contains(m.Content["description"], "cannot be added until a budget line is set") ||

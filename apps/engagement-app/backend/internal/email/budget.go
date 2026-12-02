@@ -84,11 +84,11 @@ func BudgetLineNeededMessage(s BudgetSettings, t BudgetLineTrip) Message {
 		App: AppTravel,
 		To:  to,
 		CC:  budgetCC(to, t.Allocator),
-		Subject: subjectFor("Budget Line Needed", "",
+		Subject: subjectFor("Travel Budget Line Needed", "",
 			joinNonEmpty(" ", t.AllocationType, tripName(t.TravellerName, t.Country))),
 		TemplateID: FinanceTemplate,
 		Content: map[string]string{
-			"title":         "Budget Line Needed",
+			"title":         "Travel Budget Line Needed",
 			"description":   "This allocation needs travel, but its allocation type has no travel budget line. No travel request is created until a budget line is set for the allocation type.",
 			"greeting_name": "Travel Budget Owner",
 			"reason":        "You are receiving this because you set the budget lines of allocation types, or because you are copied on it.",
@@ -130,10 +130,10 @@ func BudgetLineRequestMessage(s BudgetSettings, r BudgetLineRequest) Message {
 		App:        AppTravel,
 		To:         to,
 		CC:         budgetCC(to, r.RequesterEmail),
-		Subject:    subjectFor("Budget Line Needed", "", r.AllocationType),
+		Subject:    subjectFor("Travel Budget Line Needed", "", r.AllocationType),
 		TemplateID: FinanceTemplate,
 		Content: map[string]string{
-			"title": "Budget Line Needed",
+			"title": "Travel Budget Line Needed",
 			"description": html.EscapeString(who + " asked for a budget line for the allocation type " + r.AllocationType +
 				". Allocations of this type that need travel cannot be added until a budget line is set. " +
 				joinNonEmpty(" ", r.RequesterName, r.RequesterEmail) + " is copied on this email."),
@@ -205,6 +205,8 @@ type BudgetApprovalTrip struct {
 	Owners     []string
 	Leadership []string
 	Allocator  string
+	// AllocatorName is the allocator's name when known (the greeting of the decision emails).
+	AllocatorName string
 	// Decider, Stage and Reason describe a decision.
 	Decider string
 	Stage   string
@@ -237,7 +239,7 @@ func budgetApprovalDetails(t BudgetApprovalTrip) string {
 		{"Allocated By", t.AllocatedBy},
 	}
 	out := detailsSection("Trip", rows...) +
-		detailsSection("Budget",
+		detailsSection("Travel Budget",
 			row{"Budget Line", t.Line},
 			row{"Budget", budgetUSD(t.BudgetUSD)},
 			row{"Spent So Far", budgetUSD(t.SpentUSD)},
@@ -276,10 +278,10 @@ func approvalLink(s BudgetApprovalSettings, t BudgetApprovalTrip) string {
 // approve it. To: the owners. CC: the allocator and the traveller.
 func BudgetApprovalNeededMessage(s BudgetApprovalSettings, t BudgetApprovalTrip) Message {
 	to := append([]string{}, t.Owners...)
-	subject := subjectFor("Budget Approval Needed", "", tripName(t.TravellerName, t.Country))
+	subject := subjectFor("Travel Budget Approval Needed", "", tripName(t.TravellerName, t.Country))
 	desc := "This allocation needs your approval against the " + t.Line + " budget line. Any one owner of the line can approve or reject it. The travel request is created after the budget is approved."
 	if t.AfterRejection {
-		subject = "[Engagement App] Budget Approval Needed: line changed after rejection " + tripName(t.TravellerName,
+		subject = "[Engagement App] Travel Budget Approval Needed: line changed after rejection " + tripName(t.TravellerName,
 			t.Country)
 		desc = "The budget line was changed to " + t.Line + " after the budget of " + t.PreviousLine + " was rejected."
 		if t.RejectionReason != "" {
@@ -298,7 +300,7 @@ func BudgetApprovalNeededMessage(s BudgetApprovalSettings, t BudgetApprovalTrip)
 		Subject:    subject,
 		TemplateID: FinanceTemplate,
 		Content: map[string]string{
-			"title":         "Budget Approval Needed",
+			"title":         "Travel Budget Approval Needed",
 			"description":   html.EscapeString(desc),
 			"greeting_name": "Budget Owner",
 			"reason":        "You are receiving this because you own this travel budget line, or because you are copied on it.",
@@ -324,10 +326,10 @@ func BudgetOverApprovalNeededMessage(s BudgetApprovalSettings, t BudgetApprovalT
 		App:        AppTravel,
 		To:         to,
 		CC:         budgetCC(to, append(append([]string{}, t.Owners...), t.Allocator, t.TravellerEmail)...),
-		Subject:    subjectFor("Special Approval Needed", "", tripName(t.TravellerName, t.Country)),
+		Subject:    subjectFor("Travel Budget Special Approval", "", tripName(t.TravellerName, t.Country)),
 		TemplateID: FinanceTemplate,
 		Content: map[string]string{
-			"title":         "Special Approval Needed",
+			"title":         "Travel Budget Special Approval",
 			"description":   html.EscapeString(desc),
 			"greeting_name": "Special Approver",
 			"reason":        "You are receiving this because you approve travel that goes over a budget line, or because you are copied on it.",
@@ -342,29 +344,56 @@ func BudgetOverApprovalNeededMessage(s BudgetApprovalSettings, t BudgetApprovalT
 	}
 }
 
-// BudgetDecisionMessage tells everyone involved that the budget was approved
-// (the travel request was created) or rejected. To: the line owners. CC: the
-// allocator, the traveller and the Travel Team. Never the travel agency.
+// firstName is the first word of a name, "" when unknown.
+func firstName(name string) string {
+	if f := strings.Fields(name); len(f) > 0 {
+		return f[0]
+	}
+	return ""
+}
+
+// allocationLink is the Allocations tab of the engagement, where the allocation shows its budget state.
+func allocationLink(s BudgetApprovalSettings, t BudgetApprovalTrip) string {
+	if strings.TrimSpace(t.EngagementID) == "" {
+		return ""
+	}
+	return strings.TrimRight(s.AppBaseURL, "/") + "/finance/engagement-app/engagements/" + url.PathEscape(t.EngagementID) + "/allocations"
+}
+
+// BudgetDecisionMessage tells the person who added the allocation that its travel budget was approved (the travel
+// request was created) or not approved. To: the allocator. CC: the line owners, the traveller and the Travel Team.
+// Never the travel agency. Without an allocator address the owners are the To, as before.
 func BudgetDecisionMessage(s BudgetApprovalSettings, t BudgetApprovalTrip, approved bool) Message {
-	to := append([]string{}, t.Owners...)
-	cc := budgetCC(to, t.Allocator, t.TravellerEmail, s.team())
-	title, kind, label, desc := "Budget Approved", BudgetApproved, "View Travel Request", ""
+	to := budgetCC(nil, t.Allocator)
+	if len(to) == 0 {
+		to = append([]string{}, t.Owners...)
+	}
+	cc := budgetCC(to, append(append([]string{}, t.Owners...), t.TravellerEmail, s.team())...)
+	title, kind, label, desc := "Travel Budget Approved", BudgetApproved, "View Travel Request", ""
 	details := budgetApprovalDetails(t)
 	link := TravelActionLink(s.AppBaseURL, t.JobNumber, "info")
-	if approved {
-		desc = "The budget for this allocation was approved against the " + t.Line + " budget line and the travel request " + t.JobNumber + " was created. You can now arrange travel."
-	} else {
-		// A rejection is final: no button, nobody chooses another line.
-		title, kind, label, link = "Budget Rejected", BudgetRejected, "", ""
-		desc = "The budget for this allocation was rejected for the " + t.Line + " budget line. No travel request is created."
-		details += detailsSection("Decision", row{"Reason", t.Reason})
-	}
+	special := t.Stage == "LEADERSHIP"
 	if t.Decider != "" {
-		stage := "Owner"
-		if t.Stage == "LEADERSHIP" {
+		stage := "Budget Owner"
+		if special {
 			stage = "Special Approver"
 		}
 		details += detailsSection("Decided By", row{stage, t.Decider})
+	}
+	if approved {
+		desc = "The travel budget for this allocation was approved against the " + t.Line + " budget line and the travel request " + t.JobNumber + " was created. You can now arrange travel."
+	} else {
+		title, kind, label, link = "Travel Budget Rejected", BudgetRejected, "View Allocation", allocationLink(s, t)
+		who := "the budget owner"
+		if special {
+			who = "the special approver"
+		}
+		desc = "Unfortunately, " + who + " has not approved the travel budget for this allocation."
+		details += detailsSection("Reason", row{"Reason Given", t.Reason}) +
+			detailsSection("What You Can Do",
+				row{"Right Now", "No travel request has been created for this allocation."},
+				row{"Talk It Through", "Talk to " + who + ", named above, about the reason."},
+				row{"Ask Again", "If the trip is still needed, cancel this allocation and add the person again. That starts a new request for approval, with the same dates or different ones."})
 	}
 	return Message{
 		App:        AppTravel,
@@ -375,15 +404,15 @@ func BudgetDecisionMessage(s BudgetApprovalSettings, t BudgetApprovalTrip, appro
 		Content: map[string]string{
 			"title":         title,
 			"description":   html.EscapeString(desc),
-			"greeting_name": "Budget Owner",
-			"reason":        "You are receiving this because you own this travel budget line, or because you are copied on it.",
+			"greeting_name": firstName(t.AllocatorName),
+			"reason":        "You are receiving this because you added this allocation, or because you are copied on it.",
 			"action_label":  label,
 			"action_link":   link,
 			"details_html":  details,
 		},
 		NotificationType: kind,
 		ReferenceID:      t.reference(),
-		Audience: Audience{To: []string{"the budget owners"},
-			CC: []string{"the allocator", "the traveller", "the travel team"}},
+		Audience: Audience{To: []string{"the person who added the allocation"},
+			CC: []string{"the budget owners", "the traveller", "the travel team"}},
 	}
 }

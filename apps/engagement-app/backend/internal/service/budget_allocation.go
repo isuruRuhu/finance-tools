@@ -101,7 +101,7 @@ func stateMessage(state string) string {
 	case domain.BudgetStatePendingLeadership:
 		return "Waiting for special approval"
 	case domain.BudgetStateRejected:
-		return "Budget rejected"
+		return "The travel budget was not approved"
 	}
 	return ""
 }
@@ -391,6 +391,9 @@ func (s *BudgetService) sendMailSync(mctx context.Context, kind string, t email.
 		}
 		if s.people != nil && t.AllocatedBy == "" && t.Allocator != "" {
 			t.AllocatedBy = s.nameOrEmail(mctx, t.Allocator)
+		}
+		if s.people != nil && t.Allocator != "" {
+			t.AllocatorName = engagementVal(s.people.get(mctx, t.Allocator).Name)
 		}
 		set := email.BudgetApprovalSettings{AppBaseURL: s.opts.AppBaseURL, TravelGroup: s.opts.TravelGroup,
 			AllocationsGroup: s.opts.AllocationsGroup}
