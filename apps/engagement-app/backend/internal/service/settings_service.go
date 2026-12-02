@@ -181,7 +181,7 @@ func (s *settingsService) AllocationTypes(ctx context.Context, p domain.Perms, e
 			!strings.Contains(strings.ToLower(engagementVal(t.DefaultEngagementCode)), q) {
 			continue
 		}
-		out = append(out, domain.ReferenceAllocationType(t))
+		out = append(out, refAllocationType(t))
 	}
 	return out, nil
 }
@@ -250,7 +250,7 @@ func (s *settingsService) CreateAllocationType(ctx context.Context, p domain.Per
 			return domain.ReferenceAllocationType{}, err
 		}
 	}
-	return domain.ReferenceAllocationType(t), nil
+	return refAllocationType(t), nil
 }
 
 func (s *settingsService) UpdateAllocationType(ctx context.Context, p domain.Perms, id int, in domain.SettingsAllocationTypeInput) (domain.ReferenceAllocationType, error) {
@@ -305,7 +305,7 @@ func (s *settingsService) UpdateAllocationType(ctx context.Context, p domain.Per
 			return domain.ReferenceAllocationType{}, err
 		}
 	}
-	return domain.ReferenceAllocationType(t), nil
+	return refAllocationType(t), nil
 }
 
 func (s *settingsService) DeleteAllocationType(ctx context.Context, p domain.Perms, id int) error {

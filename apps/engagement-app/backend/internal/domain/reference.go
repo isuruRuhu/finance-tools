@@ -63,6 +63,8 @@ type ReferenceAllocationType struct {
 	EngagementCodeSuffix  *string `json:"engagementCodeSuffix"`
 	EngagementTypeID      int     `json:"engagementTypeId"`
 	EngagementTypeName    string  `json:"engagementTypeName"`
+	// BudgetLine is the type's budget line ({code, name}), null when it has none; absent unless approval is enforced.
+	BudgetLine Optional[EngagementBudgetLine] `json:"budgetLine,omitzero"`
 }
 
 // ReferenceTravelAgency is a travel agency.

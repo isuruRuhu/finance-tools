@@ -102,6 +102,53 @@ func BudgetLineNeededMessage(s BudgetSettings, t BudgetLineTrip) Message {
 	}
 }
 
+// BudgetLineRequested is the notification type of the request for a budget line made from a form.
+const BudgetLineRequested = "travelBudgetLineRequested"
+
+// BudgetLineRequest is a request for the budget line of an allocation type, made before any allocation exists.
+type BudgetLineRequest struct {
+	RequesterName, RequesterEmail  string
+	AllocationTypeID               int
+	AllocationType, EngagementType string
+	// EngagementID and EngagementName are set when the request comes from an engagement.
+	EngagementID, EngagementName string
+}
+
+// BudgetLineRequestMessage asks the budget line recipients to set the line of an allocation type. To: the
+// recipients. CC: the requester.
+func BudgetLineRequestMessage(s BudgetSettings, r BudgetLineRequest) Message {
+	link := strings.TrimRight(s.AppBaseURL,
+		"/") + "/finance/engagement-app/settings/allocation-types?type=" + url.QueryEscape(strconv.Itoa(r.AllocationTypeID))
+	who := joinNonEmpty(" ", r.RequesterName, r.RequesterEmail)
+	details := detailsSection("Request",
+		personRow("Asked By", r.RequesterName, r.RequesterEmail),
+		row{"Allocation Type", r.AllocationType},
+		row{"Engagement Type", r.EngagementType},
+		row{"Engagement", joinNonEmpty(" ", r.EngagementID, r.EngagementName)})
+	to := append([]string{}, s.Recipients...)
+	return Message{
+		App:        AppTravel,
+		To:         to,
+		CC:         budgetCC(to, r.RequesterEmail),
+		Subject:    subjectFor("Budget Line Needed", "", r.AllocationType),
+		TemplateID: FinanceTemplate,
+		Content: map[string]string{
+			"title": "Budget Line Needed",
+			"description": html.EscapeString(who + " asked for a budget line for the allocation type " + r.AllocationType +
+				". Allocations of this type that need travel cannot be added until a budget line is set. " +
+				joinNonEmpty(" ", r.RequesterName, r.RequesterEmail) + " is copied on this email."),
+			"greeting_name": "Travel Budget Owner",
+			"reason":        "You are receiving this because you set the budget lines of allocation types, or because you are copied on it.",
+			"action_label":  "Set Budget Line",
+			"action_link":   link,
+			"details_html":  details,
+		},
+		NotificationType: BudgetLineRequested,
+		ReferenceID:      strconv.Itoa(r.AllocationTypeID),
+		Audience:         Audience{To: []string{"the travel budget owner"}, CC: []string{"the person who asked"}},
+	}
+}
+
 // Notification types of the budget approval emails.
 const (
 	BudgetApprovalNeeded     = "travelBudgetApprovalNeeded"

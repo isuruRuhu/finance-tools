@@ -124,6 +124,7 @@ var budgetRoutes = []struct{ method, path, body string }{
 	{http.MethodPut, "/budgets/leadership-approvers", `{"emails":["l@wso2.com"]}`},
 	{http.MethodGet, "/budgets/years", ""},
 	{http.MethodPost, "/budgets/years", `{"year":2099}`},
+	{http.MethodPost, "/budgets/line-requests", `{"allocationTypeId":99}`},
 }
 
 func TestBudgetRoutes_OffRegistersNothing(t *testing.T) {
@@ -202,6 +203,16 @@ func TestBudgetRoutes_Gates(t *testing.T) {
 	}
 	if rec := allocDo(employee, http.MethodGet, "/budgets/years", ""); !strings.Contains(rec.Body.String(), `"startable":[]`) {
 		t.Errorf("employee years = %s", rec.Body)
+	}
+	// Whoever creates or edits engagements or adds allocations may ask for a line (an unknown type is a 404 here);
+	// nobody else.
+	for _, who := range []string{"allocator"} {
+		if got := status(newBudgetRouter(true, who), http.MethodPost, "/budgets/line-requests", `{"allocationTypeId":99}`); got == http.StatusForbidden {
+			t.Errorf("%s line request = %d", who, got)
+		}
+	}
+	if got := status(employee, http.MethodPost, "/budgets/line-requests", `{"allocationTypeId":99}`); got != http.StatusForbidden {
+		t.Errorf("employee line request = %d", got)
 	}
 	one := newBudgetRouter(true, "app-travel-admin-super")
 	if got := status(one, http.MethodDelete, "/budgets/lines/1", ""); got != http.StatusForbidden {

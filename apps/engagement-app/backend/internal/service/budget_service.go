@@ -71,6 +71,7 @@ type BudgetScreen interface {
 	Preview(ctx context.Context, q BudgetPreviewQuery) (domain.BudgetPreview, error)
 	Summary(ctx context.Context, p domain.Perms, year int) (domain.BudgetSummary, error)
 	Years(ctx context.Context, p domain.Perms) (domain.BudgetYearsResponse, error)
+	RequestLine(ctx context.Context, p domain.Perms, in domain.BudgetLineRequestInput) (domain.BudgetLineRequestResult, error)
 	// StartYear copies the latest earlier year into a year (budget admins); created is false when it already had lines.
 	StartYear(ctx context.Context, p domain.Perms, year int) (y domain.BudgetYear, created bool, err error)
 	Lines(ctx context.Context, p domain.Perms, year int, includeRetired bool) ([]domain.BudgetLine, error)
@@ -117,6 +118,10 @@ type BudgetHooks interface {
 	TripView(ctx context.Context, p domain.Perms, jobNumber string) *domain.TripBudgetView
 	// TypeLine is the line of an allocation type, nil when it has none.
 	TypeLine(ctx context.Context, allocationTypeID int) *domain.EngagementBudgetLine
+	// RequireLine refuses (409, reason budget_line_missing) an allocation that needs travel when budgets are
+	// enforced and its allocation type has no line for the year of startDate. added is when the allocation was
+	// added ("" for one being added now); one added before go-live is never refused.
+	RequireLine(ctx context.Context, allocationTypeID int, startDate, added string) error
 	// SetTripCreatedHook sets what sends the allocation's own email once its trip exists
 	// (the confirmation). It is the ONLY place that email is sent for a budgeted trip, and
 	// it returns an error when it could not (the state is then retried).
@@ -152,6 +157,9 @@ type BudgetService struct {
 	// failed counts the consecutive failed sends of each notification (see unit).
 	failMu sync.Mutex
 	failed map[string]int
+	// lineAsked is when a budget line was last requested for each allocation type (see RequestLine).
+	askedMu   sync.Mutex
+	lineAsked map[int]time.Time
 	// stateVal is the last read of the entity's budget state (see entityState).
 	stateMu  sync.Mutex
 	stateVal engagemententity.BudgetsState

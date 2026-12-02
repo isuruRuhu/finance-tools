@@ -65,6 +65,10 @@ func writeServiceError(w http.ResponseWriter, r *http.Request, err error) {
 	case errors.As(err, &nfe):
 		apierror.WriteJSON(w, http.StatusNotFound, nfe.Msg)
 	case errors.As(err, &ce):
+		if ce.Reason != "" {
+			apierror.WriteReason(w, http.StatusConflict, ce.Msg, ce.Reason)
+			break
+		}
 		apierror.WriteJSON(w, http.StatusConflict, ce.Msg)
 	case errors.As(err, &up) && up.ClientError():
 		// The dependency rejected what we sent; its message names the problem.

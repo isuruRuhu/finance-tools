@@ -41,7 +41,11 @@ func registerEngagementRoutes(a *area) {
 		slog.Error("engagement routes not registered: the Engagement Entity client lacks EngagementAPI")
 		return
 	}
-	refs := service.NewReferenceService(entity, a.Sales, a.HR)
+	var refOpts []service.ReferenceOption
+	if a.budgets != nil {
+		refOpts = append(refOpts, service.WithReferenceTypeLines(a.budgets.TypeLines))
+	}
+	refs := service.NewReferenceService(entity, a.Sales, a.HR, refOpts...)
 	engagements := service.NewEngagementService(entity, refs, a.Sales, a.HR, a.Email, a.Recipients, a.Now,
 		service.WithEngagementBudgets(budgetHooks(a.budgets)))
 	a.engagements = engagements

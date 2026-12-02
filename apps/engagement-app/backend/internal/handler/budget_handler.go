@@ -87,6 +87,24 @@ func (h *BudgetHandler) StartYear(w http.ResponseWriter, r *http.Request) {
 	writeJSONStatus(w, status, y)
 }
 
+// RequestLine handles POST /budgets/line-requests.
+func (h *BudgetHandler) RequestLine(w http.ResponseWriter, r *http.Request) {
+	p, ok := permsFrom(w, r)
+	if !ok {
+		return
+	}
+	var in domain.BudgetLineRequestInput
+	if !decodeJSON(w, r, &in) {
+		return
+	}
+	resp, err := h.svc.RequestLine(r.Context(), p, in)
+	if err != nil {
+		writeServiceError(w, r, err)
+		return
+	}
+	writeJSON(w, resp)
+}
+
 // Summary handles GET /budgets/summary?year=.
 func (h *BudgetHandler) Summary(w http.ResponseWriter, r *http.Request) {
 	p, ok := permsFrom(w, r)

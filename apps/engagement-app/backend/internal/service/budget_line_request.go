@@ -1,0 +1,178 @@
+// Copyright (c) 2026 WSO2 LLC. (https://www.wso2.com).
+//
+// WSO2 LLC. licenses this file to you under the Apache License,
+// Version 2.0 (the "License"); you may not use this file except
+// in compliance with the License.
+// You may obtain a copy of the License at
+//
+// http://www.apache.org/licenses/LICENSE-2.0
+//
+// Unless required by applicable law or agreed to in writing,
+// software distributed under the License is distributed on an
+// "AS IS" BASIS, WITHOUT WARRANTIES OR CONDITIONS OF ANY
+// KIND, either express or implied. See the License for the
+// specific language governing permissions and limitations
+// under the License.
+
+package service
+
+import (
+	"context"
+	"fmt"
+	"log/slog"
+	"strings"
+	"time"
+
+	"github.com/wso2-open-operations/finance-tools/apps/engagement-app/backend/internal/apierror"
+	"github.com/wso2-open-operations/finance-tools/apps/engagement-app/backend/internal/clients/engagemententity"
+	"github.com/wso2-open-operations/finance-tools/apps/engagement-app/backend/internal/domain"
+	"github.com/wso2-open-operations/finance-tools/apps/engagement-app/backend/internal/email"
+)
+
+// BudgetLineMissingReason is the `reason` of the 409 that refuses an allocation whose type has no budget line.
+const BudgetLineMissingReason = "budget_line_missing"
+
+const budgetLineMissingMsg = "This allocation type has no budget line yet. Inform the Travel Team so they can set one."
+
+// budgetLineAskEvery is how long a request for the line of one allocation type is not repeated (per pod).
+const budgetLineAskEvery = 10 * time.Minute
+
+// addedBeforeGoLive reports whether an allocation added at the given time pre-dates the go-live instant. An
+// unreadable time or instant says no: the entity's own rule decides then.
+func (s *BudgetService) addedBeforeGoLive(ctx context.Context, added string) bool {
+	st, ok, _ := s.entityState(ctx, false)
+	from := goLiveOf(st)
+	if !ok || from == nil || added == "" {
+		return false
+	}
+	for _, layout := range []string{time.RFC3339, "2006-01-02 15:04:05", "2006-01-02T15:04:05", "2006-01-02"} {
+		if t, err := time.Parse(layout, added); err == nil {
+			return t.Before(*from)
+		}
+	}
+	return false
+}
+
+// RequireLine is the up-front refusal (see BudgetHooks). Anything it cannot read lets the allocation through: the
+// entity still decides, and holds it as NoLine.
+func (s *BudgetService) RequireLine(ctx context.Context, allocationTypeID int, startDate, added string) error {
+	if s.EntityNotApplying() || !s.goLive(ctx).Enforcing || s.addedBeforeGoLive(ctx, added) {
+		return nil
+	}
+	years, err := s.years(ctx)
+	if err != nil {
+		return nil
+	}
+	year, ok := s.yearToEnsure(years, startDate)
+	if !ok {
+		return nil
+	}
+	if err := s.ensureYear(ctx, year); err != nil {
+		return nil
+	}
+	rules, err := s.typeRules(ctx)
+	if err != nil {
+		return nil
+	}
+	lines, err := s.lines(ctx, year)
+	if err != nil {
+		return nil
+	}
+	if budgetLineOf(rules[allocationTypeID], lines) == nil {
+		return &apierror.ConflictError{Msg: budgetLineMissingMsg, Reason: BudgetLineMissingReason}
+	}
+	return nil
+}
+
+// TypeLines answers the line of an allocation type for the lists that carry it, from the cached lines and rules:
+// ok is false (and the lists carry nothing) unless approval is enforced now.
+func (s *BudgetService) TypeLines(ctx context.Context) (lookup func(allocationTypeID int) *domain.EngagementBudgetLine, ok bool) {
+	if s.EntityNotApplying() || !s.goLive(ctx).Enforcing {
+		return nil, false
+	}
+	y, err := s.pickYear(ctx, 0)
+	if err != nil {
+		return nil, false
+	}
+	rules, err := s.typeRules(ctx)
+	if err != nil {
+		return nil, false
+	}
+	lines, err := s.lines(ctx, y.Year)
+	if err != nil {
+		return nil, false
+	}
+	return func(id int) *domain.EngagementBudgetLine {
+		if l := budgetLineOf(rules[id], lines); l != nil {
+			return &domain.EngagementBudgetLine{Code: l.Code, Name: budgetLineName(*l)}
+		}
+		return nil
+	}, true
+}
+
+// RequestLine emails the line recipients (the caller copied) asking for the budget line of an allocation type.
+// engagementID is optional. sent is false, with a message, when the same type was asked for recently.
+func (s *BudgetService) RequestLine(ctx context.Context, p domain.Perms, in domain.BudgetLineRequestInput) (domain.BudgetLineRequestResult, error) {
+	none := domain.BudgetLineRequestResult{}
+	if in.AllocationTypeID <= 0 {
+		return none, budgetBad("Choose the allocation type.")
+	}
+	types, err := s.entity.AllocationTypes(ctx, engagemententity.AllocationTypeFilter{})
+	if err != nil {
+		return none, err
+	}
+	var typ *engagemententity.AllocationType
+	for i := range types {
+		if types[i].ID == in.AllocationTypeID {
+			typ = &types[i]
+		}
+	}
+	if typ == nil {
+		return none, &apierror.NotFoundError{Msg: "That allocation type was not found."}
+	}
+	req := email.BudgetLineRequest{RequesterEmail: p.Email, AllocationTypeID: typ.ID, AllocationType: typ.AllocationTypeName,
+		EngagementType: typ.EngagementTypeName}
+	if id := strings.TrimSpace(in.EngagementID); id != "" {
+		eng, err := s.entity.AllocationEngagement(ctx, id)
+		if allocUpstreamNotFound(err) {
+			return none, &apierror.NotFoundError{Msg: "Engagement " + id + " was not found."}
+		}
+		if err != nil {
+			return none, err
+		}
+		if eng.AllocationTypeID == nil || *eng.AllocationTypeID != typ.ID {
+			return none, budgetBad("That engagement does not use this allocation type.")
+		}
+		req.EngagementID, req.EngagementName = eng.ID, engagementVal(eng.Title)
+		if req.EngagementName == "" {
+			req.EngagementName = engagementVal(eng.CustomerName)
+		}
+	}
+	if s.TypeLine(ctx, typ.ID) != nil {
+		return none, &apierror.ConflictError{Msg: "This allocation type already has a budget line."}
+	}
+	to := s.lineRecipients()
+	if len(to) == 0 {
+		return none, &apierror.ServiceUnavailableError{Msg: "There is nobody set to receive this request."}
+	}
+	s.askedMu.Lock()
+	last, asked := s.lineAsked[typ.ID]
+	s.askedMu.Unlock()
+	if asked && s.now().Sub(last) < budgetLineAskEvery {
+		return domain.BudgetLineRequestResult{Message: "The Travel Team was already informed about this allocation type."}, nil
+	}
+	if s.people != nil {
+		req.RequesterName = engagementVal(s.people.get(ctx, p.Email).Name)
+	}
+	if err := s.mail.Send(ctx, email.BudgetLineRequestMessage(email.BudgetSettings{Recipients: to, AppBaseURL: s.opts.AppBaseURL}, req)); err != nil {
+		slog.ErrorContext(ctx, "budget line request not sent", "allocationType", typ.ID, "errType", fmt.Sprintf("%T", err))
+		return none, err
+	}
+	s.askedMu.Lock()
+	if s.lineAsked == nil {
+		s.lineAsked = map[int]time.Time{}
+	}
+	s.lineAsked[typ.ID] = s.now()
+	s.askedMu.Unlock()
+	return domain.BudgetLineRequestResult{Sent: true}, nil
+}

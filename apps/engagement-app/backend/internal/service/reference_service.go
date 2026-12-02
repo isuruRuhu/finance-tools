@@ -69,11 +69,32 @@ type referenceService struct {
 	sales  salesentity.Client
 	hr     hrentity.Client
 	lists  *cache.Cache[string, domain.ReferenceData]
+	// typeLines answers the budget line of an allocation type (nil without budgets).
+	typeLines func(ctx context.Context) (func(allocationTypeID int) *domain.EngagementBudgetLine, bool)
+}
+
+// ReferenceOption configures a ReferenceService.
+type ReferenceOption func(*referenceService)
+
+// WithReferenceTypeLines makes the allocation types carry their budget line while approval is enforced.
+func WithReferenceTypeLines(f func(ctx context.Context) (func(allocationTypeID int) *domain.EngagementBudgetLine, bool)) ReferenceOption {
+	return func(s *referenceService) { s.typeLines = f }
+}
+
+// refAllocationType is the reference form of an entity allocation type (without its budget line).
+func refAllocationType(t engagemententity.AllocationType) domain.ReferenceAllocationType {
+	return domain.ReferenceAllocationType{ID: t.ID, AllocationTypeName: t.AllocationTypeName, Status: t.Status, Color: t.Color,
+		Department: t.Department, EmailToAllocations: t.EmailToAllocations, DefaultEngagementCode: t.DefaultEngagementCode,
+		EngagementCodeSuffix: t.EngagementCodeSuffix, EngagementTypeID: t.EngagementTypeID, EngagementTypeName: t.EngagementTypeName}
 }
 
 // NewReferenceService constructs a ReferenceService.
-func NewReferenceService(entity EngagementEntityAPI, sales salesentity.Client, hr hrentity.Client) ReferenceService {
-	return &referenceService{entity: entity, sales: sales, hr: hr, lists: cache.New[string, domain.ReferenceData](referenceTTL)}
+func NewReferenceService(entity EngagementEntityAPI, sales salesentity.Client, hr hrentity.Client, opts ...ReferenceOption) ReferenceService {
+	s := &referenceService{entity: entity, sales: sales, hr: hr, lists: cache.New[string, domain.ReferenceData](referenceTTL)}
+	for _, o := range opts {
+		o(s)
+	}
+	return s
 }
 
 func (s *referenceService) Invalidate() { s.lists.Delete("all") }
@@ -116,8 +137,16 @@ func (s *referenceService) ReferenceData(ctx context.Context) (domain.ReferenceD
 	for _, t := range l.EngagementTypes {
 		out.EngagementTypes = append(out.EngagementTypes, domain.ReferenceEngagementType(t))
 	}
+	var lineOf func(int) *domain.EngagementBudgetLine
+	if s.typeLines != nil {
+		lineOf, _ = s.typeLines(ctx)
+	}
 	for _, t := range l.AllocationTypes {
-		out.AllocationTypes = append(out.AllocationTypes, domain.ReferenceAllocationType(t))
+		rt := refAllocationType(t)
+		if lineOf != nil {
+			rt.BudgetLine = domain.Present(lineOf(t.ID))
+		}
+		out.AllocationTypes = append(out.AllocationTypes, rt)
 	}
 	for _, b := range l.BusinessUnits {
 		out.BusinessUnits = append(out.BusinessUnits, domain.ReferenceNamedItem(b))

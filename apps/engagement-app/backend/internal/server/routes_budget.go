@@ -80,6 +80,8 @@ func registerBudgetRoutes(a *area) {
 
 	// The preview is for whoever allocates; the service applies no other rule.
 	a.handle("GET /budgets/preview", alloc(6, 16, 20, 21, 32, 33), h.Preview)
+	// Whoever meets the "no budget line" message while creating or editing an engagement or adding an allocation.
+	a.handle("POST /budgets/line-requests", alloc(2, 4, 5, 6, 7, 11, 12, 14, 15, 16, 17, 20, 21, 27, 30, 32, 33), h.RequestLine)
 	a.handle("GET /budgets/summary", domain.Gate{domain.AppAllocations: {1, 23}, domain.AppTravel: {1, 5, 29, 35, 49}},
 		h.Summary)
 	// Lines feed the pickers (every allocator, engagement editor and Travel

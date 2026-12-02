@@ -261,6 +261,12 @@ func (s *allocationService) Create(ctx context.Context, p domain.Perms, engageme
 	}
 	news = append(news, splits...)
 
+	// An allocation that gets its trip now needs a budget line for its type: refused before anything is saved.
+	if s.d.Budgets != nil && travel == "Yes" && allocConfirmsTrip(clearance) {
+		if err := s.d.Budgets.RequireLine(ctx, allocIntOr(eng.AllocationTypeID), in.start, ""); err != nil {
+			return none, err
+		}
+	}
 	bulk := engagemententity.AllocationBulkRequest{NewAllocations: news, UpdateAllocations: updates, CreatedBy: p.Email}
 	if rs := allocStr(eng.RequestStatus); rs != "" && rs != allocRequestInProgress {
 		bulk.RequestStatusInProgress = &eng.ID // legacy: the page's follow-up PATCH {status: "In Progress"}
@@ -774,6 +780,13 @@ func (s *allocationService) UpdateStatus(ctx context.Context, p domain.Perms, id
 			return none, err
 		}
 	}
+	// Confirming an allocation that needs travel creates its trip: refused first when its type has no budget line.
+	if s.d.Budgets != nil && allocStr(a.IsTravelRequired) == "Yes" && allocConfirmsTrip(next) && !allocConfirmsTrip(current) &&
+		a.AllocationTypeID != nil {
+		if err := s.d.Budgets.RequireLine(ctx, *a.AllocationTypeID, a.StartDate, allocStr(a.AddedDate)); err != nil {
+			return none, err
+		}
+	}
 	upd := engagemententity.AllocationUpdateRequest{ClearanceStatus: &next, Status: &status, Comment: req.Comment,
 		UpdatedBy: p.Email}
 	res, err := s.d.Entity.UpdateAllocation(ctx, id, upd)
@@ -803,6 +816,11 @@ func (s *allocationService) UpdateStatus(ctx context.Context, p domain.Perms, id
 		}
 	}
 	return out, nil
+}
+
+// allocConfirmsTrip reports whether a clearance status is one that creates the allocation's trip.
+func allocConfirmsTrip(clearance string) bool {
+	return clearance == domain.AllocationClearanceConfirmed || clearance == domain.AllocationClearanceConfirmedVisaPending
 }
 
 // rowBudget shows the budget state on the allocation row while its trip waits

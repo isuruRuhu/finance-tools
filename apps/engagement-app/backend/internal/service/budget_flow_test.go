@@ -418,11 +418,16 @@ func TestFlow_OnlySuperAdminSetsAnotherLineAfterARejection(t *testing.T) {
 	}
 }
 
-// No line for the type: the allocation is saved, no trip, the client is told,
-// and one email goes to the recipients with the allocator in CC, once.
+// The fallback for a race: the check saw a line, the line was gone when the entity decided. The allocation is
+// saved, no trip, the client is told, and one email goes to the recipients with the allocator in CC, once.
 func TestFlow_NoLineSavesTheAllocationAndEmailsOnce(t *testing.T) {
+	flowBudgetTTL = time.Hour // a running pod: the check reads the cached rules
+	t.Cleanup(func() { flowBudgetTTL = 0 })
 	f := newFlow(true, false)
-	f.bf.rules = nil // the type has no line
+	if _, err := f.bs.typeRules(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	f.bf.rules = nil // the line goes away before the entity decides
 	out := f.create(t)
 	b := out.Budget.Value
 	if out.TravelRequest != nil || b == nil || b.State != "NoLine" || b.Message != domain.BudgetLineToBeDecided || out.Allocation.ID == "" {

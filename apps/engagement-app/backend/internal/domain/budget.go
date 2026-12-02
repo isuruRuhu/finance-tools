@@ -56,7 +56,7 @@ const (
 )
 
 // BudgetLineToBeDecided is what the client is told when the allocation type has no line.
-const BudgetLineToBeDecided = "The budget line is not set yet. The Travel Team will be notified to set it"
+const BudgetLineToBeDecided = "Waiting for a budget line"
 
 // BudgetBreakdown is what an approver sees and what is recorded with a
 // decision: the line's figures, this trip's typical cost, and whether
@@ -286,6 +286,18 @@ type BudgetYearsResponse struct {
 // BudgetYearStart is the body of POST /budgets/years.
 type BudgetYearStart struct {
 	Year int `json:"year"`
+}
+
+// BudgetLineRequestInput is the body of POST /budgets/line-requests.
+type BudgetLineRequestInput struct {
+	AllocationTypeID int    `json:"allocationTypeId"`
+	EngagementID     string `json:"engagementId"`
+}
+
+// BudgetLineRequestResult says whether the request was emailed; Message explains a request that was not.
+type BudgetLineRequestResult struct {
+	Sent    bool   `json:"sent"`
+	Message string `json:"message,omitempty"`
 }
 
 // BudgetSummary is GET /budgets/summary.
