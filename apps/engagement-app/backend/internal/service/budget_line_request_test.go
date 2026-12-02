@@ -112,7 +112,7 @@ func lineRequestSvc(t *testing.T, recipients ...string) (*BudgetService, *budget
 	f := summaryFake()
 	f.types = []engagemententity.AllocationType{{ID: 12, AllocationTypeName: "Consulting", Status: "Active", EngagementTypeID: 1, EngagementTypeName: "Customer"},
 		{ID: 99, AllocationTypeName: "Training", Status: "Active", EngagementTypeID: 1, EngagementTypeName: "Customer"}}
-	f.engagement = engagemententity.AllocationEngagement{ID: "E06409", AllocationTypeID: ip(99), Title: sp("Rollout")}
+	f.engagement = engagemententity.AllocationEngagement{ID: "E06409", EngagementTypeID: 1, AllocationTypeID: ip(99), Title: sp("Rollout")}
 	snd := &allocFakeSender{}
 	svc := newBudgetSvc(f, &budgetRates{rate: 300}, snd, time.Minute)
 	svc.opts.LineRecipients, svc.opts.AppBaseURL, svc.opts.TravelGroup = recipients, "https://one.example", ""
@@ -153,19 +153,8 @@ func TestRequestLine_Outcomes(t *testing.T) {
 	if _, err := svc.RequestLine(ctx, caller, domain.BudgetLineRequestInput{AllocationTypeID: 12}); !errors.As(err, &ce) || ce.Msg != "This allocation type already has a budget line." {
 		t.Errorf("a type with a line: %v", err)
 	}
-	var nf *apierror.NotFoundError
-	if _, err := svc.RequestLine(ctx, caller, domain.BudgetLineRequestInput{AllocationTypeID: 5}); !errors.As(err, &nf) {
-		t.Errorf("unknown type: %v", err)
-	}
-	if _, err := svc.RequestLine(ctx, caller, domain.BudgetLineRequestInput{AllocationTypeID: 99, EngagementID: "NOPE"}); !errors.As(err, &nf) {
-		t.Errorf("unknown engagement: %v", err)
-	}
-	if _, err := svc.RequestLine(ctx, caller, domain.BudgetLineRequestInput{AllocationTypeID: 99, EngagementID: "E06409"}); err != nil {
-		t.Errorf("an engagement of the type is accepted: %v", err)
-	}
-	svc.entity.(*budgetFake).engagement.AllocationTypeID = ip(12)
-	if _, err := svc.RequestLine(ctx, caller, domain.BudgetLineRequestInput{AllocationTypeID: 99, EngagementID: "E06409"}); !isAllocValidation(err, "That engagement does not use this allocation type.") {
-		t.Errorf("an engagement of another type: %v", err)
+	if _, err := svc.RequestLine(ctx, caller, domain.BudgetLineRequestInput{AllocationTypeID: 5}); !isForbidden(err) {
+		t.Errorf("an unknown type answers like a forbidden one: %v", err)
 	}
 	if _, err := svc.RequestLine(ctx, caller, domain.BudgetLineRequestInput{}); !isAllocValidation(err, "Choose the allocation type.") {
 		t.Errorf("no type: %v", err)
@@ -239,4 +228,66 @@ func (engagementRefTypes) ReferenceData(context.Context) (engagemententity.Refer
 	ref.AllocationTypes = []engagemententity.AllocationType{{ID: 12, AllocationTypeName: "Consulting", Status: "Active", EngagementTypeID: 1},
 		{ID: 99, AllocationTypeName: "Training", Status: "Active", EngagementTypeID: 1}}
 	return ref, nil
+}
+
+// What an email carries about the engagement: nothing, unless the caller may act on it and it uses the type.
+func lineRequestBody(t *testing.T, svc *BudgetService, snd *allocFakeSender, p domain.Perms, in domain.BudgetLineRequestInput) string {
+	t.Helper()
+	before := len(snd.sent)
+	r, err := svc.RequestLine(context.Background(), p, in)
+	if err != nil || !r.Sent || len(snd.sent) != before+1 {
+		t.Fatalf("%+v: %+v %v", in, r, err)
+	}
+	m := snd.sent[before]
+	return m.Content["description"] + m.Content["details_html"] + m.Subject
+}
+
+// An unknown, a wrong-type and a forbidden engagement all answer the same (sent, without the engagement), and
+// only an engagement the caller may act on shows its details.
+func TestRequestLine_TheEngagementOnlyAddsDetailsTheCallerMaySee(t *testing.T) {
+	caller := allocPerms(16) // internal engagements only (engagement type 1)
+	caller.Email = "asker@wso2.com"
+	svc, f, snd := lineRequestSvc(t, "owner@example.com")
+	f.types = append(f.types, engagemententity.AllocationType{ID: 77, AllocationTypeName: "Support", Status: "Active", EngagementTypeID: 1})
+	mine := lineRequestBody(t, svc, snd, caller, domain.BudgetLineRequestInput{AllocationTypeID: 99, EngagementID: "E06409"})
+	if !strings.Contains(mine, "E06409") || !strings.Contains(mine, "Rollout") {
+		t.Fatalf("an engagement the caller may act on: %s", mine)
+	}
+	// The engagement is of an engagement type the caller holds nothing for.
+	f.engagement.EngagementTypeID = 6
+	svc.lineAsked = nil
+	forbidden := lineRequestBody(t, svc, snd, caller, domain.BudgetLineRequestInput{AllocationTypeID: 99, EngagementID: "E06409"})
+	svc.lineAsked = nil
+	unknown := lineRequestBody(t, svc, snd, caller, domain.BudgetLineRequestInput{AllocationTypeID: 99, EngagementID: "NOPE"})
+	svc.lineAsked = nil
+	f.engagement.EngagementTypeID, f.engagement.AllocationTypeID = 1, ip(77) // an engagement of another allocation type
+	wrong := lineRequestBody(t, svc, snd, caller, domain.BudgetLineRequestInput{AllocationTypeID: 99, EngagementID: "E06409"})
+	for name, body := range map[string]string{"forbidden": forbidden, "unknown": unknown, "wrong type": wrong} {
+		if strings.Contains(body, "E06409") || strings.Contains(body, "Rollout") || body != unknown {
+			t.Errorf("%s engagement: %q, want the same as unknown (%q)", name, body, unknown)
+		}
+	}
+}
+
+// A caller who holds nothing for the engagement type of an allocation type is refused (403, the same as for an
+// unknown type), and the refusal does not touch the limit, so it cannot be used to probe it.
+func TestRequestLine_AnAllocationTypeOfAnotherEngagementTypeIsForbiddenAndLeavesTheLimitAlone(t *testing.T) {
+	ctx := context.Background()
+	svc, f, snd := lineRequestSvc(t, "owner@example.com")
+	f.types = append(f.types, engagemententity.AllocationType{ID: 66, AllocationTypeName: "Post Sale", Status: "Active", EngagementTypeID: 6})
+	internal := allocPerms(16)
+	internal.Email = "a@wso2.com"
+	postSale := allocPerms(6, 32)
+	postSale.Email = "b@wso2.com"
+	for _, id := range []int{66, 5} { // exists but not theirs, and unknown
+		if _, err := svc.RequestLine(ctx, internal, domain.BudgetLineRequestInput{AllocationTypeID: id}); !isForbidden(err) {
+			t.Errorf("type %d: %v", id, err)
+		}
+	}
+	if len(snd.sent) != 0 || len(svc.lineAsked) != 0 {
+		t.Fatalf("an unauthorised call sent %d mails and set the limit %v", len(snd.sent), svc.lineAsked)
+	}
+	if r, err := svc.RequestLine(ctx, postSale, domain.BudgetLineRequestInput{AllocationTypeID: 66}); err != nil || !r.Sent {
+		t.Fatalf("an authorised caller is not told it was already asked: %+v %v", r, err)
+	}
 }

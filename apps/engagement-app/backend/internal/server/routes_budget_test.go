@@ -86,7 +86,7 @@ func (budgetRouteEntity) BudgetAllocationTypeRules(context.Context) ([]engagemen
 
 func (budgetRouteEntity) AllocationTypes(context.Context,
 	engagemententity.AllocationTypeFilter) ([]engagemententity.AllocationType, error) {
-	return nil, nil
+	return []engagemententity.AllocationType{{ID: 99, AllocationTypeName: "Training", Status: "Active", EngagementTypeID: 1}}, nil
 }
 
 func (budgetRouteEntity) AllocationEngagement(context.Context, string) (engagemententity.AllocationEngagement, error) {

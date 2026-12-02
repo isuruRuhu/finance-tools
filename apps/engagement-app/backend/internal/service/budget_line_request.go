@@ -110,6 +110,13 @@ func (s *BudgetService) TypeLines(ctx context.Context) (lookup func(allocationTy
 	}, true
 }
 
+// lineRequestAllowed is whether the caller meets an engagement type on the forms: adds allocations to it, or creates
+// or edits engagements of it (the existing checks of those paths).
+func lineRequestAllowed(p domain.Perms, engagementTypeID int) bool {
+	return allocCanAllocate(p, engagementTypeID) || p.Alloc.Has(engagementCreatePrivilege(engagementTypeID)) ||
+		engagementCanEdit(p, engagementState{typeID: engagementTypeID})
+}
+
 // RequestLine emails the line recipients (the caller copied) asking for the budget line of an allocation type.
 // engagementID is optional. sent is false, with a message, when the same type was asked for recently.
 func (s *BudgetService) RequestLine(ctx context.Context, p domain.Perms, in domain.BudgetLineRequestInput) (domain.BudgetLineRequestResult, error) {
@@ -127,25 +134,25 @@ func (s *BudgetService) RequestLine(ctx context.Context, p domain.Perms, in doma
 			typ = &types[i]
 		}
 	}
-	if typ == nil {
-		return none, &apierror.NotFoundError{Msg: "That allocation type was not found."}
+	// Authorise before anything can differ between an unknown, a forbidden and an existing one: a type the caller
+	// may not meet on the forms is a 403 whether it exists or not.
+	if typ == nil || !lineRequestAllowed(p, typ.EngagementTypeID) {
+		return none, engagementForbidden()
 	}
 	req := email.BudgetLineRequest{RequesterEmail: p.Email, AllocationTypeID: typ.ID, AllocationType: typ.AllocationTypeName,
 		EngagementType: typ.EngagementTypeName}
+	// The engagement only adds context. One answer for an unknown, a wrong-type and a forbidden engagement: it is
+	// left out of the email, silently, so nothing about it is learned from the response.
 	if id := strings.TrimSpace(in.EngagementID); id != "" {
 		eng, err := s.entity.AllocationEngagement(ctx, id)
-		if allocUpstreamNotFound(err) {
-			return none, &apierror.NotFoundError{Msg: "Engagement " + id + " was not found."}
-		}
-		if err != nil {
+		if err != nil && !allocUpstreamNotFound(err) {
 			return none, err
 		}
-		if eng.AllocationTypeID == nil || *eng.AllocationTypeID != typ.ID {
-			return none, budgetBad("That engagement does not use this allocation type.")
-		}
-		req.EngagementID, req.EngagementName = eng.ID, engagementVal(eng.Title)
-		if req.EngagementName == "" {
-			req.EngagementName = engagementVal(eng.CustomerName)
+		if err == nil && eng.AllocationTypeID != nil && *eng.AllocationTypeID == typ.ID && lineRequestAllowed(p, eng.EngagementTypeID) {
+			req.EngagementID, req.EngagementName = eng.ID, engagementVal(eng.Title)
+			if req.EngagementName == "" {
+				req.EngagementName = engagementVal(eng.CustomerName)
+			}
 		}
 	}
 	if s.TypeLine(ctx, typ.ID) != nil {

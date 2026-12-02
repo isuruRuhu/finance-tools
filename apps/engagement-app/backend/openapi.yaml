@@ -2647,7 +2647,7 @@ paths:
     post:
       tags: [Budgets]
       summary: Ask the Travel Team to set the budget line of an allocation type
-      description: 'Emails the budget line recipients (BUDGET_LINE_RECIPIENTS, else the Travel Team group) with the caller in CC, with a button to the allocation type in Preferences. Needs the privilege to create or edit engagements or to add allocations. engagementId is optional and adds the engagement to the email; it must use the allocation type (400 otherwise). One request per allocation type every 10 minutes per pod.'
+      description: 'Emails the budget line recipients (BUDGET_LINE_RECIPIENTS, else the Travel Team group) with the caller in CC, with a button to the allocation type in Preferences. Needs the privilege to create or edit engagements or to add allocations. The caller must be able to add allocations to, or create or edit engagements of, the allocation type's engagement type (403 otherwise, also for an unknown type). engagementId is optional context: it is added to the email only when it uses the allocation type and the caller may act on it; for an unknown, wrong-type or forbidden engagement it is ignored, with the same answer. One request per allocation type every 10 minutes per pod.'
       operationId: requestBudgetLine
       x-privileges: { allocations: [2, 4, 5, 6, 7, 11, 12, 14, 15, 16, 17, 20, 21, 27, 30, 32, 33] }
       requestBody:
@@ -2673,7 +2673,6 @@ paths:
                   message: { type: string }
         '400': { $ref: '#/components/responses/BadRequest' }
         '403': { $ref: '#/components/responses/Forbidden' }
-        '404': { $ref: '#/components/responses/NotFound' }
         '409': { description: This allocation type already has a budget line. }
         '503': { description: 'Nobody is set to receive the request, or the email could not be sent.' }
 
