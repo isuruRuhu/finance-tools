@@ -197,7 +197,11 @@ type BudgetPreview struct {
 	// ApprovalRequired: the allocation type's line needs its owners' approval,
 	// so the trip is created only after it. NoLine: the type has no line.
 	ApprovalRequired bool `json:"approvalRequired"`
-	NoLine           bool `json:"noLine"`
+	// NeedsSpecialApproval: a decision made now on this line would also need the special approval (the line has
+	// nothing left), by the same rule as the decision. False without owner approval, without a line, or while the
+	// figures are not ready.
+	NeedsSpecialApproval bool `json:"needsSpecialApproval"`
+	NoLine               bool `json:"noLine"`
 	// NotActive: the entity is not applying budgets (its flag, go-live instant or tables), so a trip is
 	// created at once whatever this says. Set only while the backend's own flag is on and the two disagree.
 	NotActive bool `json:"notActive,omitempty"`

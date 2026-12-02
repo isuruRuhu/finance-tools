@@ -4919,6 +4919,7 @@ components:
         year: { type: integer }
         country: { type: string }
         approvalRequired: { type: boolean, description: 'The type''s line needs its owners'' approval: the trip is created only after it.' }
+        needsSpecialApproval: { type: boolean, description: 'A decision made now on this line would also need the special approval (the line has nothing left), by the same rule as the decision. False without owner approval, without a line, or while the figures are not ready. The amount over is derivable from line.leftUsd.' }
         noLine: { type: boolean, description: 'The type has no line: the allocation is saved without a trip and one email goes out.' }
         line:
           type: object

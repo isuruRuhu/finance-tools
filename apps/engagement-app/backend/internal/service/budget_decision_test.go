@@ -375,3 +375,41 @@ func TestDecision_LineChangedAfterRejectionTextNamesASuperAdmin(t *testing.T) {
 		t.Errorf("description = %q", d)
 	}
 }
+
+// The preview's needsSpecialApproval is the rule of the decision: it agrees with what an owner's approval does with
+// left above zero, at exactly zero and below zero, and is false when the line needs no owner approval.
+func TestPreview_NeedsSpecialApprovalAgreesWithTheDecision(t *testing.T) {
+	ctx := context.Background()
+	for _, c := range []struct {
+		name  string
+		spent float64 // on line 2, budget 5000
+		want  bool
+	}{{"left above zero", 4000, false}, {"left exactly zero", 5000, true}, {"left below zero", 6000, true}} {
+		f := newFlow(true, true)
+		f.bf.leaders = []string{"lead1@wso2.com"}
+		f.bf.engagement = allocTestEngagement(2)
+		spentOn(f.bf, c.spent, "USD")
+		pv, err := f.bs.Preview(ctx, BudgetPreviewQuery{EngagementID: f.bf.engagement.ID, TravellerEmail: "jane@wso2.com",
+			StartDate: "2027-02-01", EndDate: "2027-02-05", Country: "Germany"})
+		if err != nil || pv.Line == nil || !pv.ApprovalRequired {
+			t.Fatalf("%s: preview %+v %v", c.name, pv, err)
+		}
+		f.bf.addAlloc(rec("Pending", 2))
+		v, err := f.bs.DecideAllocation(ctx, ownerPerms("owner1@wso2.com"), "A0000000099", domain.BudgetApprovalDecide{Decision: "approved"})
+		if err != nil {
+			t.Fatalf("%s: decision %v", c.name, err)
+		}
+		decided := v.State == domain.BudgetStatePendingLeadership
+		if pv.NeedsSpecialApproval != c.want || decided != c.want {
+			t.Errorf("%s: preview says %v, the decision needed special approval = %v, want %v", c.name, pv.NeedsSpecialApproval, decided, c.want)
+		}
+	}
+	// A line that needs no owner approval never needs the special approval, whatever is left.
+	f := newFlow(true, false)
+	f.bf.engagement = allocTestEngagement(2)
+	spentOn(f.bf, 6000, "USD")
+	if pv, err := f.bs.Preview(ctx, BudgetPreviewQuery{EngagementID: f.bf.engagement.ID, TravellerEmail: "jane@wso2.com",
+		StartDate: "2027-02-01", EndDate: "2027-02-05", Country: "Germany"}); err != nil || pv.ApprovalRequired || pv.NeedsSpecialApproval {
+		t.Errorf("no owner approval: %+v %v", pv, err)
+	}
+}

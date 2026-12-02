@@ -1203,6 +1203,10 @@ func (s *BudgetService) Preview(ctx context.Context, q BudgetPreviewQuery) (doma
 	out.Line = &domain.BudgetFigures{LineID: line.ID, Name: budgetLineName(*line),
 		HolderEmails: budgetEmails(line.HolderEmails), BudgetUSD: line.AmountUSD, SpentUSD: f.SpentUSD, UpcomingUSD: f.UpcomingUSD, LeftUSD: f.LeftUSD, UsedPercent: f.UsedPercent}
 	out.ApprovalRequired = requiresApproval(ctx, *line)
+	if out.ApprovalRequired {
+		bd, err := s.breakdownFrom(ctx, sum, y, line.ID, &country)
+		out.NeedsSpecialApproval = err == nil && bd.OverBudget
+	}
 	out.Warning = out.TypicalCost.USD != nil && *out.TypicalCost.USD > f.LeftUSD
 	return out, nil
 }
