@@ -55,9 +55,9 @@ func TestBudgetLineNeededMessage(t *testing.T) {
 }
 
 func approvalTrip() BudgetApprovalTrip {
-	left, typical, awaiting := 100.0, 450.1, 900.0
+	left, typical, awaiting, spent := 100.0, 450.1, 900.0, 4200.0
 	t := BudgetApprovalTrip{BudgetLineTrip: lineTrip(), Line: "R&D: Choreo Cloud", LeftUSD: &left, TypicalUSD: &typical,
-		AwaitingUSD: &awaiting,
+		AwaitingUSD: &awaiting, SpentUSD: &spent,
 		Owners: []string{"o1@example.com",
 			"o2@example.com"}, Leadership: []string{"l1@example.com"}, Allocator: "alloc@example.com",
 		Decider: "o1@example.com", Reason: "Over budget", OverBudget: true, OverByUSD: 350.1}
