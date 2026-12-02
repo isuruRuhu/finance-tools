@@ -106,18 +106,27 @@ func stateMessage(state string) string {
 	return ""
 }
 
-// sendLineNeeded emails BUDGET_LINE_RECIPIENTS (allocator in CC), once the caller
-// holds the notification claim. No recipients configured is not an error: there
+// lineRecipients are told that an allocation needs a budget line: BUDGET_LINE_RECIPIENTS when set, else the Travel Team.
+func (s *BudgetService) lineRecipients() []string {
+	if len(s.opts.LineRecipients) > 0 || s.opts.TravelGroup == "" {
+		return s.opts.LineRecipients
+	}
+	return []string{s.opts.TravelGroup}
+}
+
+// sendLineNeeded emails the line recipients (allocator in CC), once the caller
+// holds the notification claim. No recipients is not an error: there
 // is nobody to send to, and the state is then recorded as notified.
 func (s *BudgetService) sendLineNeeded(ctx context.Context, trip email.BudgetLineTrip) error {
-	if len(s.opts.LineRecipients) == 0 {
-		slog.InfoContext(ctx, "budget line email skipped: BUDGET_LINE_RECIPIENTS is empty", "allocation", trip.AllocationID)
+	to := s.lineRecipients()
+	if len(to) == 0 {
+		slog.InfoContext(ctx, "budget line email skipped: nobody to tell", "allocation", trip.AllocationID)
 		return nil
 	}
 	if s.people != nil {
 		trip.TravellerName = engagementVal(s.people.get(ctx, trip.TravellerEmail).Name)
 	}
-	m := email.BudgetLineNeededMessage(email.BudgetSettings{Recipients: s.opts.LineRecipients,
+	m := email.BudgetLineNeededMessage(email.BudgetSettings{Recipients: to,
 		AppBaseURL: s.opts.AppBaseURL}, trip)
 	if err := s.mail.Send(ctx, m); err != nil {
 		slog.ErrorContext(ctx, "budget line email not sent", "allocation", trip.AllocationID, "errType",
@@ -344,7 +353,7 @@ func (s *BudgetService) sendMailSync(mctx context.Context, kind string, t email.
 	if kind != email.BudgetOverApprovalNeeded && len(t.Owners) == 0 {
 		// A line that requires approval but has no owner: nobody to ask, so the
 		// budget line recipients are (super admins of both apps can decide).
-		t.Owners = append([]string{}, s.opts.LineRecipients...)
+		t.Owners = append([]string{}, s.lineRecipients()...)
 		if len(t.Owners) == 0 {
 			slog.WarnContext(mctx, "budget email skipped: the line has no owner and BUDGET_LINE_RECIPIENTS is empty",
 				"allocation", t.AllocationID, "kind", kind)

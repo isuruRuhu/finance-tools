@@ -56,7 +56,7 @@ const (
 )
 
 // BudgetLineToBeDecided is what the client is told when the allocation type has no line.
-const BudgetLineToBeDecided = "Budget line to be decided"
+const BudgetLineToBeDecided = "The budget line is not set yet. The Travel Team will be notified to set it"
 
 // BudgetBreakdown is what an approver sees and what is recorded with a
 // decision: the line's figures, this trip's typical cost, and whether
@@ -323,7 +323,7 @@ type AllocationBudgetView struct {
 	// State is NotRequired, NoLine, PendingApproval, PendingLeadership,
 	// Approved, Rejected or Withdrawn.
 	State string `json:"state"`
-	// Message is a sentence for the client ("Budget line to be decided",
+	// Message is a sentence for the client ("The budget line is not set yet...",
 	// "Waiting for budget approval", ...), empty when there is nothing to say.
 	Message string `json:"message"`
 	// Approval is the owners' decision, null while nothing is decided or none is needed.

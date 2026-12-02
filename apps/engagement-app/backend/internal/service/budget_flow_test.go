@@ -20,6 +20,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -424,7 +425,7 @@ func TestFlow_NoLineSavesTheAllocationAndEmailsOnce(t *testing.T) {
 	f.bf.rules = nil // the type has no line
 	out := f.create(t)
 	b := out.Budget.Value
-	if out.TravelRequest != nil || b == nil || b.State != "NoLine" || b.Message != "Budget line to be decided" || out.Allocation.ID == "" {
+	if out.TravelRequest != nil || b == nil || b.State != "NoLine" || b.Message != domain.BudgetLineToBeDecided || out.Allocation.ID == "" {
 		t.Fatalf("out = %+v budget = %+v", out, out.Budget)
 	}
 	if got := f.bf.allocs["A0000000099"]; got.Status != "NoLine" || got.BudgetLineID != nil {
@@ -759,5 +760,23 @@ func TestSettings_ACreatorWithoutBudgetAdminIsForbiddenBeforeTheLineIsRequired(t
 	_, err := svc.CreateAllocationType(context.Background(), p, domain.SettingsAllocationTypeInput{EngagementTypeID: 1, AllocationTypeName: "X"})
 	if !isForbidden(err) {
 		t.Fatalf("err = %v, want forbidden", err)
+	}
+}
+
+// The "needs a budget line" email goes to BUDGET_LINE_RECIPIENTS when set, else to the Travel Team, else to nobody.
+func TestLineRecipients_DefaultToTheTravelTeam(t *testing.T) {
+	for _, c := range []struct {
+		set    []string
+		travel string
+		want   []string
+	}{
+		{[]string{"a@example.com"}, "travel@example.com", []string{"a@example.com"}},
+		{nil, "travel@example.com", []string{"travel@example.com"}},
+		{nil, "", nil},
+	} {
+		s := &BudgetService{opts: BudgetOptions{LineRecipients: c.set, TravelGroup: c.travel}}
+		if got := s.lineRecipients(); !slices.Equal(got, c.want) {
+			t.Errorf("set %v travel %q: got %v, want %v", c.set, c.travel, got, c.want)
+		}
 	}
 }

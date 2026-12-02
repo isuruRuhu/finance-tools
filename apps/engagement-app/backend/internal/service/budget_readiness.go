@@ -112,8 +112,9 @@ func (s *BudgetService) readiness(ctx context.Context) (domain.BudgetReadiness, 
 	}
 	add("leadership_empty", boolCount(len(leaders) == 0), len(leaders) > 0,
 		"Special approvers: "+fmt.Sprint(len(leaders))+". With none, a trip that takes its line over budget cannot be approved.", nil)
-	add("line_recipients_empty", boolCount(len(s.opts.LineRecipients) == 0), len(s.opts.LineRecipients) > 0,
-		"BUDGET_LINE_RECIPIENTS has "+fmt.Sprint(len(s.opts.LineRecipients))+" address(es). With none, nobody is told that an allocation needs a line.", nil)
+	to := s.lineRecipients()
+	add("line_recipients_empty", boolCount(len(to) == 0), len(to) > 0,
+		"Nobody is set to be told when an allocation needs a budget line.", nil)
 	out.Ready = true
 	for _, c := range out.Checks {
 		out.Ready = out.Ready && c.OK

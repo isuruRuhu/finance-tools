@@ -4821,7 +4821,7 @@ components:
           properties:
             allocationId: { type: string }
             state: { type: string, enum: [NotRequired, Preparing, NoLine, PendingApproval, PendingLeadership, Approved, Rejected, Withdrawn] }
-            message: { type: string, description: 'For example "Budget line to be decided" or "Waiting for budget approval".' }
+            message: { type: string, description: 'For example "Waiting for budget approval".' }
             approval:
               allOf: [{ $ref: '#/components/schemas/BudgetApprovalView' }]
               nullable: true
