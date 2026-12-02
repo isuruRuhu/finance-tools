@@ -103,6 +103,23 @@ func (s *BudgetService) allLines(ctx context.Context) ([]engagemententity.Budget
 	return out, nil
 }
 
+// currentLines are the lines of every year as the entity has them now (no cache).
+func (s *BudgetService) currentLines(ctx context.Context) ([]engagemententity.BudgetLine, error) {
+	years, err := s.entity.BudgetYears(ctx)
+	if err != nil {
+		return nil, err
+	}
+	var out []engagemententity.BudgetLine
+	for _, y := range years {
+		ls, err := s.entity.BudgetLines(ctx, y.Year, true)
+		if err != nil {
+			return nil, err
+		}
+		out = append(out, ls...)
+	}
+	return out, nil
+}
+
 // canDecide: an owner of the line, or a person in both super admin groups.
 func canDecide(p domain.Perms, l engagemententity.BudgetLine) bool {
 	return bothSuperAdmins(p) || budgetOwns(l, p.Email)

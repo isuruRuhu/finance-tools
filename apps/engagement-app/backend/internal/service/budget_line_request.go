@@ -126,6 +126,26 @@ func lineRequestAllowed(p domain.Perms, engagementTypeID int) bool {
 		engagementCanEdit(p, engagementState{typeID: engagementTypeID})
 }
 
+// hasLineInEveryYear reports whether the allocation type has an Active line in every budget year that has lines: a
+// trip of a year without one is refused, so a request is still allowed then (not when it only has one in another year).
+func (s *BudgetService) hasLineInEveryYear(ctx context.Context, allocationTypeID int) bool {
+	years, err := s.years(ctx)
+	if err != nil || len(years) == 0 {
+		return false
+	}
+	rules, err := s.typeRules(ctx)
+	if err != nil {
+		return false
+	}
+	for _, y := range years {
+		lines, err := s.lines(ctx, y.Year)
+		if err != nil || budgetLineOf(rules[allocationTypeID], lines) == nil {
+			return false
+		}
+	}
+	return true
+}
+
 // RequestLine emails the line recipients (the caller copied) asking for the budget line of an allocation type.
 // engagementID is optional. sent is false, with a message, when the same type was asked for recently.
 func (s *BudgetService) RequestLine(ctx context.Context, p domain.Perms, in domain.BudgetLineRequestInput) (domain.BudgetLineRequestResult, error) {
@@ -164,7 +184,7 @@ func (s *BudgetService) RequestLine(ctx context.Context, p domain.Perms, in doma
 			}
 		}
 	}
-	if s.TypeLine(ctx, typ.ID) != nil {
+	if s.hasLineInEveryYear(ctx, typ.ID) {
 		return none, &apierror.ConflictError{Msg: "This allocation type already has a budget line."}
 	}
 	to := s.lineRecipients()

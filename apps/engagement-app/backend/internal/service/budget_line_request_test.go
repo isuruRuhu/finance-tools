@@ -357,3 +357,40 @@ func TestRowBudget_SaysWhoRejectedAndWhen(t *testing.T) {
 		t.Errorf("a row that is not rejected carries no decision: %s", b)
 	}
 }
+
+// The approvals list is scoped by the owners as the entity has them now: an owner removed meanwhile (on another pod,
+// while this one holds the old owners in its cache) no longer sees the allocations of the line.
+func TestApprovals_AFormerOwnerLosesTheListAtOnce(t *testing.T) {
+	flowBudgetTTL = time.Hour
+	t.Cleanup(func() { flowBudgetTTL = 0 })
+	ctx := context.Background()
+	f := newFlow(true, true)
+	f.bf.addAlloc(rec("Pending", 2))
+	if pg, err := f.bs.Approvals(ctx, ownerPerms("owner1@wso2.com"), false, "", 50, 0); err != nil || len(pg.Items) != 1 {
+		t.Fatalf("the owner sees it: %+v %v", pg, err)
+	}
+	f.bf.lines[1].HolderEmails = []string{"owner2@wso2.com"} // owner1 was removed elsewhere
+	if pg, err := f.bs.Approvals(ctx, ownerPerms("owner1@wso2.com"), false, "", 50, 0); err != nil || pg.Approver || len(pg.Items) != 0 {
+		t.Errorf("a former owner: %+v %v", pg, err)
+	}
+}
+
+// A request for a line is still allowed when the type has one in some year but not in another year that has lines
+// (a trip of that year is refused); it is refused only when the type has a line in every year.
+func TestRequestLine_AllowedWhenAYearLacksTheLine(t *testing.T) {
+	ctx := context.Background()
+	caller := allocPerms(16)
+	caller.Email = "asker@wso2.com"
+	svc, f, _ := lineRequestSvc(t, "owner@example.com")
+	f.years = append(f.years, engagemententity.BudgetYear{Year: 2028, StartDate: "2028-01-01", EndDate: "2028-12-31", IsActive: true})
+	if r, err := svc.RequestLine(ctx, caller, domain.BudgetLineRequestInput{AllocationTypeID: 12}); err != nil || !r.Sent {
+		t.Fatalf("a line in 2027 only: %+v %v", r, err)
+	}
+	f.lines = append(f.lines, engagemententity.BudgetLine{ID: 9, Year: 2028, Code: "SALES_APAC", FunctionName: "Sales", SubFunction: "APAC",
+		Status: "Active", AmountUSD: 1})
+	svc.dropCache()
+	var ce *apierror.ConflictError
+	if _, err := svc.RequestLine(ctx, caller, domain.BudgetLineRequestInput{AllocationTypeID: 12}); !errors.As(err, &ce) {
+		t.Errorf("a line in every year: %v", err)
+	}
+}

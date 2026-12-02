@@ -930,7 +930,9 @@ func (s *BudgetService) Approvals(ctx context.Context, p domain.Perms, decided b
 	offset int) (domain.BudgetApprovalPage, error) {
 	out := domain.BudgetApprovalPage{Items: []domain.BudgetApprovalItem{}, NotActive: s.EntityNotApplying(),
 		BudgetGoLive: s.goLive(ctx)}
-	lines, err := s.allLines(ctx)
+	// Who may see the list is read from the entity now, not from this pod's cache: an owner or special approver
+	// removed on another pod must not keep seeing traveller details (a decision reads them fresh too).
+	lines, err := s.currentLines(ctx)
 	if err != nil {
 		return out, err
 	}
@@ -943,7 +945,11 @@ func (s *BudgetService) Approvals(ctx context.Context, p domain.Perms, decided b
 			ids = append(ids, l.ID)
 		}
 	}
-	leader := s.isLeader(ctx, p.Email)
+	leaders, err := s.entity.LeadershipApprovers(ctx)
+	if err != nil {
+		return out, err
+	}
+	leader := containsFold(leaders, p.Email)
 	out.Leadership = leader
 	out.Approver = admin || len(ids) > 0 || leader
 	if !out.Approver {
