@@ -113,7 +113,7 @@ type BudgetConfig struct {
 	// are ignored and left out, and nothing budget related goes to the entity.
 	Enabled bool
 	// LineRecipients (BUDGET_LINE_RECIPIENTS, comma separated) get the "needs
-	// a budget line" email. Empty sends none.
+	// a budget line" email. Empty falls back to the Travel Team group.
 	LineRecipients []string
 	// DocsURL (BUDGET_DOCS_URL, optional, https) is the guide the webapp links to from the budget screens.
 	DocsURL string

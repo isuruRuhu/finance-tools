@@ -2859,7 +2859,7 @@ paths:
     get:
       tags: [Budgets]
       summary: Allocations waiting for the caller's budget approval, or decided recently
-      description: 'An owner of a line sees the owner stage of the allocations on their lines, a super admin of both apps all of them, a leadership approver the leadership stage. Anyone else gets approver false and no items. Pending ones oldest start first, decided ones (Approved, Rejected, last 90 days) most recent first. Each pending item carries the breakdown the approver sees.'
+      description: 'An owner of a line sees the owner stage of the allocations on their lines, a super admin of both apps all of them, a leadership approver the leadership stage. Anyone else gets approver false and no items. Pending ones oldest start first, decided ones (Approved, Rejected, last 90 days) most recent first; a special approver who is not a super admin of both apps sees the decided ones on their own lines and those that reached the special approval. Each pending item carries the breakdown the approver sees.'
       operationId: budgetApprovals
       x-privileges: { allocations: [1], travel: [49] }
       parameters:

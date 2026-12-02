@@ -638,6 +638,7 @@ type settingsFake struct {
 	EngagementEntityAPI
 	created, updated, deleted int
 	types                     []engagemententity.AllocationType
+	lastFields                engagemententity.SettingsAllocationTypeFields
 }
 
 func (f *settingsFake) SettingsDeleteAllocationType(context.Context, int, string) error {
@@ -652,8 +653,9 @@ func (f *settingsFake) SettingsCreateAllocationType(context.Context,
 }
 
 func (f *settingsFake) SettingsUpdateAllocationType(_ context.Context, id int,
-	_ engagemententity.SettingsAllocationTypeFields) (engagemententity.AllocationType, error) {
+	in engagemententity.SettingsAllocationTypeFields) (engagemententity.AllocationType, error) {
 	f.updated++
+	f.lastFields = in
 	return engagemententity.AllocationType{ID: id}, nil
 }
 

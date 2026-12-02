@@ -166,8 +166,9 @@ type BudgetService struct {
 	stateVal engagemententity.BudgetsState
 	stateAt  time.Time
 	stateOK  bool
-	// goLiveOnce logs the readiness once when the sweep first sees approval enforced.
-	goLiveOnce sync.Once
+	// enforceSeen is whether the last successful read of the entity's state found approval enforced, so the go-live
+	// log fires only when it changes from not enforced to enforced.
+	enforceSeen atomic.Int32
 	// mismatchOnce makes the flag mismatch error appear once.
 	mismatchOnce sync.Once
 	// userInfo is the owners and leadership snapshot behind /user-info.
@@ -542,8 +543,10 @@ func budgetCheckLine(in domain.BudgetLineInput, create bool) error {
 		return budgetBad("Add the budget line.")
 	case len([]rune(in.SubFunction)) > 150:
 		return budgetBad("The budget line can have at most 150 characters.")
-	case in.AmountUSD < 0 || in.AmountUSD > 1e11:
+	case in.AmountUSD < 0:
 		return budgetBad("The budget must be 0 or more.")
+	case in.AmountUSD > 1e11:
+		return budgetBad("The budget can be at most 100 billion USD.")
 	}
 	return nil
 }
@@ -1108,14 +1111,11 @@ func (s *BudgetService) warmRates(ctx context.Context, missing []ratePair, done 
 	})
 }
 
-// ── Preview ─────────────────────────────────────────────────────────────────
-
 // ── Trips ───────────────────────────────────────────────────────────────────
 
 // viewOf builds the budget of a trip from its entity row. It is nil when no
 // budget year holds the trip.
-func (s *BudgetService) viewOf(ctx context.Context, p domain.Perms,
-	tb engagemententity.BudgetTrip) *domain.TripBudgetView {
+func (s *BudgetService) viewOf(ctx context.Context, tb engagemententity.BudgetTrip) *domain.TripBudgetView {
 	year := tb.BudgetYear
 	if year == nil && tb.StartDate != nil {
 		years, err := s.years(ctx)
@@ -1159,9 +1159,5 @@ func (s *BudgetService) TripView(ctx context.Context, p domain.Perms, jobNumber 
 		}
 		return nil
 	}
-	return s.viewOf(ctx, p, tb)
+	return s.viewOf(ctx, tb)
 }
-
-// ── Allocation flow ─────────────────────────────────────────────────────────
-
-// ── Engagement line ─────────────────────────────────────────────────────────

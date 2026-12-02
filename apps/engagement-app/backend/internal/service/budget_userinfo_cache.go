@@ -49,10 +49,10 @@ type userInfoState struct {
 // calls it every pass and a request that finds the snapshot cold or old starts it in the background; /user-info never
 // waits for it.
 func (s *BudgetService) RefreshUserSnapshot(ctx context.Context) {
-	lines, err := s.allLines(ctx)
+	lines, err := s.currentLines(ctx) // read from the entity, not the reference cache: this snapshot is itself a cache
 	if err == nil {
 		var leaders []string
-		if leaders, err = s.leadership(ctx); err == nil {
+		if leaders, err = s.entity.LeadershipApprovers(ctx); err == nil {
 			s.storeSnapshot(lines, leaders)
 			return
 		}

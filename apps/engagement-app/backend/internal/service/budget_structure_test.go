@@ -253,8 +253,6 @@ func TestStructure_RowBudgetCarriesYearAndReasonForTheRightPeople(t *testing.T) 
 	}
 }
 
-// --- (c): a super admin sets another line on a rejected pre-existing trip, nobody else, nothing else ---
-
 var two = 2
 
 // --- S7: allocation type saves ---
@@ -285,5 +283,20 @@ func TestStructure_AllocationTypeSaves(t *testing.T) {
 	in.BudgetLineCode = sp("SALES_EU")
 	if _, err := on.CreateAllocationType(ctx, budgetAdminPerms(), in); err == nil || ent.created != 1 || ent.deleted != 1 {
 		t.Errorf("create with a failing line save: err = %v created = %d deleted = %d", err, ent.created, ent.deleted)
+	}
+}
+
+// A type change whose line cannot be saved is undone: the type is put back as it was.
+func TestStructure_AFailedLineSaveRestoresTheType(t *testing.T) {
+	f := newFlow(true, false)
+	col := "blue"
+	ent := &settingsFake{types: []engagemententity.AllocationType{{ID: 77, EngagementTypeID: 1, AllocationTypeName: "Consulting", Color: &col}}}
+	on := &settingsService{entity: ent, refs: noRefs{}, typeLines: f.bs}
+	in := domain.SettingsAllocationTypeInput{EngagementTypeID: 1, AllocationTypeName: "Consulting Plus", Color: "red", BudgetLineCode: sp("SALES_EU")}
+	if _, err := on.UpdateAllocationType(context.Background(), budgetAdminPerms(), 77, in); err == nil {
+		t.Fatal("the line save should fail")
+	}
+	if ent.updated != 2 || ent.lastFields.AllocationTypeName != "Consulting" || ent.lastFields.Color != "blue" {
+		t.Errorf("updated %d times, last fields %+v: want the type restored", ent.updated, ent.lastFields)
 	}
 }

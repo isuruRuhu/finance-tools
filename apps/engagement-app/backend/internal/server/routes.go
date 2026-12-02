@@ -53,7 +53,7 @@ type Deps struct {
 	// Travel holds the legacy visa sentinel ids. Zero values fall back to
 	// the production ids.
 	Travel config.TravelConfig
-	// Budgets is the FY27 Travel Budgets feature (off by default).
+	// Budgets is the FY27 Travel Budgets feature (on by default).
 	Budgets config.BudgetConfig
 	// CORSAllowedOrigins are the webapp origins allowed from a browser.
 	CORSAllowedOrigins []string

@@ -21,6 +21,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"math"
 	"net/http"
 	"runtime/debug"
 	"sort"
@@ -367,13 +368,13 @@ func (s *BudgetService) sendMailSync(mctx context.Context, kind string, t email.
 		}
 	}
 	{
-		if bd == nil && t.Year > 0 {
+		if bd == nil && t.Year > 0 && kind != email.BudgetRejected { // a rejection shows no figures and is never held for them
 			country := t.Country
 			if lineID := s.lineIDOf(mctx, t.Year, t.Line); lineID > 0 {
 				var berr error
 				if bd, berr = s.breakdown(mctx, t.Year, lineID, &country); berr != nil {
-					// Not sent without its figures: the failed send is released and the sweep tries again
-					// (figures that cannot be read also stop decisions, so nobody could act on it meanwhile).
+					// An approval email is not sent without its figures: the failed send is released and the sweep tries
+					// again (figures that cannot be read also stop approvals, so nobody could act on it meanwhile).
 					slog.WarnContext(mctx, "budget email not sent: its figures could not be read", "allocation", t.AllocationID, "err", berr)
 					return berr
 				}
@@ -753,7 +754,6 @@ func (s *BudgetService) Sweep(ctx context.Context) SweepResult {
 	if !s.checkEntityState(ctx) {
 		return out
 	}
-	s.goLiveOnce.Do(func() { s.logReadiness(ctx, "go-live") }) // approval is enforced from here on
 	res, err := s.reconcileNow(ctx, 0, budgetSweepActor)
 	out.Reconcile = res
 	if err != nil {
@@ -853,10 +853,11 @@ func (s *BudgetService) checkEntityState(ctx context.Context) bool {
 			return false
 		}
 		slog.WarnContext(ctx, "budget sweep: the entity's budget state could not be read", "err", err.Error())
-		return true // unknown: keep what was last known and carry on
+		return true // unknown: keep what was last known and carry on (the go-live log neither fires nor resets)
 	}
 	switch {
 	case !st.TablesPresent:
+		s.enforceSeen.Store(enforceNot)
 		s.entityApplying.Store(stateNotApplying)
 		s.noTablesOnce.Do(func() {
 			slog.InfoContext(ctx,
@@ -864,6 +865,7 @@ func (s *BudgetService) checkEntityState(ctx context.Context) bool {
 		})
 		return false
 	case !st.Applying:
+		s.enforceSeen.Store(enforceNot)
 		s.entityApplying.Store(stateNotApplying)
 		s.mismatchOnce.Do(func() {
 			slog.ErrorContext(ctx,
@@ -874,10 +876,22 @@ func (s *BudgetService) checkEntityState(ctx context.Context) bool {
 	}
 	s.entityApplying.Store(stateApplying)
 	if t := goLiveOf(st); t != nil && s.now().Before(*t) {
+		s.enforceSeen.Store(enforceNot)
 		return false // before go-live: nothing exists to sweep, say nothing
+	}
+	// Logged when this process saw approval not enforced and now sees it enforced, not on every start past go-live.
+	if s.enforceSeen.Swap(enforceYes) == enforceNot {
+		s.logReadiness(ctx, "go-live")
 	}
 	return true
 }
+
+// What the sweep last read about enforcement; enforceUnread until the entity's state has been read.
+const (
+	enforceUnread int32 = iota
+	enforceNot
+	enforceYes
+)
 
 // Entity states as this backend last saw them.
 const (
@@ -961,9 +975,15 @@ func (s *BudgetService) Approvals(ctx context.Context, p domain.Perms, decided b
 	}
 	pending := engagemententity.AllocationBudgetPending
 	var sources []engagemententity.AllocationBudgetFilter
+	onlySpecial := false
 	switch {
-	case decided && (admin || leader):
+	case decided && admin:
 		sources = []engagemententity.AllocationBudgetFilter{{Decided: true}}
+	case decided && leader:
+		// A special approver sees the decisions on their own lines and those that reached the special approval; the
+		// entity cannot filter on that, so the (90 day) decided rows are read and narrowed here.
+		sources = []engagemententity.AllocationBudgetFilter{{Decided: true}}
+		onlySpecial = true
 	case decided:
 		sources = []engagemententity.AllocationBudgetFilter{{Decided: true, LineIDs: ownerIDs}}
 	case admin && leader:
@@ -985,7 +1005,24 @@ func (s *BudgetService) Approvals(ctx context.Context, p domain.Perms, decided b
 		sources[i].AllocationID = allocationID
 	}
 	var recs []engagemententity.AllocationBudget
-	if len(sources) == 1 {
+	if onlySpecial {
+		all, _, err := s.fetchUpTo(ctx, sources[0], math.MaxInt32)
+		if err != nil {
+			return out, err
+		}
+		mine := map[int]bool{}
+		for _, id := range ids {
+			mine[id] = true
+		}
+		for _, r := range all {
+			if r.LeadershipDecidedBy != nil || (r.RejectedStage != nil && *r.RejectedStage == domain.BudgetStageLeadership) ||
+				(r.BudgetLineID != nil && mine[*r.BudgetLineID]) {
+				recs = append(recs, r)
+			}
+		}
+		out.Total = len(recs)
+		recs = recs[min(offset, len(recs)):min(offset+limit, len(recs))]
+	} else if len(sources) == 1 {
 		f := sources[0]
 		f.Limit, f.Offset = min(limit, budgetApprovalPageMax), offset
 		page, err := s.entity.AllocationBudgets(ctx, f)
@@ -1188,14 +1225,6 @@ func (s *BudgetService) SaveTypeLine(ctx context.Context, p domain.Perms, alloca
 	_, err := s.SaveAllocationTypeRule(ctx, p, allocationTypeID,
 		domain.BudgetRuleInput{RuleKind: domain.BudgetRuleLine, LineCode: &code})
 	return err
-}
-
-// intOr is the value of an optional id, 0 when none (for logs, which must not print pointers).
-func intOr(p *int) int {
-	if p == nil {
-		return 0
-	}
-	return *p
 }
 
 // budgetApprovalPageMax is the entity's page size limit.

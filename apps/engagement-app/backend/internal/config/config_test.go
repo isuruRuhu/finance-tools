@@ -430,7 +430,7 @@ func TestLoadDashboardCacheTTL(t *testing.T) {
 	}
 }
 
-// Travel budgets are ON by default (the entity enforces them from its go-live instant), with no recipients and a
+// Travel budgets are ON by default (the entity enforces them from its go-live instant), with no recipients;
 // BUDGETS_ENABLED=false is the off switch.
 func TestLoadBudgetDefaults(t *testing.T) {
 	setMinimalEnv(t)

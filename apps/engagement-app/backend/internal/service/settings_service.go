@@ -18,6 +18,7 @@ package service
 
 import (
 	"context"
+	"fmt"
 	"log/slog"
 	"strings"
 
@@ -295,6 +296,18 @@ func (s *settingsService) UpdateAllocationType(ctx context.Context, p domain.Per
 			change = true
 		}
 	}
+	var before *engagemententity.AllocationType
+	if change { // kept to restore the type if its line cannot be saved
+		types, err := s.entity.AllocationTypes(ctx, engagemententity.AllocationTypeFilter{})
+		if err != nil {
+			return domain.ReferenceAllocationType{}, err
+		}
+		for i := range types {
+			if types[i].ID == id {
+				before = &types[i]
+			}
+		}
+	}
 	t, err := s.entity.SettingsUpdateAllocationType(ctx, id, settingsTypeFields(p, in))
 	if err != nil {
 		return domain.ReferenceAllocationType{}, err
@@ -302,10 +315,28 @@ func (s *settingsService) UpdateAllocationType(ctx context.Context, p domain.Per
 	s.refs.Invalidate()
 	if change {
 		if err := s.typeLines.SaveTypeLine(ctx, p, id, code); err != nil {
+			if before == nil {
+				return domain.ReferenceAllocationType{}, errTypeSavedLineNot(err)
+			}
+			prev := settingsTypeFields(p, domain.SettingsAllocationTypeInput{EngagementTypeID: before.EngagementTypeID,
+				AllocationTypeName: before.AllocationTypeName, DefaultEngagementCode: engagementVal(before.DefaultEngagementCode),
+				EngagementCodeSuffix: engagementVal(before.EngagementCodeSuffix), Department: engagementVal(before.Department),
+				EmailToAllocations: engagementVal(before.EmailToAllocations), Color: engagementVal(before.Color)})
+			if _, rerr := s.entity.SettingsUpdateAllocationType(ctx, id, prev); rerr != nil {
+				slog.ErrorContext(ctx, "allocation type changed and not restored after its budget line failed", "type", id, "err", rerr)
+				s.refs.Invalidate()
+				return domain.ReferenceAllocationType{}, errTypeSavedLineNot(err)
+			}
+			s.refs.Invalidate()
 			return domain.ReferenceAllocationType{}, err
 		}
 	}
 	return refAllocationType(t), nil
+}
+
+// errTypeSavedLineNot is the error when the type's changes stayed but its budget line was not saved.
+func errTypeSavedLineNot(err error) error {
+	return fmt.Errorf("the allocation type was saved but its budget line was not, set the line again: %w", err)
 }
 
 func (s *settingsService) DeleteAllocationType(ctx context.Context, p domain.Perms, id int) error {

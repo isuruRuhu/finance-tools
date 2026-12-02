@@ -17,9 +17,11 @@
 package service
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
+	"log/slog"
 	"strings"
 	"testing"
 	"time"
@@ -434,5 +436,91 @@ func TestUpdateStatus_AFailedBudgetLookupDoesNotConfirm(t *testing.T) {
 	}
 	if got := *f.ent.allocations["A0000000099"].ClearanceStatus; got != "Rejected - Other" {
 		t.Errorf("clearance moved to %q", got)
+	}
+}
+
+// A rejection is already decided: its email goes out even while the figures cannot be read.
+func TestFlow_RejectionMailDoesNotWaitForFigures(t *testing.T) {
+	f := newFlow(true, true)
+	f.bf.addAlloc(rec("Pending", 2))
+	f.bf.ledgerErr = errors.New("ledger down")
+	if _, err := f.bs.DecideAllocation(context.Background(), ownerPerms("owner2@wso2.com"), "A0000000099",
+		domain.BudgetApprovalDecide{Decision: "rejected", Reason: "Not this quarter"}); err != nil {
+		t.Fatal(err)
+	}
+	f.bs.wait()
+	if len(f.budget.sent) != 1 || f.budget.sent[0].NotificationType != "travelBudgetRejected" {
+		t.Errorf("sent %+v, want the rejection email", f.budget.sent)
+	}
+}
+
+// A special approver's decided list holds the decisions on their own lines and the rows that reached the special
+// approval, not the owner-stage decisions of other lines. Owners and super admins of both apps are unchanged.
+func TestApprovals_SpecialApproverSeesOnlyWhatReachedTheSpecialStage(t *testing.T) {
+	ctx := context.Background()
+	f := newFlow(true, true)
+	f.bf.leaders = []string{"lead1@wso2.com"}
+	ownerOnly, special := rec("Approved", 2), rec("Approved", 2)
+	ownerOnly.AllocationID, special.AllocationID = "A0000000097", "A0000000098"
+	ownerOnly.OwnerDecidedBy, special.LeadershipDecidedBy = sp("owner1@wso2.com"), sp("lead1@wso2.com")
+	f.bf.addAlloc(ownerOnly)
+	f.bf.addAlloc(special)
+	pg, err := f.bs.Approvals(ctx, ownerPerms("lead1@wso2.com"), true, "", 50, 0)
+	if err != nil || pg.Total != 1 || len(pg.Items) != 1 || pg.Items[0].AllocationID != "A0000000098" {
+		t.Errorf("special approver: %+v %v", pg, err)
+	}
+	if pg, err = f.bs.Approvals(ctx, ownerPerms("owner1@wso2.com"), true, "", 50, 0); err != nil || pg.Total != 2 {
+		t.Errorf("owner of the line: %+v %v", pg, err)
+	}
+	if pg, err = f.bs.Approvals(ctx, budgetAdminPerms(), true, "", 50, 0); err != nil || pg.Total != 2 {
+		t.Errorf("super admin: %+v %v", pg, err)
+	}
+}
+
+// The go-live readiness log is for the moment approval starts: not on a restart past go-live, and not because the
+// entity state could not be read.
+func TestGoLive_TheReadinessLogFiresOnlyWhenEnforcementStarts(t *testing.T) {
+	var buf bytes.Buffer
+	old := slog.Default()
+	slog.SetDefault(slog.New(slog.NewTextHandler(&buf, nil)))
+	t.Cleanup(func() { slog.SetDefault(old) })
+	ctx := context.Background()
+	f := newBudgetFake()
+	f.goLive = "2027-01-01T00:00:00Z"
+	now := beforeGoLive
+	bs := NewBudgetService(f, nil, &allocFakeSender{}, NewRateCache(nil, func() time.Time { return now }),
+		BudgetOptions{AppBaseURL: "https://one.example", Now: func() time.Time { return now }})
+	count := func() int { return strings.Count(buf.String(), "when=go-live") }
+	bs.Sweep(ctx)
+	f.stateErr = errors.New("entity down")
+	now = afterGoLive
+	bs.Sweep(ctx) // unreadable state: no log
+	if count() != 0 {
+		t.Fatalf("logged for an unreadable state: %s", buf.String())
+	}
+	f.stateErr = nil
+	bs.Sweep(ctx)
+	first := count() // one line per readiness gap
+	bs.Sweep(ctx)
+	if first == 0 || count() != first {
+		t.Errorf("go-live lines after the first sweep = %d, after the second = %d: want some, then no more", first, count())
+	}
+	restarted := NewBudgetService(f, nil, &allocFakeSender{}, NewRateCache(nil, func() time.Time { return now }),
+		BudgetOptions{AppBaseURL: "https://one.example", Now: func() time.Time { return now }})
+	restarted.Sweep(ctx)
+	if count() != first {
+		t.Errorf("a restart past go-live logged again: %d", count())
+	}
+}
+
+// Too large an amount has its own message, apart from a negative one.
+func TestBudgetCheckLine_TheAmountLimitsHaveTheirOwnMessages(t *testing.T) {
+	in := domain.BudgetLineInput{Status: domain.BudgetLineActive, FunctionName: "Sales", SubFunction: "APAC"}
+	for amount, want := range map[float64]string{-1: "The budget must be 0 or more.", 2e11: "The budget can be at most 100 billion USD.", 5e10: ""} {
+		in.AmountUSD = amount
+		err := budgetCheckLine(in, false)
+		if (want == "") != (err == nil) || err != nil && !strings.Contains(err.Error(), want) {
+			t.Errorf("amount %v: err = %v, want %q", amount, err, want)
+		}
 	}
 }

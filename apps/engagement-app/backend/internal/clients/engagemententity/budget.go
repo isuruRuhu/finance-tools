@@ -23,8 +23,8 @@ import (
 	"strconv"
 )
 
-// BudgetAPI is what the Travel Budgets area needs from the Engagement Entity
-// (DESIGN.md section 2). The entity answers 503 on every /budgets route until
+// BudgetAPI is what the Travel Budgets area needs from the Engagement Entity.
+// The entity answers 503 on every /budgets route until
 // its budget tables exist.
 type BudgetAPI interface {
 	BudgetYears(ctx context.Context) ([]BudgetYear, error)
