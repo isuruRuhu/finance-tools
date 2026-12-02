@@ -781,10 +781,15 @@ func (s *allocationService) UpdateStatus(ctx context.Context, p domain.Perms, id
 		}
 	}
 	// A rejected travel budget is final: the allocation cannot be moved back to a status that needs a trip.
-	if s.d.Budgets != nil && allocStr(a.IsTravelRequired) == "Yes" && allocConfirmsTrip(next) && !allocConfirmsTrip(current) &&
-		s.d.Budgets.BudgetRejected(ctx, id) {
-		return none, &apierror.ConflictError{Msg: "The travel budget for this allocation was not approved. Add the person to the engagement again to request a new approval.",
-			Reason: BudgetRejectedReason}
+	if s.d.Budgets != nil && allocStr(a.IsTravelRequired) == "Yes" && allocConfirmsTrip(next) && !allocConfirmsTrip(current) {
+		rejected, err := s.d.Budgets.BudgetRejected(ctx, id)
+		if err != nil {
+			return none, err
+		}
+		if rejected {
+			return none, &apierror.ConflictError{Msg: "The travel budget for this allocation was not approved. Add the person to the engagement again to request a new approval.",
+				Reason: BudgetRejectedReason}
+		}
 	}
 	// Confirming an allocation that needs travel creates its trip: refused first when its type has no budget line.
 	if s.d.Budgets != nil && allocStr(a.IsTravelRequired) == "Yes" && allocConfirmsTrip(next) && !allocConfirmsTrip(current) &&

@@ -88,9 +88,12 @@ func (s *BudgetService) RequireLine(ctx context.Context, allocationTypeID int, s
 const BudgetRejectedReason = "budget_rejected"
 
 // BudgetRejected is the check behind that refusal (see BudgetHooks).
-func (s *BudgetService) BudgetRejected(ctx context.Context, allocationID string) bool {
+func (s *BudgetService) BudgetRejected(ctx context.Context, allocationID string) (bool, error) {
 	rec, err := s.entity.AllocationBudget(ctx, allocationID)
-	return err == nil && rec.Status == engagemententity.AllocationBudgetRejected
+	if allocUpstreamNotFound(err) || budgetUnavailable(err) {
+		return false, nil // no budget row, or budgets not active: nothing was rejected
+	}
+	return err == nil && rec.Status == engagemententity.AllocationBudgetRejected, err
 }
 
 // TypeLines answers the line of an allocation type for the lists that carry it, from the cached lines and rules:

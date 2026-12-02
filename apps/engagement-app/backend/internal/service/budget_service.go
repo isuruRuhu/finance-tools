@@ -121,8 +121,8 @@ type BudgetHooks interface {
 	// added ("" for one being added now); one added before go-live is never refused.
 	RequireLine(ctx context.Context, allocationTypeID int, startDate, added string) error
 	// BudgetRejected reports whether the allocation's travel budget was rejected (final): such an allocation cannot be
-	// moved back to a status that needs a trip. Anything unreadable says no.
-	BudgetRejected(ctx context.Context, allocationID string) bool
+	// moved back to a status that needs a trip. A failed lookup is an error, never "not rejected".
+	BudgetRejected(ctx context.Context, allocationID string) (bool, error)
 	// SetTripCreatedHook sets what sends the allocation's own email once its trip exists
 	// (the confirmation). It is the ONLY place that email is sent for a budgeted trip, and
 	// it returns an error when it could not (the state is then retried).

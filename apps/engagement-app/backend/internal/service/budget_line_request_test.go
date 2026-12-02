@@ -420,3 +420,19 @@ func TestApprovals_TheItemLineNamesTheCurrentOwners(t *testing.T) {
 		t.Error("holderEmails is an array even with no owner")
 	}
 }
+
+// A failed budget lookup is an error, not "not rejected": the allocation is not confirmed on a guess.
+func TestUpdateStatus_AFailedBudgetLookupDoesNotConfirm(t *testing.T) {
+	f := newFlow(true, true)
+	f.bf.addAlloc(rec("Rejected", 2))
+	rejectedAllocation(f, "Yes", "Rejected - Other")
+	f.bf.failAllocBudget = errors.New("entity down")
+	_, err := f.alloc.UpdateStatus(context.Background(), allocPerms(6, 16, 20, 21, 32, 33), "A0000000099",
+		domain.AllocationStatusUpdate{ClearanceStatus: sp("Confirmed")})
+	if err == nil || isBudgetRejected(err) {
+		t.Fatalf("want the lookup error, got %v", err)
+	}
+	if got := *f.ent.allocations["A0000000099"].ClearanceStatus; got != "Rejected - Other" {
+		t.Errorf("clearance moved to %q", got)
+	}
+}
