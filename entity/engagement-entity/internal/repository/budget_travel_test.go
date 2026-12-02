@@ -58,6 +58,7 @@ func TestTravelRequestUpdate_ACancelledBudgetedTripCannotLeaveCancelled(t *testi
 
 func TestTravelRequestCancel_ClosesTheApprovedBudgetRow(t *testing.T) {
 	withAllocationBudget(t, true)
+	withBudgetsEnabled(t, true)
 	db, tm := mockDB(t)
 	r := &travelRequestRepo{db: db}
 	cancelled := "Cancelled"
@@ -99,8 +100,11 @@ func TestTravelRequestCancel_BudgetsOffAFailedBudgetCloseKeepsTheCancellation(t 
 	tm.ExpectBegin()
 	tm.ExpectExec(re("UPDATE travel SET last_updated_by = ?, last_updated_date = NOW(), status = ? WHERE job_number = ?")).
 		WillReturnResult(sqlmock.NewResult(0, 1))
-	tm.ExpectExec(re("UPDATE allocation_budget SET status = ?")).WillReturnError(errors.New("table locked"))
 	tm.ExpectCommit()
+	// The budget row is closed after the cancellation committed, so its failure cannot undo it.
+	tm.ExpectBegin()
+	tm.ExpectExec(re("UPDATE allocation_budget SET status = ?")).WillReturnError(errors.New("deadlock"))
+	tm.ExpectRollback()
 	if ok, err := r.Update(ctx(), "TRV-2027-02-0001",
 		domain.UpdateTravelRequestInput{Status: &cancelled, UpdatedBy: "fin@example.com"}); err != nil || !ok {
 		t.Fatalf("ok = %v, err = %v", ok, err)

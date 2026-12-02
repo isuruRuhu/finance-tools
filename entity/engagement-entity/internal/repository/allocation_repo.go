@@ -457,10 +457,10 @@ func (r *allocationRepo) Search(ctx context.Context, req domain.AllocationSearch
 		return out, 0, nil
 	}
 	where, args := allocationSearchWhere(req)
-	if cond := BudgetStatesWhere(req.BudgetStates); cond != "" {
+	if len(req.BudgetStates) > 0 {
 		// The allocations whose trip is in one of the budget states. travelapp is
 		// another database, so the ids come first and the list is cut to them.
-		ids, err := r.budgetFilterIDs(ctx, cond, req.BudgetStates)
+		ids, err := r.budgetFilterIDs(ctx, BudgetStatesWhere(req.BudgetStates), req.BudgetStates)
 		if err != nil {
 			return nil, 0, err
 		}
@@ -548,13 +548,23 @@ func preparingRefsOf(ctx context.Context, travel budgetQueryer, rows []domain.Al
 	if !BudgetsApply() {
 		return out, nil
 	}
+	years := map[int]*int{} // by calendar year: the budget year depends on it alone
 	for _, a := range rows {
 		if refs[a.ID] != nil || len(trips[a.ID]) > 0 || !allocationQualifiesRecord(&a) || !allocatedAfterGoLive(a.AddedDate) {
 			continue
 		}
-		if year, err := budgetYearIn(ctx, travel, a.StartDate); err != nil {
-			return nil, err
-		} else if year == nil {
+		cy, ok := calendarYear(a.StartDate)
+		year, cached := years[cy]
+		if !ok || !cached {
+			var err error
+			if year, err = budgetYearIn(ctx, travel, a.StartDate); err != nil {
+				return nil, err
+			}
+			if ok {
+				years[cy] = year
+			}
+		}
+		if year == nil {
 			continue
 		}
 		by := ""
@@ -638,9 +648,12 @@ func (r *allocationRepo) allocationBudgetIDs(ctx context.Context, states []strin
 // A failed read of the budget rows is logged and left out while budgets are off. Matching more than the cap is
 // a 400 whatever the flag says: the search cannot answer from a subset.
 func (r *allocationRepo) budgetFilterIDs(ctx context.Context, cond string, states []string) ([]string, error) {
-	ids, err := r.budgetAllocationIDs(ctx, cond)
-	if err != nil {
-		return nil, err
+	var ids []string
+	if cond != "" {
+		var err error
+		if ids, err = r.budgetAllocationIDs(ctx, cond); err != nil {
+			return nil, err
+		}
 	}
 	more, err := r.allocationBudgetIDs(ctx, states)
 	if err != nil {

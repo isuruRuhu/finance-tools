@@ -30,7 +30,7 @@ import (
 )
 
 // BudgetService is the travel budget area: lines, the rules that suggest a
-// line, the line of an engagement and of a trip, and the cost ledger. Every
+// line, and the cost ledger. Every
 // method answers 503 until the budget tables exist.
 type BudgetService interface {
 	Years(ctx context.Context) (domain.BudgetYearsResponse, error)

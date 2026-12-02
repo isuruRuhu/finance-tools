@@ -22,15 +22,21 @@ import (
 	"time"
 )
 
-// BUDGETS_ENABLED defaults to true and "false" is the off switch.
+// BUDGETS_ENABLED defaults to true, parses as a bool and refuses anything else.
 func TestBudgetsEnabledDefaultsToOn(t *testing.T) {
 	for _, c := range []struct {
 		env  string
 		want bool
-	}{{"", true}, {"true", true}, {"false", false}, {"FALSE", false}} {
+	}{{"", true}, {"true", true}, {"false", false}, {"FALSE", false}, {"0", false}, {"1", true}} {
 		t.Setenv("BUDGETS_ENABLED", c.env)
-		if got := budgetsEnabledFromEnv(); got != c.want {
-			t.Errorf("BUDGETS_ENABLED=%q: %v, want %v", c.env, got, c.want)
+		if got, err := budgetsEnabledFromEnv(); err != nil || got != c.want {
+			t.Errorf("BUDGETS_ENABLED=%q: %v %v, want %v", c.env, got, err, c.want)
+		}
+	}
+	for _, bad := range []string{"no", "off", "yes please"} {
+		t.Setenv("BUDGETS_ENABLED", bad)
+		if _, err := budgetsEnabledFromEnv(); err == nil || err.Error() != "BUDGETS_ENABLED must be true or false" {
+			t.Errorf("BUDGETS_ENABLED=%q: err = %v, want a startup error", bad, err)
 		}
 	}
 }

@@ -40,7 +40,7 @@ func TestBudgetRoutes_WithoutTablesAnswer503(t *testing.T) {
 		{"GET", "/budgets/lines?year=2027", ""},
 		{"POST", "/budgets/lines", `{}`},
 		{"PUT", "/budgets/lines/7", `{}`},
-		{"DELETE", "/budgets/lines/7?updatedBy=a@b.c", ""},
+		{"DELETE", "/budgets/lines/7", `{"updatedBy":"a@b.c"}`},
 		{"GET", "/budgets/allocation-type-rules", ""},
 		{"PUT", "/budgets/allocation-type-rules/12", `{"ruleKind":"NONE"}`},
 		{"GET", "/budgets/trips/TRV-1", ""},
@@ -125,7 +125,7 @@ func TestBudgetRoutes_ReadsAndWrites(t *testing.T) {
 	tm.ExpectQuery("FROM allocation_budget WHERE budget_line_id").WillReturnRows(sqlmock.NewRows([]string{"n"}).AddRow(0))
 	tm.ExpectExec("UPDATE budget_line SET status = ?").WillReturnResult(sqlmock.NewResult(0, 1))
 	tm.ExpectCommit()
-	if rec = engagementServe(h, "DELETE", "/budgets/lines/7?updatedBy=a@b.c", ""); rec.Code != http.StatusNoContent {
+	if rec = engagementServe(h, "DELETE", "/budgets/lines/7", `{"updatedBy":"a@b.c"}`); rec.Code != http.StatusNoContent {
 		t.Errorf("retire: %d %s", rec.Code, rec.Body)
 	}
 

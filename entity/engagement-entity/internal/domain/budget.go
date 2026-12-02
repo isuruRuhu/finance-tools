@@ -29,9 +29,8 @@ const (
 	BudgetRuleNone = "NONE"
 )
 
-// Approval statuses of a trip on a line that requires approval.
+// Decisions on a trip on a line that requires approval.
 const (
-	BudgetApprovalPending  = "Pending"
 	BudgetApprovalApproved = "Approved"
 	BudgetApprovalRejected = "Rejected"
 )
@@ -50,7 +49,8 @@ type BudgetYear struct {
 	Year      int    `json:"year"`
 	StartDate string `json:"startDate"`
 	EndDate   string `json:"endDate"`
-	IsActive  bool   `json:"isActive"`
+	// IsActive is always true: every year that has a line is listed.
+	IsActive bool `json:"isActive"`
 }
 
 // BudgetYearsResponse is GET /budgets/years.
@@ -67,14 +67,17 @@ type BudgetLine struct {
 	SubFunction  string `json:"subFunction"`
 	// HolderEmails are the work emails of the line's holders, sorted.
 	HolderEmails []string `json:"holderEmails"`
-	AmountUSD    float64  `json:"amountUsd"`
+	// AmountUSD is the line's budget for the year.
+	AmountUSD float64 `json:"amountUsd"`
 	// ApprovalRequired: trips on the line need approval from one of its owners
 	// (never true without an owner).
-	ApprovalRequired bool    `json:"approvalRequired"`
-	Status           string  `json:"status"`
-	SortOrder        int     `json:"sortOrder"`
-	UpdatedBy        *string `json:"updatedBy"`
-	UpdatedAt        *string `json:"updatedAt"`
+	ApprovalRequired bool `json:"approvalRequired"`
+	// Status is BudgetLineActive or BudgetLineRetired.
+	Status string `json:"status"`
+	// SortOrder orders the lines of a year in lists.
+	SortOrder int     `json:"sortOrder"`
+	UpdatedBy *string `json:"updatedBy"`
+	UpdatedAt *string `json:"updatedAt"`
 }
 
 // BudgetLinesResponse is GET /budgets/lines.
@@ -112,11 +115,18 @@ type BudgetLineUpdateRequest struct {
 	UpdatedBy        string `json:"updatedBy"`
 }
 
+// BudgetLineRetireRequest is the body of DELETE /budgets/lines/{id}.
+type BudgetLineRetireRequest struct {
+	UpdatedBy string `json:"updatedBy"`
+}
+
 // BudgetAllocationTypeRule is the rule of one allocation type.
 type BudgetAllocationTypeRule struct {
-	AllocationTypeID int     `json:"allocationTypeId"`
-	RuleKind         string  `json:"ruleKind"`
-	LineCode         *string `json:"lineCode"`
+	AllocationTypeID int `json:"allocationTypeId"`
+	// RuleKind is BudgetRuleLine (trips go on LineCode) or BudgetRuleNone (no budget).
+	RuleKind string `json:"ruleKind"`
+	// LineCode is the line's code, the same in every year. nil for BudgetRuleNone.
+	LineCode *string `json:"lineCode"`
 }
 
 // BudgetAllocationTypeRulesResponse is GET /budgets/allocation-type-rules.
@@ -147,7 +157,8 @@ type BudgetTrip struct {
 	// RateDate is the day the trip row was created, or its start date when
 	// it has no budget row.
 	RateDate string `json:"rateDate"`
-	HasRow   bool   `json:"hasRow"`
+	// HasRow is whether the trip has a travel_budget row.
+	HasRow bool `json:"hasRow"`
 	// AgentEmails are the active employees of the trip's assigned travel
 	// agency (GET /budgets/trips/{jobNumber} only, empty elsewhere).
 	AgentEmails []string `json:"agentEmails"`
@@ -162,9 +173,13 @@ const (
 	BudgetStateRejected = "rejected"
 )
 
+// BudgetStates are the valid Budget filter states.
+var BudgetStates = []string{BudgetStateNotSet, BudgetStatePending, BudgetStateRejected}
+
 // BudgetLedgerFilter selects the ledger: trips whose start date is in From..To.
 type BudgetLedgerFilter struct {
-	From, To   string
+	From, To string
+	// Unassigned adds the travel spend that has no job number.
 	Unassigned bool
 }
 
@@ -181,10 +196,11 @@ type BudgetLedgerTrip struct {
 
 // BudgetLedgerCost is the sum of one trip's cost in one source and currency.
 type BudgetLedgerCost struct {
-	JobNumber string  `json:"jobNumber"`
-	Source    string  `json:"source"`
-	Currency  string  `json:"currency"`
-	Amount    float64 `json:"amount"`
+	JobNumber string `json:"jobNumber"`
+	// Source is the cost source (a domain.DashboardCost* value).
+	Source   string  `json:"source"`
+	Currency string  `json:"currency"`
+	Amount   float64 `json:"amount"`
 }
 
 // BudgetLedgerUnassigned is travel spend of one month with no job number.
@@ -197,13 +213,15 @@ type BudgetLedgerUnassigned struct {
 
 // BudgetLedger is GET /budgets/ledger. Unassigned is omitted unless asked for.
 type BudgetLedger struct {
-	From             string                    `json:"from"`
-	To               string                    `json:"to"`
-	ExpenseAvailable bool                      `json:"expenseAvailable"`
-	Truncated        bool                      `json:"truncated"`
-	Trips            []BudgetLedgerTrip        `json:"trips"`
-	Costs            []BudgetLedgerCost        `json:"costs"`
-	Unassigned       *[]BudgetLedgerUnassigned `json:"unassigned,omitempty"`
+	From string `json:"from"`
+	To   string `json:"to"`
+	// ExpenseAvailable is false when expense_app could not be read, so card and claim costs are left out.
+	ExpenseAvailable bool `json:"expenseAvailable"`
+	// Truncated: the range has more trips than the ledger returns.
+	Truncated  bool                      `json:"truncated"`
+	Trips      []BudgetLedgerTrip        `json:"trips"`
+	Costs      []BudgetLedgerCost        `json:"costs"`
+	Unassigned *[]BudgetLedgerUnassigned `json:"unassigned,omitempty"`
 	// Awaiting are the allocations (and pre-existing trips) still waiting for a
 	// budget approval, owner or leadership. Their costs are not in Trips.
 	Awaiting []BudgetLedgerAwaiting `json:"awaiting"`

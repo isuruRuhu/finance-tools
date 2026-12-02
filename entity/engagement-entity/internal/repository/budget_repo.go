@@ -578,7 +578,7 @@ const (
 )
 
 // Ledger lists the trips starting in f's range with their summed costs per
-// source and currency (cancelled trips included). Card and claim costs and
+// source and currency (Cancelled and On Hold trips left out). Card and claim costs and
 // the unassigned travel spend come from expense_app; without that pool, or
 // when it fails, ExpenseAvailable is false and they are left out.
 func (r *budgetRepo) Ledger(ctx context.Context, f domain.BudgetLedgerFilter) (domain.BudgetLedger, error) {

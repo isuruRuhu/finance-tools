@@ -2813,10 +2813,15 @@ paths:
         required: true
         schema:
           type: integer
-      - name: updatedBy
-        in: query
-        schema:
-          type: string
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                updatedBy:
+                  type: string
       responses:
         '204':
           description: Retired

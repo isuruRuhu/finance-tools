@@ -65,6 +65,24 @@ func TestTravelWhere_BudgetFilter(t *testing.T) {
 	if w, _ := travelWhere(domain.TravelRequestSearch{}, true); strings.Contains(w, "travel_budget") {
 		t.Errorf("no filter, budget SQL: %s", w)
 	}
+	// A pending or rejected budget has no trip yet, so those states match no trip.
+	if w, _ := travelWhere(domain.TravelRequestSearch{BudgetStates: []string{"pending", "rejected"}}, true); !strings.Contains(w, "(1 = 0)") {
+		t.Errorf("pending only: %s", w)
+	}
+}
+
+// A Budget filter without notSet reads only the budget rows, never the trips.
+func TestAllocationBudgetFilter_PendingReadsOnlyTheBudgetRows(t *testing.T) {
+	withAllocationBudget(t, true)
+	withBudgetsEnabled(t, true)
+	m := newAllocationMocks(t)
+	m.travel.ExpectQuery(re("FROM allocation_budget WHERE status IN (?, ?)")).
+		WillReturnRows(sqlmock.NewRows([]string{"a"}).AddRow("A1"))
+	if ids, err := m.repo.budgetFilterIDs(ctx(), BudgetStatesWhere([]string{"pending"}), []string{"pending"}); err != nil ||
+		len(ids) != 1 || ids[0] != "A1" {
+		t.Fatalf("ids = %v err = %v", ids, err)
+	}
+	m.verify(t)
 }
 
 func TestAllocationSearch_BudgetFilterCutsTheListToTheTripsAllocations(t *testing.T) {

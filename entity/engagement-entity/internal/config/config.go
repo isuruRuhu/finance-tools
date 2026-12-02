@@ -62,7 +62,7 @@ type Config struct {
 	// (AUDIT_OPTIONAL, local runs only); otherwise startup fails without them.
 	AuditOptional bool
 
-	// BudgetsEnabled (BUDGETS_ENABLED, default TRUE; "false" is the off switch) lets the entity decide whether a trip waits
+	// BudgetsEnabled (BUDGETS_ENABLED, default TRUE) lets the entity decide whether a trip waits
 	// for its travel budget. The backend has the same flag and both must be on. Off: no new
 	// holds, rows that exist keep holding.
 	BudgetsEnabled bool
@@ -268,6 +268,10 @@ func Load() (*Config, error) {
 		ns.CreateMarketingEventDeployID = getEnvOrDefault("NETSUITE_CREATE_MARKETING_EVENT_DEPLOY_ID", "1")
 		ns.PurchaseOrderTaxCode = strings.TrimSpace(os.Getenv("NETSUITE_PURCHASE_ORDER_TAX_CODE"))
 	}
+	budgetsOn, err := budgetsEnabledFromEnv()
+	if err != nil {
+		return nil, err
+	}
 	budgetsFrom, err := ParseBudgetsEffectiveFrom(os.Getenv("BUDGETS_EFFECTIVE_FROM"))
 	if err != nil {
 		return nil, err
@@ -285,7 +289,7 @@ func Load() (*Config, error) {
 		},
 		NetSuite:             ns,
 		AuditOptional:        auditOptional,
-		BudgetsEnabled:       budgetsEnabledFromEnv(),
+		BudgetsEnabled:       budgetsOn,
 		BudgetsEffectiveFrom: budgetsFrom,
 		NonProduction:        nonProduction,
 		Auth: AuthConfig{
@@ -372,7 +376,15 @@ func ParseBudgetsEffectiveFrom(v string) (time.Time, error) {
 	return t.UTC(), nil
 }
 
-// budgetsEnabledFromEnv is BUDGETS_ENABLED: on unless it is "false".
-func budgetsEnabledFromEnv() bool {
-	return !strings.EqualFold(strings.TrimSpace(os.Getenv("BUDGETS_ENABLED")), "false")
+// budgetsEnabledFromEnv is BUDGETS_ENABLED: true when unset.
+func budgetsEnabledFromEnv() (bool, error) {
+	v := strings.TrimSpace(os.Getenv("BUDGETS_ENABLED"))
+	if v == "" {
+		return true, nil
+	}
+	b, err := strconv.ParseBool(v)
+	if err != nil {
+		return false, errors.New("BUDGETS_ENABLED must be true or false")
+	}
+	return b, nil
 }

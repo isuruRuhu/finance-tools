@@ -147,6 +147,10 @@ func TestAllocationReadsValidateInput(t *testing.T) {
 	if _, err := svc.Search(ctx, domain.AllocationSearchRequest{Limit: 10, Today: "today"}); !isValidation(err) {
 		t.Errorf("search today: %v", err)
 	}
+	if _, err := svc.Search(ctx, domain.AllocationSearchRequest{Limit: 10, Today: "2026-01-01",
+		BudgetStates: []string{"approved"}}); !isValidation(err) {
+		t.Errorf("search budget state: %v", err)
+	}
 	if _, err := svc.Visas(ctx, "", "2026-01-01", "2026-01-02"); !isValidation(err) {
 		t.Errorf("visas: %v", err)
 	}

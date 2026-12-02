@@ -103,17 +103,12 @@ func main() {
 	}
 
 	repository.ConfigureBudgets(cfg.BudgetsEnabled, cfg.BudgetsEffectiveFrom)
-	if cfg.BudgetsEnabled && !hasBudget {
-		log.Println("INFO: the budget tables are not installed yet (run Resources/travelapp_table_update_v1.2.0.sql): budgets are not applied and nothing changes")
+	budgetsFrom := "unset"
+	if t := repository.BudgetsEffectiveFrom(); t != nil {
+		budgetsFrom = t.Format("2006-01-02T15:04:05Z")
 	}
-	{
-		from := "unset"
-		if t := repository.BudgetsEffectiveFrom(); t != nil {
-			from = t.Format("2006-01-02T15:04:05Z")
-		}
-		log.Printf("INFO: travel budgets: enabled=%t effectiveFrom=%s tablesPresent=%t applying=%t (an allocation added before the instant is never governed; the Engagement backend, on by default too, decides and emails)",
-			cfg.BudgetsEnabled, from, hasBudget, repository.BudgetsApply())
-	}
+	log.Printf("INFO: travel budgets: enabled=%t effectiveFrom=%s tablesPresent=%t applying=%t (an allocation added before the instant is never governed; the Engagement backend, on by default too, decides and emails)",
+		cfg.BudgetsEnabled, budgetsFrom, hasBudget, repository.BudgetsApply())
 
 	gate := auth.Off
 	if cfg.Auth.Disabled {

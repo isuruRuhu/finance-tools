@@ -107,7 +107,12 @@ func travelWhere(f domain.TravelRequestSearch, withStatuses bool) (string, []any
 		b.WriteString(` AND DATE(t.end_date) <= ?`)
 		args = append(args, f.EndTo)
 	}
-	if cond := BudgetStatesWhere(f.BudgetStates); cond != "" {
+	if len(f.BudgetStates) > 0 {
+		// Only notSet maps to a trip condition: a pending or rejected budget has no trip yet.
+		cond := BudgetStatesWhere(f.BudgetStates)
+		if cond == "" {
+			cond = `(1 = 0)`
+		}
 		b.WriteString(` AND ` + cond)
 	}
 	if s := strings.TrimSpace(f.Search); s != "" {
@@ -248,6 +253,7 @@ func (r *travelRequestRepo) Update(ctx context.Context, jobNumber string, in dom
 	q += ` WHERE job_number = ?`
 	args = append(args, jobNumber)
 	var n int64
+	closeLater := false
 	err := WithTx(ctx, r.db, func(tx *sql.Tx) error {
 		t, err := audit.Track(ctx, tx, "travel", "job_number", `job_number = ?`, jobNumber)
 		if err != nil {
@@ -287,19 +293,23 @@ func (r *travelRequestRepo) Update(ctx context.Context, jobNumber string, in dom
 			return err
 		}
 		if in.Status != nil && *in.Status == domain.TravelStatusCancelled && n > 0 {
-			// A cancelled trip spends its budget approval. While budgets are off a failure here must not
-			// undo the cancellation: a row left Approved on a cancelled trip counts for nothing, as the
-			// ledger leaves cancelled trips out.
-			if err := closeApprovedOfTrip(ctx, tx, jobNumber, in.UpdatedBy); err != nil {
-				if BudgetsApply() {
-					return err
-				}
-				log.Printf("travel %s: budgets are off, the budget row was not closed: %v", jobNumber, err)
+			// A cancelled trip spends its budget approval: atomic with the cancellation while budgets
+			// apply, else closed after the commit so it can neither fail nor deadlock the cancellation.
+			if !BudgetsApply() {
+				closeLater = true
+				return nil
 			}
-			return nil
+			return closeApprovedOfTrip(ctx, tx, jobNumber, in.UpdatedBy)
 		}
 		return nil
 	})
+	if err == nil && closeLater {
+		if cerr := WithTx(ctx, r.db, func(tx *sql.Tx) error {
+			return closeApprovedOfTrip(ctx, tx, jobNumber, in.UpdatedBy)
+		}); cerr != nil {
+			log.Printf("travel %s: budgets are off, the budget row was not closed: %v", jobNumber, cerr)
+		}
+	}
 	// The pools set clientFoundRows, so n counts matched rows: 0 means no
 	// such job number.
 	return n > 0, err

@@ -119,7 +119,7 @@ var ErrBudgetNoTables = &apierror.ServiceUnavailableError{
 	Msg: "Travel budget tables do not exist yet: run Resources/travelapp_table_update_v1.2.0.sql",
 }
 
-// budgetsEnabled is the entity's own BUDGETS_ENABLED (default true; "false" is the off switch). The
+// budgetsEnabled is the entity's own BUDGETS_ENABLED (default true). The
 // entity decides whether a trip waits for its budget, so it needs the flag as
 // much as the backend does: both components must have it on. Off: no new
 // holds, existing rows keep holding.

@@ -49,7 +49,8 @@ type BudgetBreakdown struct {
 	LeftUSD             float64  `json:"leftUsd"`
 	TypicalCostUSD      *float64 `json:"typicalCostUsd"`
 	OverBudget          bool     `json:"overBudget"`
-	OverByUSD           float64  `json:"overByUsd"`
+	// OverByUSD is how far the trip takes the line over budget.
+	OverByUSD float64 `json:"overByUsd"`
 	// IncompleteFigures: some costs of the line could not be converted to USD
 	// (no rate exists), so the figures may be too low and the line is treated as
 	// over budget. Note says so for people.
@@ -59,19 +60,21 @@ type BudgetBreakdown struct {
 
 // AllocationBudget is one allocation_budget row.
 type AllocationBudget struct {
-	AllocationID        string           `json:"allocationId"`
-	Status              string           `json:"status"`
-	BudgetYear          *int             `json:"budgetYear"`
-	BudgetLineID        *int             `json:"budgetLineId"`
-	AllocationTypeID    *int             `json:"allocationTypeId"`
-	EngagementID        string           `json:"engagementId"`
-	TravellerEmail      string           `json:"travellerEmail"`
-	StartDate           string           `json:"startDate"`
-	EndDate             string           `json:"endDate"`
-	Country             *string          `json:"country"`
-	AllocationType      *string          `json:"allocationType"`
-	CustomerName        *string          `json:"customerName"`
-	AddedBy             string           `json:"addedBy"`
+	AllocationID string `json:"allocationId"`
+	// Status is one of the AllocationBudget* statuses.
+	Status           string  `json:"status"`
+	BudgetYear       *int    `json:"budgetYear"`
+	BudgetLineID     *int    `json:"budgetLineId"`
+	AllocationTypeID *int    `json:"allocationTypeId"`
+	EngagementID     string  `json:"engagementId"`
+	TravellerEmail   string  `json:"travellerEmail"`
+	StartDate        string  `json:"startDate"`
+	EndDate          string  `json:"endDate"`
+	Country          *string `json:"country"`
+	AllocationType   *string `json:"allocationType"`
+	CustomerName     *string `json:"customerName"`
+	AddedBy          string  `json:"addedBy"`
+	// OverBudget and Breakdown are what the deciding server computed for the line.
 	OverBudget          bool             `json:"overBudget"`
 	Breakdown           *BudgetBreakdown `json:"breakdown"`
 	OwnerDecidedBy      *string          `json:"ownerDecidedBy"`
@@ -131,7 +134,9 @@ type AllocationBudgetsResponse struct {
 // It applies only while the row is in the status the stage expects (Pending
 // for OWNER, PendingLeadership for LEADERSHIP) on BudgetLineID.
 type AllocationBudgetDecisionRequest struct {
-	Stage        string           `json:"stage"`
+	// Stage is BudgetStageOwner or BudgetStageLeadership.
+	Stage string `json:"stage"`
+	// Decision is BudgetApprovalApproved or BudgetApprovalRejected.
 	Decision     string           `json:"decision"`
 	BudgetLineID int              `json:"budgetLineId"`
 	Reason       *string          `json:"reason"`

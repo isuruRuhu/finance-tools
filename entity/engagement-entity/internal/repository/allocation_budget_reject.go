@@ -93,6 +93,7 @@ func truncateRunes(s string, n int) string {
 	return string([]rune(s)[:n])
 }
 
+// derefString is *s, or "" for nil.
 func derefString(s *string) string {
 	if s == nil {
 		return ""

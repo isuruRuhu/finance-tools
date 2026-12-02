@@ -19,6 +19,7 @@ package service
 import (
 	"context"
 	"fmt"
+	"slices"
 	"strings"
 	"time"
 
@@ -85,6 +86,16 @@ func allocationIsClearance(s string) bool {
 	return false
 }
 
+// validBudgetStates refuses a Budget filter state the lists do not know.
+func validBudgetStates(states []string) error {
+	for _, st := range states {
+		if !slices.Contains(domain.BudgetStates, st) {
+			return &apierror.ValidationError{Msg: "budgetStates must be " + strings.Join(domain.BudgetStates, ", ")}
+		}
+	}
+	return nil
+}
+
 func allocationBad(format string, a ...any) error {
 	return &apierror.ValidationError{Msg: fmt.Sprintf(format, a...)}
 }
@@ -139,6 +150,9 @@ func (s *allocationService) Search(ctx context.Context, req domain.AllocationSea
 		if d != "" && !allocationValidDate(d) {
 			return domain.AllocationSearchResponse{}, allocationBad("startFrom and endTo must be dates (YYYY-MM-DD)")
 		}
+	}
+	if err := validBudgetStates(req.BudgetStates); err != nil {
+		return domain.AllocationSearchResponse{}, err
 	}
 	req.Search = strings.TrimSpace(req.Search)
 	items, total, err := s.repo.Search(ctx, req)

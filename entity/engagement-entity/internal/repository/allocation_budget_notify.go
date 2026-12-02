@@ -50,7 +50,7 @@ const confirmKeySQL = `CONCAT(status, '#', state_seq, ':confirm')`
 // apart (its own notified column) so one failing never makes the other repeat.
 const confirmSuffix = ":confirm"
 
-// splitKey returns the state a key names, the column that records it as sent, and the key to store.
+// splitKey returns the state a key names and the column that records it as sent.
 func splitKey(key string) (state, column string) {
 	if strings.HasSuffix(key, confirmSuffix) {
 		return strings.TrimSuffix(key, confirmSuffix), "confirm_notified_key"
@@ -58,12 +58,12 @@ func splitKey(key string) (state, column string) {
 	return key, "notified_key"
 }
 
-// markStale records, without sending, the current state of rows created before the go-live instant that
-// were never notified: such a row should not exist (only governed allocations get one), and a straggler
-// sweep must not email people about rows it did not see change. Logged once per process.
+// staleNotifiedLogged logs the stale rows markStaleNotified finds once per process.
 var staleNotifiedLogged sync.Once
 
-// markStaleNotified marks, without sending, the current state of rows created before the go-live instant that were never notified.
+// markStaleNotified records, without sending, the current state of rows created before the go-live instant that
+// were never notified: such a row should not exist (only governed allocations get one), and a straggler
+// sweep must not email people about rows it did not see change.
 func (a *allocationBudgetRepo) markStaleNotified(ctx context.Context) {
 	from := BudgetsEffectiveFrom()
 	if from == nil {

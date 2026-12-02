@@ -24,6 +24,7 @@ resource family in the URL.
 - A separate operation where the risk differs from an ordinary write:
   - `invoices:approve` covers the PO and Finance approval decisions.
   - `invoices:push` and `per-diem-payments:push` cover sending to NetSuite, and re-syncing from it.
+  - `budgets:approve` covers the travel budget decisions.
   - `role-settings:write` is privilege escalation if misused.
   - `audit-events:write` is the audit trail itself.
 
@@ -137,6 +138,26 @@ The routes are listed from `internal/server/routes*.go`. `GET /health` needs no 
 | POST /settings/allocation-types | settings:write | engagement:write |
 | PUT /settings/allocation-types/{id} | settings:write | engagement:write |
 | DELETE /settings/allocation-types/{id} | settings:write | engagement:write |
+| GET /budgets/years | budgets:read | engagement:read |
+| GET /budgets/lines | budgets:read | engagement:read |
+| POST /budgets/lines | budgets:write | engagement:write |
+| PUT /budgets/lines/{id} | budgets:write | engagement:write |
+| DELETE /budgets/lines/{id} | budgets:write | engagement:write |
+| GET /budgets/allocation-type-rules | budgets:read | engagement:read |
+| PUT /budgets/allocation-type-rules/{allocationTypeId} | budgets:write | engagement:write |
+| GET /budgets/trips/{jobNumber} | budgets:read | engagement:read |
+| GET /budgets/ledger | budgets:read | engagement:read |
+| GET /budgets/allocations | budgets:read | engagement:read |
+| GET /budgets/allocations/{allocationId} | budgets:read | engagement:read |
+| POST /budgets/allocations/{allocationId}/decision | budgets:approve | engagement:write |
+| POST /budgets/reconcile | budgets:write | engagement:write |
+| GET /budgets/state | budgets:read | engagement:read |
+| GET /budgets/notifications/pending | budgets:read | engagement:read |
+| POST /budgets/allocations/{allocationId}/notification/claim | budgets:write | engagement:write |
+| POST /budgets/allocations/{allocationId}/notification/done | budgets:write | engagement:write |
+| POST /budgets/allocations/{allocationId}/notification/release | budgets:write | engagement:write |
+| GET /budgets/leadership-approvers | budgets:read | engagement:read |
+| PUT /budgets/leadership-approvers | budgets:write | engagement:write |
 | POST /audit-events | audit-events:write | engagement:admin |
 
 A few rows need explaining:
@@ -148,6 +169,9 @@ A few rows need explaining:
 - `POST /audit-events` sits under `engagement:admin` because a forged event
   defeats the audit trail. The backend holds `engagement:admin`, so its audit
   calls keep working.
+- `POST /budgets/allocations/{allocationId}/decision` has its own
+  `budgets:approve`, as invoice decisions do, but sits under
+  `engagement:write`: it approves a trip, it does not move money.
 - There is no separate `reports` collection. The backend builds its report
   downloads from the reads above (`allocations:read`, `invoices:read` and
   `per-diem-payments:read`).

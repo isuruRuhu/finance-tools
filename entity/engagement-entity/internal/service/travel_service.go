@@ -130,6 +130,9 @@ func (s *travelRequestService) Search(ctx context.Context, f domain.TravelReques
 			return domain.TravelRequestPage{}, &apierror.ValidationError{Msg: fmt.Sprintf("invalid travel status %q", st)}
 		}
 	}
+	if err := validBudgetStates(f.BudgetStates); err != nil {
+		return domain.TravelRequestPage{}, err
+	}
 	for field, v := range map[string]string{"startFrom": f.StartFrom, "endTo": f.EndTo, "today": f.Today} {
 		if err := travelCheckDate(field, v); err != nil {
 			return domain.TravelRequestPage{}, err

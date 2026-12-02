@@ -46,7 +46,7 @@ func budgetYearIn(ctx context.Context, q budgetQueryer, date string) (*int, erro
 	if !BudgetsApply() {
 		return nil, nil
 	}
-	return budgetYearOf2(ctx, q, date)
+	return budgetYearIgnoringFlag(ctx, q, date)
 }
 
 // governedYear is the budget year of the trip's start date when the FEATURE governs the allocation: budgets
@@ -60,9 +60,9 @@ func governedYear(ctx context.Context, q budgetQueryer, trip allocationTravelInp
 	return year, nil
 }
 
-// budgetYearOf2 is the budget year holding date whatever the flag says (a decision on a
+// budgetYearIgnoringFlag is the budget year holding date whatever the flag says (a decision on a
 // row that exists must work with budgets switched off too).
-func budgetYearOf2(ctx context.Context, q budgetQueryer, date string) (*int, error) {
+func budgetYearIgnoringFlag(ctx context.Context, q budgetQueryer, date string) (*int, error) {
 	var yr sql.NullInt64
 	if err := q.QueryRowContext(ctx, `SELECT `+budgetYearOf, date).Scan(&yr); err != nil {
 		return nil, fmt.Errorf("budget year: %w", err)
@@ -83,7 +83,7 @@ func evaluateLine(ctx context.Context, q budgetQueryer, typeID *int, year int) (
 	)
 	err := q.QueryRowContext(ctx, `SELECT l.id, l.approval_required = 1 FROM budget_allocation_type_rule AS r
 		JOIN budget_line AS l ON l.code = r.line_code AND l.budget_year = ? AND l.status = 'Active'
-		WHERE r.allocation_type_id = ? AND r.rule_kind = 'LINE' LIMIT 1`, year, *typeID).Scan(&id, &needs)
+		WHERE r.allocation_type_id = ? AND r.rule_kind = 'LINE' LIMIT 1 LOCK IN SHARE MODE`, year, *typeID).Scan(&id, &needs)
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil, false, nil
 	}
@@ -118,9 +118,9 @@ func (r *allocationRepo) budgetedPath(ctx context.Context, allocationID, startDa
 	}
 	var n int
 	if err := r.travel.QueryRowContext(ctx, `SELECT COUNT(*) FROM allocation_budget AS ab WHERE ab.allocation_id = ?
-		AND (ab.status IN (`+Placeholders(len(allocationBudgetOpen))+`) OR (ab.status = ? AND EXISTS (
+		AND (ab.status IN (`+Placeholders(len(allocationBudgetHolding))+`) OR (ab.status = ? AND EXISTS (
 			SELECT 1 FROM travel AS t WHERE t.allocation_id = ab.allocation_id AND COALESCE(t.status, '') != ?)))`,
-		append(append([]any{allocationID}, Args(allocationBudgetOpen)...), domain.AllocationBudgetApproved,
+		append(append([]any{allocationID}, Args(allocationBudgetHolding)...), domain.AllocationBudgetApproved,
 			allocationTravelStatusCancelled)...).Scan(&n); err != nil {
 		return fail(fmt.Errorf("allocation budget row: %w", err))
 	}
@@ -490,7 +490,7 @@ func (a *allocationBudgetRepo) Decide(ctx context.Context, id string,
 			}
 			// The line must still be Active and of the allocation's year when the trip is created
 			// (the amounts and the over-budget flag are the backend's, which the entity trusts).
-			yr, err := budgetYearOf2(ctx, tx, trip.startDate)
+			yr, err := budgetYearIgnoringFlag(ctx, tx, trip.startDate)
 			if err != nil {
 				return err
 			}

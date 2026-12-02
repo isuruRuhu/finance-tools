@@ -21,6 +21,7 @@ import (
 	"database/sql"
 	"fmt"
 	"log"
+	"slices"
 	"strconv"
 	"sync"
 
@@ -195,7 +196,7 @@ func (p *reconcilePass) missing(ctx context.Context) error {
 		return nil
 	}
 	a := p.a
-	rows, err := a.r.travel.QueryContext(ctx, `SELECT CONCAT(budget_year, '-01-01'), CONCAT(budget_year, '-12-31') FROM budget_line GROUP BY budget_year`)
+	rows, err := a.r.travel.QueryContext(ctx, `SELECT CONCAT(budget_year, '-01-01'), CONCAT(budget_year, '-12-31') FROM budget_line GROUP BY budget_year ORDER BY budget_year`)
 	if err != nil {
 		return fmt.Errorf("reconcile years: %w", err)
 	}
@@ -486,7 +487,7 @@ func (a *allocationBudgetRepo) withdrawOrphan(ctx context.Context, id, actor str
 	closed := false
 	err := WithTx(ctx, a.r.travel, func(tx *sql.Tx) error {
 		row, err := a.getWith(ctx, tx, id, true)
-		if err != nil || row == nil || !contains(allocationBudgetOpenStates, row.Status) {
+		if err != nil || row == nil || !slices.Contains(allocationBudgetOpenStates, row.Status) {
 			return err
 		}
 		if _, qualifies, err := a.r.allocationTrip(ctx, id); err != nil || qualifies {
@@ -496,16 +497,6 @@ func (a *allocationBudgetRepo) withdrawOrphan(ctx context.Context, id, actor str
 		return err
 	})
 	return closed, err
-}
-
-// contains reports whether list holds v.
-func contains(list []string, v string) bool {
-	for _, s := range list {
-		if s == v {
-			return true
-		}
-	}
-	return false
 }
 
 // noLine is (c).

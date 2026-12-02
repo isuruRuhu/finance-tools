@@ -92,8 +92,8 @@ var allocationBudgetClosable = []string{domain.AllocationBudgetNoLine, domain.Al
 var allocationBudgetOpenStates = []string{domain.AllocationBudgetNoLine, domain.AllocationBudgetPending,
 	domain.AllocationBudgetPendingLeadership}
 
-// allocationBudgetOpen are the statuses that hold an allocation without a trip.
-var allocationBudgetOpen = []string{domain.AllocationBudgetNoLine, domain.AllocationBudgetPending,
+// allocationBudgetHolding are the statuses that hold an allocation without a trip.
+var allocationBudgetHolding = []string{domain.AllocationBudgetNoLine, domain.AllocationBudgetPending,
 	domain.AllocationBudgetPendingLeadership, domain.AllocationBudgetRejected}
 
 const allocationBudgetCols = `allocation_id, status, budget_year, budget_line_id, allocation_type_id, engagement_id,

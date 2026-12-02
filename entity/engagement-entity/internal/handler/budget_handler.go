@@ -123,13 +123,17 @@ func (h *BudgetHandler) UpdateLine(w http.ResponseWriter, r *http.Request) {
 	h.reply(w, r, resp, err)
 }
 
-// RetireLine handles DELETE /budgets/lines/{id}?updatedBy=.
+// RetireLine handles DELETE /budgets/lines/{id}.
 func (h *BudgetHandler) RetireLine(w http.ResponseWriter, r *http.Request) {
 	id, ok := referencePathInt(w, r, "id")
 	if !ok {
 		return
 	}
-	if err := h.svc.RetireLine(r.Context(), id, r.URL.Query().Get("updatedBy")); err != nil {
+	var req domain.BudgetLineRetireRequest
+	if !decodeRequest(w, r, &req) {
+		return
+	}
+	if err := h.svc.RetireLine(r.Context(), id, req.UpdatedBy); err != nil {
 		h.fail(w, r, err)
 		return
 	}
