@@ -139,7 +139,7 @@ func TestFlow_ApprovalRequiredCreatesNoTripUntilApproved(t *testing.T) {
 	}
 	m := f.budget.sent[0]
 	if m.NotificationType != "travelBudgetApprovalNeeded" || joined(m.To) != "owner1@wso2.com,owner2@wso2.com" ||
-		joined(m.CC) != "mgr@wso2.com,jane@wso2.com" {
+		joined(m.CC) != "mgr@wso2.com" {
 		t.Errorf("approval needed: to %v cc %v", m.To, m.CC)
 	}
 	// The same confirmation again finds the record: no second email.
@@ -167,13 +167,18 @@ func TestFlow_OwnerApprovalCreatesTheTripAndSendsWhatConfirmationSends(t *testin
 	if len(f.bf.alDecided) != 1 || f.bf.alDecided[0].Stage != "OWNER" || f.bf.alDecided[0].OverBudget || f.bf.alDecided[0].Breakdown == nil {
 		t.Errorf("decision = %+v", f.bf.alDecided)
 	}
-	if len(f.budget.sent) != 1 {
+	if len(f.budget.sent) != 2 {
 		t.Fatalf("budget mails = %d", len(f.budget.sent))
 	}
 	m := f.budget.sent[0]
 	if m.NotificationType != "travelBudgetApproved" || joined(m.To) != "mgr@wso2.com" ||
-		joined(m.CC) != "owner1@wso2.com,owner2@wso2.com,jane@wso2.com,travel@example.com" {
+		joined(m.CC) != "owner1@wso2.com,owner2@wso2.com,travel@example.com" {
 		t.Errorf("approved: to %v cc %v", m.To, m.CC)
+	}
+	// The traveller's own message: only to them, no figures of the line.
+	if tm := f.budget.sent[1]; tm.NotificationType != "travelBudgetApproved" || joined(tm.To) != "jane@wso2.com" || len(tm.CC) != 0 ||
+		strings.Contains(tm.Content["details_html"], "Spent So Far") || strings.Contains(tm.Content["details_html"], "USD") {
+		t.Errorf("traveller mail: %+v", tm)
 	}
 	for _, a := range append(m.To, m.CC...) {
 		if strings.Contains(a, "agent") {
@@ -211,7 +216,7 @@ func TestFlow_NothingLeftSendsTheOwnersApprovalToLeadership(t *testing.T) {
 	}
 	m := f.budget.sent[0]
 	if m.NotificationType != "travelBudgetOverApprovalNeeded" || joined(m.To) != "lead1@wso2.com" ||
-		joined(m.CC) != "owner1@wso2.com,owner2@wso2.com,mgr@wso2.com,jane@wso2.com" {
+		joined(m.CC) != "owner1@wso2.com,owner2@wso2.com,mgr@wso2.com" {
 		t.Errorf("over budget mail: to %v cc %v", m.To, m.CC)
 	}
 	// An owner cannot decide the leadership stage, a stranger neither.
@@ -299,10 +304,14 @@ func TestFlow_RejectionIsFinalAndMailed(t *testing.T) {
 	}
 	m := f.budget.sent[0]
 	if m.NotificationType != "travelBudgetRejected" || joined(m.To) != "mgr@wso2.com" ||
-		joined(m.CC) != "owner1@wso2.com,owner2@wso2.com,jane@wso2.com,travel@example.com" ||
+		joined(m.CC) != "owner1@wso2.com,owner2@wso2.com,travel@example.com" ||
 		!strings.Contains(m.Content["details_html"], "Not this quarter") || m.Content["action_label"] != "View Allocation" ||
 		m.Content["action_link"] != "https://one.example/finance/engagement-app/engagements/E07201/allocations" {
 		t.Errorf("rejected mail: %+v", m)
+	}
+	if len(f.budget.sent) != 2 || joined(f.budget.sent[1].To) != "jane@wso2.com" || len(f.budget.sent[1].CC) != 0 ||
+		strings.Contains(f.budget.sent[1].Content["details_html"], "Spent So Far") {
+		t.Errorf("traveller rejection mail: %+v", f.budget.sent)
 	}
 	// Nobody can decide it again.
 	if _, err := f.bs.DecideAllocation(context.Background(), ownerPerms("owner1@wso2.com"), "A0000000099",
@@ -336,7 +345,7 @@ func TestFlow_DoubleDecisionOneWins(t *testing.T) {
 			t.Errorf("loser: %v", e)
 		}
 	}
-	if wins != 1 || len(f.bf.alDecided) != 1 || len(f.budget.sent) != 1 {
+	if wins != 1 || len(f.bf.alDecided) != 1 || len(f.budget.sent) != 2 { // the decision mail and the traveller copy
 		t.Errorf("wins %d, applied %d, mails %d", wins, len(f.bf.alDecided), len(f.budget.sent))
 	}
 }

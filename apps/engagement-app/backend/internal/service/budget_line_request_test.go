@@ -449,7 +449,7 @@ func TestFlow_RejectionMailDoesNotWaitForFigures(t *testing.T) {
 		t.Fatal(err)
 	}
 	f.bs.wait()
-	if len(f.budget.sent) != 1 || f.budget.sent[0].NotificationType != "travelBudgetRejected" {
+	if len(f.budget.sent) != 2 || f.budget.sent[0].NotificationType != "travelBudgetRejected" || f.budget.sent[1].NotificationType != "travelBudgetRejected" {
 		t.Errorf("sent %+v, want the rejection email", f.budget.sent)
 	}
 }

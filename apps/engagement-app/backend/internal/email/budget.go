@@ -218,8 +218,8 @@ func budgetUSD(v *float64) string {
 	return fmt.Sprintf("USD %s", strconv.FormatFloat(*v, 'f', 2, 64))
 }
 
-// budgetApprovalDetails is everything an approver needs to decide without opening the app.
-func budgetApprovalDetails(t BudgetApprovalTrip) string {
+// budgetTripDetails is the trip section: no budget figures, so it is safe to send to the traveller.
+func budgetTripDetails(t BudgetApprovalTrip) string {
 	eng := joinNonEmpty(" ", t.EngagementID, t.EngagementName)
 	if eng == "" {
 		eng = t.Engagement
@@ -235,7 +235,13 @@ func budgetApprovalDetails(t BudgetApprovalTrip) string {
 		{"Allocation Type", t.AllocationType},
 		{"Allocated By", t.AllocatedBy},
 	}
-	out := detailsSection("Trip", rows...) +
+	return detailsSection("Trip", rows...)
+}
+
+// budgetApprovalDetails is everything an approver needs to decide without opening the app: the trip and the
+// line's figures. Only owners, special approvers and the allocator get it, never the traveller.
+func budgetApprovalDetails(t BudgetApprovalTrip) string {
+	out := budgetTripDetails(t) +
 		detailsSection("Travel Budget",
 			row{"Budget Line", t.Line},
 			row{"Budget", budgetUSD(t.BudgetUSD)},
@@ -280,7 +286,7 @@ func approvalLink(s BudgetApprovalSettings, t BudgetApprovalTrip) string {
 }
 
 // BudgetApprovalNeededMessage asks the owners of the allocation's line to
-// approve it. To: the owners. CC: the allocator and the traveller.
+// approve it. To: the owners. CC: the allocator. Never the traveller, the email carries the line's figures.
 func BudgetApprovalNeededMessage(s BudgetApprovalSettings, t BudgetApprovalTrip) Message {
 	to := append([]string{}, t.Owners...)
 	subject := subjectFor("Travel Budget Approval Needed", t.reference(), tripName(t.TravellerName, t.Country))
@@ -291,7 +297,7 @@ func BudgetApprovalNeededMessage(s BudgetApprovalSettings, t BudgetApprovalTrip)
 	return Message{
 		App:        AppTravel,
 		To:         to,
-		CC:         budgetCC(to, t.Allocator, t.TravellerEmail),
+		CC:         budgetCC(to, t.Allocator),
 		Subject:    subject,
 		TemplateID: FinanceTemplate,
 		Content: map[string]string{
@@ -305,13 +311,13 @@ func BudgetApprovalNeededMessage(s BudgetApprovalSettings, t BudgetApprovalTrip)
 		},
 		NotificationType: BudgetApprovalNeeded,
 		ReferenceID:      t.reference(),
-		Audience:         Audience{To: []string{"the budget owners"}, CC: []string{"the allocator", "the traveller"}},
+		Audience:         Audience{To: []string{"the budget owners"}, CC: []string{"the allocator"}},
 	}
 }
 
 // BudgetOverApprovalNeededMessage asks leadership to approve an allocation the
 // owner approved that would take the line over budget, with the breakdown.
-// To: the leadership approvers. CC: the line owners, the allocator, the traveller.
+// To: the leadership approvers. CC: the line owners and the allocator, never the traveller.
 func BudgetOverApprovalNeededMessage(s BudgetApprovalSettings, t BudgetApprovalTrip) Message {
 	to := append([]string{}, t.Leadership...)
 	desc := "An owner of the " + t.Line + " budget line approved this allocation. " + overText(t) +
@@ -319,7 +325,7 @@ func BudgetOverApprovalNeededMessage(s BudgetApprovalSettings, t BudgetApprovalT
 	return Message{
 		App:        AppTravel,
 		To:         to,
-		CC:         budgetCC(to, append(append([]string{}, t.Owners...), t.Allocator, t.TravellerEmail)...),
+		CC:         budgetCC(to, append(append([]string{}, t.Owners...), t.Allocator)...),
 		Subject:    subjectFor("Travel Budget Special Approval", t.reference(), tripName(t.TravellerName, t.Country)),
 		TemplateID: FinanceTemplate,
 		Content: map[string]string{
@@ -334,7 +340,7 @@ func BudgetOverApprovalNeededMessage(s BudgetApprovalSettings, t BudgetApprovalT
 		NotificationType: BudgetOverApprovalNeeded,
 		ReferenceID:      t.reference(),
 		Audience: Audience{To: []string{"the special approvers"},
-			CC: []string{"the budget owners", "the allocator", "the traveller"}},
+			CC: []string{"the budget owners", "the allocator"}},
 	}
 }
 
@@ -355,14 +361,14 @@ func allocationLink(s BudgetApprovalSettings, t BudgetApprovalTrip) string {
 }
 
 // BudgetDecisionMessage tells the person who added the allocation that its travel budget was approved (the travel
-// request was created) or not approved. To: the allocator. CC: the line owners, the traveller and the Travel Team.
-// Never the travel agency. Without an allocator address the owners are the To, as before.
+// request was created) or not approved. To: the allocator. CC: the line owners and the Travel Team. Never the
+// traveller (BudgetDecisionTravellerMessage tells them, without the figures) and never the travel agency. Without an allocator address the owners are the To, as before.
 func BudgetDecisionMessage(s BudgetApprovalSettings, t BudgetApprovalTrip, approved bool) Message {
 	to := budgetCC(nil, t.Allocator)
 	if len(to) == 0 {
 		to = append([]string{}, t.Owners...)
 	}
-	cc := budgetCC(to, append(append([]string{}, t.Owners...), t.TravellerEmail, s.team())...)
+	cc := budgetCC(to, append(append([]string{}, t.Owners...), s.team())...)
 	title, kind, label, desc := "Travel Budget Approved", BudgetApproved, "View Travel Request", ""
 	details := budgetApprovalDetails(t)
 	link := TravelActionLink(s.AppBaseURL, t.JobNumber, "info")
@@ -407,6 +413,49 @@ func BudgetDecisionMessage(s BudgetApprovalSettings, t BudgetApprovalTrip, appro
 		NotificationType: kind,
 		ReferenceID:      t.reference(),
 		Audience: Audience{To: []string{"the person who added the allocation"},
-			CC: []string{"the budget owners", "the traveller", "the travel team"}},
+			CC: []string{"the budget owners", "the travel team"}},
+	}
+}
+
+// BudgetDecisionTravellerMessage tells the traveller the outcome of the travel budget of their trip. It is a
+// message of its own because the one to the allocator carries the line's figures, which only owners, special
+// approvers and the allocator see. To: the traveller. No figures, no typical cost, no over amount.
+func BudgetDecisionTravellerMessage(s BudgetApprovalSettings, t BudgetApprovalTrip, approved bool) Message {
+	title, kind, desc := "Travel Budget Approved", BudgetApproved,
+		"The travel budget for your trip was approved and the travel request "+t.JobNumber+" was created."
+	link := TravelActionLink(s.AppBaseURL, t.JobNumber, "info")
+	label := "View Travel Request"
+	special := t.Stage == "LEADERSHIP"
+	details := budgetTripDetails(t)
+	if t.Decider != "" {
+		stage := "Budget Owner"
+		if special {
+			stage = "Special Approver"
+		}
+		details += detailsSection("Decided By", row{stage, t.Decider})
+	}
+	if !approved {
+		title, kind, label, link = "Travel Budget Rejected", BudgetRejected, "", ""
+		desc = "The travel budget for your trip was not approved, so no travel request has been created."
+		details += detailsSection("Reason", row{"Reason Given", t.Reason})
+	}
+	to := budgetCC(nil, t.TravellerEmail)
+	return Message{
+		App:        AppTravel,
+		To:         to,
+		Subject:    subjectFor(title, t.JobNumber, tripName(t.TravellerName, t.Country)),
+		TemplateID: FinanceTemplate,
+		Content: map[string]string{
+			"title":         title,
+			"description":   html.EscapeString(desc),
+			"greeting_name": firstName(t.TravellerName),
+			"reason":        "You are receiving this because this travel budget decision is about your trip.",
+			"action_label":  label,
+			"action_link":   link,
+			"details_html":  details,
+		},
+		NotificationType: kind,
+		ReferenceID:      t.reference(),
+		Audience:         Audience{To: []string{"the traveller"}},
 	}
 }

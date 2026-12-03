@@ -75,13 +75,13 @@ func noAgency(t *testing.T, m Message) {
 	}
 }
 
-// Budget Approval Needed: To the line owners, CC the allocator and the traveller.
+// Budget Approval Needed: To the line owners, CC the allocator, never the traveller.
 func TestBudgetApprovalNeededMessage(t *testing.T) {
 	s := BudgetApprovalSettings{AppBaseURL: "https://one.wso2.com/", TravelGroup: "travel@example.com"}
 	m := BudgetApprovalNeededMessage(s, approvalTrip())
 	if m.NotificationType != BudgetApprovalNeeded || m.TemplateID != FinanceTemplate ||
 		strings.Join(m.To, ",") != "o1@example.com,o2@example.com" ||
-		strings.Join(m.CC, ",") != "alloc@example.com,jane@example.com" ||
+		strings.Join(m.CC, ",") != "alloc@example.com" ||
 		m.Subject != "[Engagement App] Travel Budget Approval Needed: TRV-2027-01-0042 Jane <Doe> to Sri Lanka" ||
 		m.Content["action_link"] != "https://one.wso2.com/finance/engagement-app/approvals/travel-budgets?allocation=A1" {
 		t.Errorf("message = %+v", m)
@@ -94,12 +94,12 @@ func TestBudgetApprovalNeededMessage(t *testing.T) {
 	}
 }
 
-// Special Approval Needed: To the special approvers, CC the owners, the allocator and the traveller, with the breakdown.
+// Special Approval Needed: To the special approvers, CC the owners and the allocator, never the traveller, with the breakdown.
 func TestBudgetOverApprovalNeededMessage(t *testing.T) {
 	s := BudgetApprovalSettings{AppBaseURL: "https://one.wso2.com"}
 	m := BudgetOverApprovalNeededMessage(s, approvalTrip())
 	if m.NotificationType != BudgetOverApprovalNeeded || strings.Join(m.To, ",") != "l1@example.com" ||
-		strings.Join(m.CC, ",") != "o1@example.com,o2@example.com,alloc@example.com,jane@example.com" {
+		strings.Join(m.CC, ",") != "o1@example.com,o2@example.com,alloc@example.com" {
 		t.Errorf("message = %+v", m)
 	}
 	noAgency(t, m)
@@ -112,14 +112,14 @@ func TestBudgetOverApprovalNeededMessage(t *testing.T) {
 	}
 }
 
-// Travel Budget Approved and Rejected: To the person who added the allocation, CC the line owners, the traveller and
+// Travel Budget Approved and Rejected: To the person who added the allocation, CC the line owners and
 // the Travel Team (the allocations team when blank), never the agency.
 func TestBudgetDecisionMessage_Recipients(t *testing.T) {
 	for _, approved := range []bool{true, false} {
 		s := BudgetApprovalSettings{AppBaseURL: "https://one.wso2.com", TravelGroup: "travel@example.com"}
 		m := BudgetDecisionMessage(s, approvalTrip(), approved)
 		if strings.Join(m.To, ",") != "alloc@example.com" ||
-			strings.Join(m.CC, ",") != "o1@example.com,o2@example.com,jane@example.com,travel@example.com" {
+			strings.Join(m.CC, ",") != "o1@example.com,o2@example.com,travel@example.com" {
 			t.Errorf("approved=%v to=%v cc=%v", approved, m.To, m.CC)
 		}
 		noAgency(t, m)
@@ -166,7 +166,7 @@ func TestBudgetDecisionMessage_IsAddressedToTheAllocator(t *testing.T) {
 	}
 	banner := stagingBanner(m.Audience)
 	if !strings.Contains(banner, "the person who added the allocation") || !strings.Contains(banner, "the budget owners") ||
-		!strings.Contains(banner, "the traveller") || !strings.Contains(banner, "the travel team") {
+		strings.Contains(banner, "the traveller") || !strings.Contains(banner, "the travel team") {
 		t.Errorf("banner = %s", banner)
 	}
 	tr := approvalTrip()
@@ -191,5 +191,41 @@ func TestOverTextWithoutAmount(t *testing.T) {
 	}
 	if !strings.Contains(m.Content["details_html"], "could not be converted") {
 		t.Error("the note is missing from the details")
+	}
+}
+
+// The traveller hears the decision in a message of their own: To the traveller only, with the trip and no figure
+// of the line (budget, spent, upcoming, awaiting, left, typical cost, over amount).
+func TestBudgetDecisionTravellerMessage_HasNoFigures(t *testing.T) {
+	s := BudgetApprovalSettings{AppBaseURL: "https://one.wso2.com", TravelGroup: "travel@example.com"}
+	tr := approvalTrip()
+	tr.OverBudget, tr.OverByUSD, tr.Note = true, 350.1, "A note"
+	tr.Decider, tr.Reason = "o1@example.com", "No money"
+	for _, approved := range []bool{true, false} {
+		m := BudgetDecisionTravellerMessage(s, tr, approved)
+		want := BudgetRejected
+		if approved {
+			want = BudgetApproved
+		}
+		if strings.Join(m.To, ",") != "jane@example.com" || len(m.CC) != 0 || m.NotificationType != want {
+			t.Errorf("approved=%v message = %+v", approved, m)
+		}
+		noAgency(t, m)
+		if b := stagingBanner(m.Audience); !strings.Contains(b, "<b>To</b> the traveller") || strings.Contains(b, "CC") {
+			t.Errorf("banner = %s", b)
+		}
+		page := renderMessage(t, m)
+		for _, banned := range []string{"USD", "Spent So Far", "Awaiting Approval", "Upcoming", "Typical Cost", "Left", "Over Budget",
+			"Budget Line", "Choreo Cloud"} {
+			if strings.Contains(page, banned) {
+				t.Errorf("approved=%v page shows %q", approved, banned)
+			}
+		}
+		if !strings.Contains(page, "Sri Lanka") || !strings.Contains(page, "Decided By") {
+			t.Errorf("approved=%v page lacks the trip or the decider", approved)
+		}
+		if !approved && !strings.Contains(page, "No money") {
+			t.Errorf("the rejection reason is missing")
+		}
 	}
 }

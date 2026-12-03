@@ -421,6 +421,17 @@ func (s *BudgetService) sendMailSync(mctx context.Context, kind string, t email.
 			fmt.Sprintf("%T", err))
 		return err
 	}
+	// The traveller is told the outcome in a message of its own, without the line's figures. It is sent after the
+	// first one and its failure is only logged: returning it would make the retry send the first one twice.
+	if kind == email.BudgetApproved || kind == email.BudgetRejected {
+		if tm := email.BudgetDecisionTravellerMessage(set, t, kind == email.BudgetApproved); len(tm.To) > 0 &&
+			!containsFold(m.To, tm.To[0]) && !containsFold(m.CC, tm.To[0]) {
+			if err := s.mail.Send(mctx, tm); err != nil {
+				slog.ErrorContext(mctx, "budget email to the traveller not sent", "allocation", t.AllocationID, "kind", kind,
+					"errType", fmt.Sprintf("%T", err))
+			}
+		}
+	}
 	return nil
 }
 
@@ -684,10 +695,12 @@ type leadersRead struct {
 	err    error
 }
 
-// containsFold reports whether list holds addr, ignoring case.
+// containsFold reports whether list holds addr, ignoring case and surrounding spaces (a stored address that was
+// not cleaned still matches).
 func containsFold(list []string, addr string) bool {
+	addr = strings.TrimSpace(addr)
 	for _, e := range list {
-		if strings.EqualFold(e, addr) {
+		if strings.EqualFold(strings.TrimSpace(e), addr) {
 			return true
 		}
 	}

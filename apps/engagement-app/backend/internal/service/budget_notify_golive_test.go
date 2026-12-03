@@ -292,8 +292,8 @@ func TestNotify_TheTwoMailsOfApprovedAreTrackedApart(t *testing.T) {
 		f.bs.Sweep(context.Background())
 		f.bs.wait()
 	}
-	if len(f.budget.sent) != 1 || calls != 3 {
-		t.Fatalf("decision mails = %d (want 1), confirmation attempts = %d (want 3: two failures, then done)",
+	if len(f.budget.sent) != 2 || calls != 3 { // the decision mail once, with the traveller copy
+		t.Fatalf("decision mails = %d (want 1 plus the traveller copy), confirmation attempts = %d (want 3: two failures, then done)",
 			len(f.budget.sent), calls)
 	}
 }
@@ -310,7 +310,7 @@ func TestNotify_ARepeatedlyFailingEmailIsReportedOnceAndStillTried(t *testing.T)
 		gaveUp += f.bs.Sweep(context.Background()).EmailsGivenUp
 		f.bs.wait()
 	}
-	if calls != budgetNotifyMaxFailures+4 || gaveUp != 1 || len(f.budget.sent) != 1 {
+	if calls != budgetNotifyMaxFailures+4 || gaveUp != 1 || len(f.budget.sent) != 2 {
 		t.Fatalf("attempts = %d (want %d), reported = %d (want 1), decision mails = %d", calls, budgetNotifyMaxFailures+4,
 			gaveUp, len(f.budget.sent))
 	}
@@ -452,6 +452,18 @@ func TestReadiness_ListsTheGapsAndIsForBudgetAdminsOnly(t *testing.T) {
 		!strings.Contains(r.Checks[0].Message, "no budget lines exist for 2031. Add them.") {
 		t.Fatalf("no lines for the year: %+v", r)
 	}
+	// Once go-live has passed the current year is checked, not the go-live year: lines exist for 2027 only, so
+	// in 2028 the year check fails; before go-live it still reads the go-live year.
+	f5 := newBudgetFake()
+	f5.goLive = "2027-01-01T00:00:00Z"
+	in2028 := time.Date(2028, 3, 1, 0, 0, 0, 0, time.UTC)
+	if r, _ = svcAt(f5, in2028).Readiness(ctx, budgetAdminPerms()); r.Ready || r.Checks[0].Code != "budget_year" || r.Checks[0].OK ||
+		!strings.Contains(r.Checks[0].Message, "no budget lines exist for 2028. Add them.") {
+		t.Fatalf("after go-live the current year: %+v", r)
+	}
+	if r, _ = svcAt(f5, afterGoLive).Readiness(ctx, budgetAdminPerms()); !r.Checks[0].OK || !strings.Contains(r.Checks[0].Message, "for 2027.") {
+		t.Fatalf("at go-live the go-live year: %+v", r.Checks[0])
+	}
 	// Not installed: no checks, Installed false.
 	f4 := newBudgetFake()
 	f4.failYears = &apierror.UpstreamError{Service: "e", StatusCode: 503, Reason: budgetTablesMissingReason}
@@ -559,7 +571,7 @@ func TestLatency_ADecisionDoesNotWaitForItsNotificationOrRereadWhatItHas(t *test
 	}
 	close(f.bf.claimGate) // the notification proceeds in the background
 	f.bs.wait()
-	if len(f.budget.sent) != 1 {
+	if len(f.budget.sent) != 2 { // the decision mail and the traveller copy
 		t.Errorf("notification mails = %d", len(f.budget.sent))
 	}
 }
@@ -716,5 +728,12 @@ func TestAllocationFlow_ABackendWithBudgetsOffStillSendsTheConfirmation(t *testi
 	}
 	if out.Budget.Set {
 		t.Error("budgets are off in this backend: no budget field in the response")
+	}
+}
+
+// A stored address that was not cleaned (spaces, mixed case) still matches the user's.
+func TestContainsFold_IgnoresSpacesAndCase(t *testing.T) {
+	if !containsFold([]string{" Lead@wso2.com "}, "lead@WSO2.com") || containsFold([]string{"other@wso2.com"}, "lead@wso2.com") {
+		t.Error("containsFold must trim and fold case")
 	}
 }

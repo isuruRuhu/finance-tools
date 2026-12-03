@@ -54,9 +54,10 @@ func (s *BudgetService) readiness(ctx context.Context) (domain.BudgetReadiness, 
 		return out, err
 	}
 	out.Installed = true
-	// The year that holds the go-live instant (today when it is not known).
+	// Before go-live the year that holds the go-live instant, from go-live on the current year (today when go-live
+	// is not known).
 	day := s.now().UTC().Format("2006-01-02")
-	if out.EffectiveFrom != nil {
+	if out.EffectiveFrom != nil && !out.Enforcing {
 		if t, perr := time.Parse(time.RFC3339, *out.EffectiveFrom); perr == nil {
 			day = t.UTC().Format("2006-01-02")
 		}
