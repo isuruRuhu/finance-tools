@@ -539,3 +539,43 @@ func TestBudgetStartYear_Outcomes(t *testing.T) {
 		t.Fatalf("nothing to copy: %v", err)
 	}
 }
+
+// A Cancelled or On Hold trip keeps what was processed on it as spent (on its line, or unassigned) and adds nothing
+// upcoming, no trip to the count, and nothing to the typical cost. An entity without closedTrips behaves as before.
+func TestBudgetSummary_ClosedTripsKeepOnlyTheirProcessedCosts(t *testing.T) {
+	ctx := context.Background()
+	base := newBudgetSvc(summaryFake(), &budgetRates{rate: 300}, &allocFakeSender{}, time.Minute)
+	was, err := base.Summary(ctx, budgetPerms(35), 2027)
+	if err != nil {
+		t.Fatal(err)
+	}
+	wasTyp, _ := base.typical(ctx)
+	wasUSD, _, _ := wasTyp.forCountry("germany")
+
+	f := summaryFake()
+	one := 1
+	f.ledger.ClosedTrips = []engagemententity.BudgetLedgerTrip{
+		ltrip("C1", &one, "Cancelled", "Germany", "2027-03-01"), // a non-refundable ticket (USD 500) and LKR 3000
+		ltrip("C2", nil, "On Hold", "Germany", "2027-03-02"),    // no line: unassigned
+		ltrip("C3", &one, "Cancelled", "Germany", "2027-03-03"), // nothing processed: nothing at all
+	}
+	f.ledger.Costs = append(f.ledger.Costs, lcost("C1", "USD", 500), lcost("C1", "LKR", 3000), lcost("C2", "USD", 40))
+	svc := newBudgetSvc(f, &budgetRates{rate: 300}, &allocFakeSender{}, time.Minute)
+	sum, err := svc.Summary(ctx, budgetPerms(35), 2027)
+	if err != nil {
+		t.Fatal(err)
+	}
+	eu, was0 := sum.Lines[0], was.Lines[0]
+	if eu.SpentUSD != was0.SpentUSD+510 || eu.UpcomingUSD != was0.UpcomingUSD || eu.Trips != was0.Trips ||
+		eu.OpenTripsWithoutCost != was0.OpenTripsWithoutCost || eu.AwaitingApprovalUSD != was0.AwaitingApprovalUSD {
+		t.Errorf("line = %+v, before %+v", eu, was0)
+	}
+	if sum.Unassigned.SpentUSD != was.Unassigned.SpentUSD+40 || sum.Unassigned.TripsWithoutLine != was.Unassigned.TripsWithoutLine {
+		t.Errorf("unassigned = %+v, before %+v", sum.Unassigned, was.Unassigned)
+	}
+	// The typical cost is the same: the closed trips' costs are in the ledger but belong to no live trip.
+	typ, _ := svc.typical(ctx)
+	if usd, _, _ := typ.forCountry("germany"); usd != wasUSD {
+		t.Errorf("typical = %v, was %v", usd, wasUSD)
+	}
+}

@@ -105,6 +105,8 @@ func (s *BudgetService) buildTypical(ctx context.Context) (*budgetTypical, error
 		}
 		return dashboardRateDate(start[:7], now)
 	}
+	// Only live trips: the costs of ClosedTrips (Cancelled, On Hold) are in ledger.Costs too, and a trip with no
+	// entry here is skipped below, so a cancelled trip never shapes the typical cost.
 	trips := make(map[string]engagemententity.BudgetLedgerTrip, len(ledger.Trips))
 	for _, t := range ledger.Trips {
 		trips[budgetJobKey(t.JobNumber)] = t
