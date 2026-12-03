@@ -384,3 +384,35 @@ func TestReconcile_AnOrdinaryRejectedOtherAllocationStillWithdrawsItsRow(t *test
 		reconcileOrphan(t, "Pending", comment, "UPDATE allocation_budget SET status = ?, state_seq = state_seq + 1, updated_by = ?")
 	}
 }
+
+// A capped pass saw only some rows, so it must not report the logged Approved orphans it did not reach as cleared;
+// a pass that scanned everything does.
+func TestReconcile_ACappedPassDoesNotClearTheAttentionLog(t *testing.T) {
+	withAllocationBudget(t, true)
+	withBudgetsEnabled(t, true)
+	a, m := newAllocationBudgetRepo(t)
+	lim := defaultReconcileLimits
+	lim.page, lim.max = 1, 1
+	a.limitsOverride = &lim
+	a.attention.seen = map[string]bool{"G9": true}
+	m.travel.ExpectQuery(re("FROM budget_line GROUP BY budget_year")).WillReturnRows(sqlmock.NewRows([]string{"s", "e"}))
+	orphanPage(m, [][]driver.Value{{"G1", "Pending", ""}}, "G1")
+	noOpenNoLine(m)
+	if out, err := a.Reconcile(ctx(), domain.BudgetReconcileRequest{UpdatedBy: "budget-sweep"}); err != nil || !out.Capped {
+		t.Fatalf("capped pass: %+v err = %v", out, err)
+	}
+	if !a.attention.seen["G9"] {
+		t.Fatal("a capped pass cleared an orphan it did not scan")
+	}
+	m.travel.ExpectQuery(re("FROM budget_line GROUP BY budget_year")).WillReturnRows(sqlmock.NewRows([]string{"s", "e"}))
+	m.travel.ExpectQuery(re("FROM allocation_budget\n\t\t\tWHERE allocation_id > ?")).
+		WillReturnRows(sqlmock.NewRows([]string{"a", "s", "j"}))
+	noOpenNoLine(m)
+	if _, err := a.Reconcile(ctx(), domain.BudgetReconcileRequest{UpdatedBy: "budget-sweep"}); err != nil {
+		t.Fatal(err)
+	}
+	if a.attention.seen["G9"] {
+		t.Fatal("a complete pass should clear an orphan that is gone")
+	}
+	m.verify(t)
+}

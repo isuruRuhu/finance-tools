@@ -84,6 +84,9 @@ type allocationTravelInput struct {
 	// budget is the line the entity decided for a budgeted trip (see insertTravelBudget).
 	budget           *tripBudget
 	allocationTypeID *int
+	// allocationType is the name of the allocation's OWN type (allocationTypeID), not the engagement's: the two
+	// can differ, the allocation's decides the budget line, so it is the one stored and shown to approvers.
+	allocationType *string
 	// addedDate is when the allocation was added, as stored (the go-live cutoff compares it).
 	addedDate *string
 	// rateDate is the date whose NetSuite rate converts the trip's costs: the

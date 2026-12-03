@@ -43,7 +43,7 @@ var allocationBudgetTestCols = []string{"allocation_id", "status", "budget_year"
 func testTrip() allocationTravelInput {
 	c, typ := "Sri Lanka", 12
 	return allocationTravelInput{travellerEmail: "jane@example.com", startDate: "2026-11-10", endDate: "2026-11-20",
-		engagementType: allocStr("Consulting"), customerName: allocStr("Acme"), engagementID: "E07201", country: &c,
+		engagementType: allocStr("Consulting"), allocationType: allocStr("Consulting"), customerName: allocStr("Acme"), engagementID: "E07201", country: &c,
 		allocationID: "A0000000001", allocationTypeID: &typ}
 }
 

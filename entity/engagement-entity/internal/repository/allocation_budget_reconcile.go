@@ -410,12 +410,14 @@ func (p *reconcilePass) orphans(ctx context.Context) error {
 	}
 	// An Approved row needs a person only while its trip is really live; one without a live trip is stale and said nothing.
 	kept := found[:0]
+	unchecked := false // a row whose live trip could not be read is unknown, not cleared
 	for _, o := range found {
 		if o.status == domain.AllocationBudgetApproved {
 			live, err := liveTrip(ctx, a.r.travel, o.id)
 			if err != nil {
 				logReconcile("live trip", o.id, err)
 				p.out.Failed++
+				unchecked = true
 				continue
 			}
 			if !live {
@@ -431,16 +433,17 @@ func (p *reconcilePass) orphans(ctx context.Context) error {
 			open++ // only open orphans count against the threshold: Approved ones are never acted on
 		}
 	}
-	{
-		if len(p.in.AllocationIDs) == 0 && !p.in.DryRun {
-			cur := map[string]string{}
-			for _, o := range found {
-				if o.status == domain.AllocationBudgetApproved {
-					cur[o.id] = o.job
-				}
+	// The list of rows needing attention is complete only after a pass that scanned every row and read every
+	// live trip: after a capped pass it holds just the rows reached, and updating from it would log the others as
+	// cleared and then log them again on the next pass.
+	if len(p.in.AllocationIDs) == 0 && !p.in.DryRun && exhausted && !unchecked {
+		cur := map[string]string{}
+		for _, o := range found {
+			if o.status == domain.AllocationBudgetApproved {
+				cur[o.id] = o.job
 			}
-			a.attention.update(cur)
 		}
+		a.attention.update(cur)
 	}
 	if open > p.lim.orphanAbove {
 		p.out.Aborted = true

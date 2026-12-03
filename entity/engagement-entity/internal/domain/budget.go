@@ -78,8 +78,8 @@ type BudgetLine struct {
 	HolderEmails []string `json:"holderEmails"`
 	// AmountUSD is the line's budget for the year.
 	AmountUSD float64 `json:"amountUsd"`
-	// ApprovalRequired: trips on the line need approval from one of its owners
-	// (never true without an owner).
+	// ApprovalRequired: trips on the line need approval from one of its owners, or from a super
+	// admin when it has none. It is the stored value, the one ensure and the decisions apply.
 	ApprovalRequired bool `json:"approvalRequired"`
 	// Status is BudgetLineActive or BudgetLineRetired.
 	Status string `json:"status"`
@@ -278,9 +278,12 @@ type BudgetLedger struct {
 	ExpenseAvailable bool `json:"expenseAvailable"`
 	// Truncated: the range has more trips than the ledger returns.
 	Truncated bool `json:"truncated"`
-	// Trips are the trips starting in the range.
+	// Trips are the trips starting in the range, except Cancelled and On Hold ones.
 	Trips []BudgetLedgerTrip `json:"trips"`
-	// Costs are the processed costs of those trips.
+	// ClosedTrips are the Cancelled and On Hold trips starting in the range. Their processed costs are in Costs
+	// and count as spent (money already processed stays spent); their upcoming costs do not count.
+	ClosedTrips []BudgetLedgerTrip `json:"closedTrips"`
+	// Costs are the processed costs of Trips and ClosedTrips.
 	Costs []BudgetLedgerCost `json:"costs"`
 	// Unassigned is the travel spend without a job number.
 	Unassigned *[]BudgetLedgerUnassigned `json:"unassigned,omitempty"`

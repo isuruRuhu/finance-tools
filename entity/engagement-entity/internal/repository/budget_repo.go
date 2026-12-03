@@ -159,10 +159,6 @@ func (r *budgetRepo) fillHolders(ctx context.Context, lines []domain.BudgetLine)
 			lines[i].HolderEmails = append(lines[i].HolderEmails, email)
 		}
 	}
-	// A line never requires approval without an owner.
-	for i := range lines {
-		lines[i].ApprovalRequired = lines[i].ApprovalRequired && len(lines[i].HolderEmails) > 0
-	}
 	return rows.Err()
 }
 
@@ -248,8 +244,38 @@ func budgetAudit(action audit.Action, entity, actor string) audit.Event {
 func (r *budgetRepo) CreateLine(ctx context.Context, in domain.BudgetLineCreateRequest) (int, error) {
 	var id int64
 	err := WithTx(ctx, r.travel, func(tx *sql.Tx) error {
-		if err := rollOverYear(ctx, tx, in.Year); err != nil { // a new line never leaves its year half copied
+		copied, err := rollOverYearCopied(ctx, tx, in.Year) // a new line never leaves its year half copied
+		if err != nil {
 			return err
+		}
+		if copied {
+			// The first line of an empty year: when the copy just made the requested code, that row is the line
+			// being created, so the admin's values go onto it instead of a duplicate-key conflict. A code that
+			// existed before this call was never copied and still conflicts below.
+			var existing int64
+			switch err := tx.QueryRowContext(ctx, `SELECT id FROM budget_line WHERE budget_year = ? AND code = ?`, in.Year, in.Code).
+				Scan(&existing); {
+			case errors.Is(err, sql.ErrNoRows):
+			case err != nil:
+				return fmt.Errorf("budget.CreateLine copied: %w", err)
+			default:
+				id = existing
+				approval := in.ApprovalRequired != nil && *in.ApprovalRequired
+				if _, err := tx.ExecContext(ctx, `UPDATE budget_line SET function_name = ?, sub_function = ?, amount_usd = ?,
+						status = ?, sort_order = ?, approval_required = ?, updated_by = ? WHERE id = ?`,
+					in.FunctionName, in.SubFunction, in.AmountUSD, domain.BudgetLineActive, in.SortOrder, approval,
+					nullableActor(in.CreatedBy), id); err != nil {
+					return fmt.Errorf("budget.CreateLine copied update: %w", err)
+				}
+				owners := []string{} // a line made by an admin has the owners the admin sent, none by default
+				if in.HolderEmails != nil {
+					owners = *in.HolderEmails
+				}
+				if err := replaceHolders(ctx, tx, id, owners); err != nil {
+					return err
+				}
+				return audit.Inserted("budget_line", "id", id).Record(ctx, tx, budgetAudit(audit.Create, "budget_line", in.CreatedBy))
+			}
 		}
 		res, err := tx.ExecContext(ctx, `INSERT INTO budget_line (budget_year, code, function_name, sub_function,
 				amount_usd, status, sort_order, created_by)
@@ -568,32 +594,34 @@ type budgetCostKey struct{ job, source, currency string }
 // (pushed to NetSuite), a per diem payment has ns_status Complete, a card
 // transaction is submitted (to NetSuite after Finance approval), an expense
 // claim has status 3 (approved by Finance; -1 deleted, 0 pending approval,
-// 1 rejected, 2 lead approved). Cancelled and On Hold trips count nothing.
+// 1 rejected, 2 lead approved). The status of the trip does not matter: money already processed on a trip that
+// was cancelled or put on hold afterwards (a non-refundable ticket, say) is spent. Only the upcoming costs of such
+// trips are dropped, and those are the consumer's: it reads them from Trips, never from ClosedTrips.
 const (
 	budgetInvoiceProcessedSQL = `COALESCE(i.status, '') = 'Complete'`
 	budgetPerDiemProcessedSQL = `COALESCE(pp.ns_status, '') = 'Complete'`
 	budgetCardProcessedSQL    = `COALESCE(c.status, '') = 'submitted'`
 	budgetClaimProcessedSQL   = `COALESCE(c.status, '') = '3'`
-	budgetTripCountsSQL       = `COALESCE(t.status, '') NOT IN ('Cancelled', 'On Hold')`
 )
 
-// Ledger lists the trips starting in f's range with their summed costs per
-// source and currency (Cancelled and On Hold trips left out). Card and claim costs and
+// Ledger lists the trips starting in f's range with their summed processed costs per
+// source and currency. Cancelled and On Hold trips are listed apart (ClosedTrips) and their processed costs
+// are summed like any other, so they still count as spent. Card and claim costs and
 // the unassigned travel spend come from expense_app; without that pool, or
 // when it fails, ExpenseAvailable is false and they are left out.
 func (r *budgetRepo) Ledger(ctx context.Context, f domain.BudgetLedgerFilter) (domain.BudgetLedger, error) {
 	out := domain.BudgetLedger{From: f.From, To: f.To, Trips: []domain.BudgetLedgerTrip{},
-		Costs:    []domain.BudgetLedgerCost{},
+		ClosedTrips: []domain.BudgetLedgerTrip{}, Costs: []domain.BudgetLedgerCost{},
 		Awaiting: []domain.BudgetLedgerAwaiting{}}
 	rows, err := r.travel.QueryContext(ctx, `SELECT t.job_number, tb.budget_line_id, t.status, `+dashboardTripCountry+`,
 			DATE_FORMAT(t.start_date, '%Y-%m-%d'), DATE_FORMAT(t.end_date, '%Y-%m-%d'),
 			DATE_FORMAT(COALESCE(tb.rate_date, DATE(t.start_date)), '%Y-%m-%d')`+budgetTripFrom+`
-		WHERE DATE(t.start_date) BETWEEN ? AND ? AND `+budgetTripCountsSQL+` ORDER BY t.start_date, t.job_number LIMIT ?`,
+		WHERE DATE(t.start_date) BETWEEN ? AND ? ORDER BY t.start_date, t.job_number LIMIT ?`,
 		f.From, f.To, budgetLedgerTripMax+1)
 	if err != nil {
 		return out, fmt.Errorf("budget.Ledger trips: %w", err)
 	}
-	var jobs []string
+	var all []domain.BudgetLedgerTrip
 	for rows.Next() {
 		var (
 			tr              domain.BudgetLedgerTrip
@@ -605,17 +633,25 @@ func (r *budgetRepo) Ledger(ctx context.Context, f domain.BudgetLedgerFilter) (d
 			return out, fmt.Errorf("budget.Ledger trips scan: %w", err)
 		}
 		tr.BudgetLineID, tr.Status, tr.Country = nullInt(line), nullStr(status), nullStr(country)
-		out.Trips = append(out.Trips, tr)
-		jobs = append(jobs, tr.JobNumber)
+		all = append(all, tr)
 	}
 	err = rows.Err()
 	rows.Close()
 	if err != nil {
 		return out, fmt.Errorf("budget.Ledger trips rows: %w", err)
 	}
-	if len(out.Trips) > budgetLedgerTripMax {
+	if len(all) > budgetLedgerTripMax {
 		out.Truncated = true
-		out.Trips, jobs = out.Trips[:budgetLedgerTripMax], jobs[:budgetLedgerTripMax]
+		all = all[:budgetLedgerTripMax]
+	}
+	jobs := make([]string, 0, len(all))
+	for _, tr := range all {
+		jobs = append(jobs, tr.JobNumber)
+		if tr.Status != nil && (*tr.Status == domain.TravelStatusCancelled || *tr.Status == domain.TravelStatusOnHold) {
+			out.ClosedTrips = append(out.ClosedTrips, tr)
+		} else {
+			out.Trips = append(out.Trips, tr)
+		}
 	}
 
 	if out.Awaiting, out.AwaitingTruncated, err = r.awaiting(ctx, f); err != nil {
@@ -715,7 +751,6 @@ func (r *budgetRepo) travelCosts(ctx context.Context, f domain.BudgetLedgerFilte
 			JOIN travel AS t ON i.job_number = t.job_number
 			LEFT JOIN inv_cost_type AS ct ON i.inv_cost_type_id = ct.id
 			WHERE DATE(t.start_date) BETWEEN ? AND ?
-				AND ` + budgetTripCountsSQL + `
 				AND ` + budgetInvoiceProcessedSQL + `
 				AND ` + costInvoiceTypeSQL + `
 			GROUP BY t.job_number, UPPER(TRIM(COALESCE(i.invoice_currency, '')))`},
@@ -723,7 +758,6 @@ func (r *budgetRepo) travelCosts(ctx context.Context, f domain.BudgetLedgerFilte
 			FROM perdiem_payment AS pp
 			JOIN travel AS t ON pp.job_number = t.job_number
 			WHERE DATE(t.start_date) BETWEEN ? AND ?
-				AND ` + budgetTripCountsSQL + `
 				AND ` + budgetPerDiemProcessedSQL + `
 			GROUP BY t.job_number, UPPER(TRIM(COALESCE(pp.payment_currency, '')))`},
 	}

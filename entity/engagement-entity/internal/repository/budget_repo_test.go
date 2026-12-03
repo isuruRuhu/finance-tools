@@ -228,7 +228,7 @@ func TestBudgetTrip_ReadsAndNotFound(t *testing.T) {
 
 func TestBudgetLedger_GroupsCostsPerTripSourceCurrency(t *testing.T) {
 	r, tm, em := newBudgetRepo(t, true)
-	tm.ExpectQuery(re("WHERE DATE(t.start_date) BETWEEN ? AND ? AND COALESCE(t.status, '') NOT IN ('Cancelled', 'On Hold') ORDER BY t.start_date, t.job_number LIMIT ?")).
+	tm.ExpectQuery(re("WHERE DATE(t.start_date) BETWEEN ? AND ? ORDER BY t.start_date, t.job_number LIMIT ?")).
 		WithArgs("2027-01-01", "2027-12-31", budgetLedgerTripMax+1).
 		WillReturnRows(sqlmock.NewRows([]string{"j", "l", "s", "c", "sd", "ed", "rd"}).
 			AddRow("TRV-1", 7, "Cancelled", "Germany", "2027-01-18", "2027-01-22", "2026-12-10").
@@ -255,7 +255,7 @@ func TestBudgetLedger_GroupsCostsPerTripSourceCurrency(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !l.ExpenseAvailable || l.Truncated || len(l.Trips) != 2 || l.Trips[0].BudgetLineID == nil || *l.Trips[0].BudgetLineID != 7 {
+	if !l.ExpenseAvailable || l.Truncated || len(l.Trips) != 1 || len(l.ClosedTrips) != 1 || l.ClosedTrips[0].BudgetLineID == nil || *l.ClosedTrips[0].BudgetLineID != 7 {
 		t.Fatalf("ledger = %+v", l)
 	}
 	want := []domain.BudgetLedgerCost{
@@ -432,6 +432,36 @@ func TestLineApproval_TakesASharedLockOnTheLine(t *testing.T) {
 		t.Fatalf("needs = %v err = %v", needs, err)
 	}
 	if err := mock.ExpectationsWereMet(); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// The first line created in an empty year may have the code of a line the rollover has just copied from the previous
+// year: the admin's values go onto that row, with no conflict, and the rest of the year stays copied.
+func TestBudgetCreateLine_ACodeJustCopiedByTheRolloverTakesTheAdminsValues(t *testing.T) {
+	r, tm, _ := newBudgetRepo(t, false)
+	yes := true
+	in := domain.BudgetLineCreateRequest{Year: 2027, Code: "X", FunctionName: "Sales", SubFunction: "NA", AmountUSD: 10,
+		SortOrder: 5, CreatedBy: "fin@example.com", ApprovalRequired: &yes, HolderEmails: &[]string{"a@wso2.com"}}
+	tm.ExpectBegin()
+	tm.ExpectQuery(re("SELECT COUNT(*) FROM budget_line WHERE budget_year = ?")).WithArgs(2027).
+		WillReturnRows(sqlmock.NewRows([]string{"n"}).AddRow(0))
+	tm.ExpectQuery(re("SELECT MAX(budget_year) FROM budget_line WHERE budget_year < ?")).
+		WillReturnRows(sqlmock.NewRows([]string{"y"}).AddRow(2026))
+	tm.ExpectExec(re("INSERT IGNORE INTO budget_line (")).WillReturnResult(sqlmock.NewResult(0, 3))
+	tm.ExpectExec(re("INSERT IGNORE INTO budget_line_holder")).WillReturnResult(sqlmock.NewResult(0, 2))
+	tm.ExpectQuery(re("SELECT id FROM budget_line WHERE budget_year = ? AND code = ?")).WithArgs(2027, "X").
+		WillReturnRows(sqlmock.NewRows([]string{"id"}).AddRow(7))
+	tm.ExpectExec(re("UPDATE budget_line SET function_name = ?, sub_function = ?, amount_usd = ?")).
+		WithArgs("Sales", "NA", 10.0, "Active", 5, true, "fin@example.com", int64(7)).WillReturnResult(sqlmock.NewResult(0, 1))
+	tm.ExpectExec(re("DELETE FROM budget_line_holder WHERE line_id = ?")).WithArgs(int64(7)).WillReturnResult(sqlmock.NewResult(0, 2))
+	tm.ExpectExec(re("INSERT INTO budget_line_holder (line_id, email)")).WithArgs(int64(7), "a@wso2.com").
+		WillReturnResult(sqlmock.NewResult(0, 1))
+	tm.ExpectCommit()
+	if id, err := r.CreateLine(context.Background(), in); err != nil || id != 7 {
+		t.Fatalf("id = %d, err = %v", id, err)
+	}
+	if err := tm.ExpectationsWereMet(); err != nil {
 		t.Fatal(err)
 	}
 }

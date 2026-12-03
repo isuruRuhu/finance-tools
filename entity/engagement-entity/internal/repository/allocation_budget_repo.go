@@ -54,7 +54,7 @@ type AllocationBudgetRepository interface {
 	NotificationDone(ctx context.Context, allocationID string, in domain.BudgetNotificationClaim) error
 	// ReleaseNotification gives the claim up after a failed send, so the sweep retries.
 	ReleaseNotification(ctx context.Context, allocationID string, in domain.BudgetNotificationClaim) error
-	// Reconcile repairs what a crash or a failure left behind (see Reconcile in the design).
+	// Reconcile repairs what a crash or a failure left behind (its phases are in the openapi description of POST /budgets/reconcile).
 	Reconcile(ctx context.Context, in domain.BudgetReconcileRequest) (domain.BudgetReconcile, error)
 	LeadershipApprovers(ctx context.Context) ([]string, error)
 	SaveLeadershipApprovers(ctx context.Context, emails []string, actor string) error
@@ -265,7 +265,7 @@ const snapshotSet = `traveller_email = ?, engagement_id = ?, allocation_type_id 
 
 // snapshotArgs are the values of snapshotSet for a trip's inputs, in order.
 func snapshotArgs(in allocationTravelInput) []any {
-	return []any{in.travellerEmail, in.engagementID, intPtr(in.allocationTypeID), in.engagementType, in.customerName,
+	return []any{in.travellerEmail, in.engagementID, intPtr(in.allocationTypeID), in.allocationType, in.customerName,
 		in.startDate, in.endDate, in.country, tripFingerprint(in), in.startDate}
 }
 
@@ -365,7 +365,7 @@ func (r *allocationRepo) allocationTrip(ctx context.Context, id string) (allocat
 	return allocationTravelInput{travellerEmail: pre.Email, startDate: pre.StartDate, endDate: pre.EndDate,
 		engagementType: e.AllocationTypeName, engagementCode: code, country: e.Country, city: e.Address,
 		customerName: e.CustomerName, addedBy: added, lastUpdatedBy: added, productID: e.ProductID,
-		engagementID: e.ID, allocationID: pre.ID, allocationTypeID: pre.AllocationTypeID, rateDate: rateDate, addedDate: pre.AddedDate}, true, nil
+		engagementID: e.ID, allocationID: pre.ID, allocationTypeID: pre.AllocationTypeID, allocationType: pre.AllocationTypeName, rateDate: rateDate, addedDate: pre.AddedDate}, true, nil
 }
 
 // conflict is a 409 with msg.

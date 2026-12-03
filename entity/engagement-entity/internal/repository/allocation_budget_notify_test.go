@@ -46,8 +46,8 @@ func TestNotification_DoneAndRelease(t *testing.T) {
 	withAllocationBudget(t, true)
 	a, m := newAllocationBudgetRepo(t)
 	claim := domain.BudgetNotificationClaim{ClaimID: "c1", StateKey: "Pending#3"}
-	m.travel.ExpectExec(re("SET notified_key = ?, notified_at = NOW(), notify_claim = NULL")).WithArgs("Pending#3", "A1",
-		"c1", "Pending#3").WillReturnResult(sqlmock.NewResult(0, 1))
+	m.travel.ExpectExec(re("SET notified_key = IF(CONCAT(status, '#', state_seq) = ?, ?, notified_key)")).
+		WithArgs("Pending#3", "Pending#3", "Pending#3", "A1", "c1").WillReturnResult(sqlmock.NewResult(0, 1))
 	m.travel.ExpectExec(re("SET notify_claim = NULL WHERE allocation_id = ? AND notify_claim = ?")).WithArgs("A1", "c1").WillReturnResult(sqlmock.NewResult(0, 1))
 	if err := a.NotificationDone(ctx(), "A1", claim); err != nil {
 		t.Fatal(err)
@@ -109,8 +109,8 @@ func TestNotification_TheConfirmationHasItsOwnMarker(t *testing.T) {
 	a, m := newAllocationBudgetRepo(t)
 	m.travel.ExpectExec(re("COALESCE(confirm_notified_key, '') != ?")).
 		WithArgs("c1", "A1", "Approved#3", "Approved#3:confirm", notifyClaimMinutes).WillReturnResult(sqlmock.NewResult(0, 1))
-	m.travel.ExpectExec(re("SET confirm_notified_key = ?, notified_at = NOW(), notify_claim = NULL")).
-		WithArgs("Approved#3:confirm", "A1", "c1", "Approved#3").WillReturnResult(sqlmock.NewResult(0, 1))
+	m.travel.ExpectExec(re("SET confirm_notified_key = IF(CONCAT(status, '#', state_seq) = ?, ?, confirm_notified_key)")).
+		WithArgs("Approved#3", "Approved#3:confirm", "Approved#3", "A1", "c1").WillReturnResult(sqlmock.NewResult(0, 1))
 	claim := domain.BudgetNotificationClaim{ClaimID: "c1", StateKey: "Approved#3:confirm"}
 	if ok, err := a.ClaimNotification(ctx(), "A1", claim); err != nil || !ok {
 		t.Fatalf("ok = %v err = %v", ok, err)

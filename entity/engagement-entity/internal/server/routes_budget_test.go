@@ -158,7 +158,7 @@ func TestBudgetRoutes_ReadsAndWrites(t *testing.T) {
 	tm.ExpectQuery("FROM invoice AS i").WillReturnRows(sqlmock.NewRows([]string{"j", "c", "a"}))
 	tm.ExpectQuery("FROM perdiem_payment").WillReturnRows(sqlmock.NewRows([]string{"j", "c", "a"}))
 	rec = engagementServe(h, "GET", "/budgets/ledger?from=2027-01-01&to=2027-12-31&unassigned=true", "")
-	want := `{"from":"2027-01-01","to":"2027-12-31","expenseAvailable":false,"truncated":false,"trips":[],"costs":[],"unassigned":[],"awaiting":[],"awaitingTruncated":false}`
+	want := `{"from":"2027-01-01","to":"2027-12-31","expenseAvailable":false,"truncated":false,"trips":[],"closedTrips":[],"costs":[],"unassigned":[],"awaiting":[],"awaitingTruncated":false}`
 	if rec.Code != 200 || strings.TrimSpace(rec.Body.String()) != want {
 		t.Errorf("ledger: %d %s", rec.Code, rec.Body)
 	}

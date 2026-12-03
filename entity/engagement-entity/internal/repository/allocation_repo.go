@@ -707,9 +707,9 @@ func (r *allocationRepo) travelRowsOf(ctx context.Context, allocationIDs []strin
 	if len(allocationIDs) == 0 {
 		return out, nil
 	}
-	q := `SELECT job_number, allocation_id, traveller_email, status
-		FROM travel WHERE allocation_id IN (` + Placeholders(len(allocationIDs)) + `) ORDER BY job_number`
-	rows, err := r.travel.QueryContext(ctx, q, Args(allocationIDs)...)
+	rows, err := r.travel.QueryContext(ctx, `SELECT job_number, allocation_id, traveller_email, status
+		FROM travel WHERE allocation_id IN (`+Placeholders(len(allocationIDs))+`) ORDER BY job_number`,
+		Args(allocationIDs)...)
 	if err != nil {
 		return nil, fmt.Errorf("allocation.travelRows: %w", err)
 	}

@@ -25,8 +25,9 @@ import (
 	"github.com/wso2-open-operations/finance-tools/entity/engagement-entity/internal/domain"
 )
 
-// A line that requires approval but has no owner reads as not requiring it.
-func TestBudgetLines_ApprovalWithoutOwnerReadsAsOff(t *testing.T) {
+// A line that requires approval but has no owner is reported as stored: ensure holds its trips for a super
+// admin, so the list must not show "no approval".
+func TestBudgetLines_ApprovalWithoutOwnerIsReportedAsStored(t *testing.T) {
 	r, tm, _ := newBudgetRepo(t, false)
 	cols := []string{"id", "y", "code", "f", "s", "amt", "st", "so", "ub", "ua", "ap"}
 	tm.ExpectQuery(re("l.approval_required")).WillReturnRows(sqlmock.NewRows(cols).
@@ -35,7 +36,7 @@ func TestBudgetLines_ApprovalWithoutOwnerReadsAsOff(t *testing.T) {
 	tm.ExpectQuery(re("FROM budget_line_holder")).WillReturnRows(sqlmock.NewRows([]string{"line_id", "email"}).AddRow(8,
 		"o@wso2.com"))
 	ls, err := r.Lines(context.Background(), 2027, false)
-	if err != nil || ls[0].ApprovalRequired || !ls[1].ApprovalRequired {
+	if err != nil || !ls[0].ApprovalRequired || len(ls[0].HolderEmails) != 0 || !ls[1].ApprovalRequired {
 		t.Fatalf("lines = %+v, err = %v", ls, err)
 	}
 }

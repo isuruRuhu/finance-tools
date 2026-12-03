@@ -511,3 +511,21 @@ func TestAllocationBudgetDecide_BudgetsOffAnEditedRequestIsApprovedOnTheCurrentI
 	}
 	m.verify(t)
 }
+
+// The allocation's own type decides the line, so its own name is the one kept for approvers; the engagement's type
+// name still goes to the trip row (travel.engagement_type), as before.
+func TestAllocationTrip_TheSnapshotUsesTheAllocationsOwnTypeName(t *testing.T) {
+	m := newAllocationMocks(t)
+	row := engagementAllocationRow("Confirmed", "Yes")
+	row[3] = "Own Type" // aT.allocation_type: the allocation's type; the engagement's (eaT) stays "Consulting"
+	m.alloc.ExpectQuery(re("WHERE a.id = ?")).WithArgs(sqlmock.AnyArg()).
+		WillReturnRows(sqlmock.NewRows(allocationCols).AddRow(row...))
+	trip, ok, err := m.repo.allocationTrip(ctx(), "A0000000001")
+	if err != nil || !ok || trip.allocationType == nil || *trip.allocationType != "Own Type" ||
+		trip.engagementType == nil || *trip.engagementType != "Consulting" {
+		t.Fatalf("trip = %+v ok = %v err = %v", trip, ok, err)
+	}
+	if got := snapshotArgs(trip)[3]; got != trip.allocationType {
+		t.Errorf("snapshot allocation_type = %v, want the allocation's own type", got)
+	}
+}

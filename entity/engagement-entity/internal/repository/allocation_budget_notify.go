@@ -133,13 +133,17 @@ func (a *allocationBudgetRepo) ClaimNotification(ctx context.Context, id string,
 	return n > 0, nil
 }
 
-// NotificationDone records that the claimed email was sent and frees the claim.
+// NotificationDone records that the claimed email was sent and frees the claim. The sent state is recorded only
+// while it is still the row's state: a claim on Pending#1 never marks Pending#2 or Approved#3. The claim is freed
+// either way, so the email of the state the row has moved to is not held back until the claim expires.
 func (a *allocationBudgetRepo) NotificationDone(ctx context.Context, id string,
 	in domain.BudgetNotificationClaim) error {
 	state, column := splitKey(in.StateKey)
-	// The state must still be the one the claim was taken for: a claim on Pending#1 never marks Approved#2.
-	if _, err := a.r.travel.ExecContext(ctx, `UPDATE allocation_budget SET `+column+` = ?, notified_at = NOW(), notify_claim = NULL, notify_claim_at = NULL
-		WHERE allocation_id = ? AND notify_claim = ? AND `+stateKeySQL+` = ?`, in.StateKey, id, in.ClaimID, state); err != nil {
+	if _, err := a.r.travel.ExecContext(ctx, `UPDATE allocation_budget SET
+			`+column+` = IF(`+stateKeySQL+` = ?, ?, `+column+`),
+			notified_at = IF(`+stateKeySQL+` = ?, NOW(), notified_at),
+			notify_claim = NULL, notify_claim_at = NULL
+		WHERE allocation_id = ? AND notify_claim = ?`, state, in.StateKey, state, id, in.ClaimID); err != nil {
 		return fmt.Errorf("allocationBudget.NotificationDone: %w", err)
 	}
 	return nil

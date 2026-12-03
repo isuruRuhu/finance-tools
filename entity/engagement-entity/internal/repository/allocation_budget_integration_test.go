@@ -183,7 +183,7 @@ func (e *itEnv) seedPending(t *testing.T, id string) {
 			state_seq, notified_key)
 		VALUES (?, 'Pending', (SELECT budget_year FROM budget_line WHERE id = ?), ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1, 'Pending#1')`,
 		id, e.line, e.line, intPtr(trip.allocationTypeID), trip.engagementID, trip.travellerEmail, trip.startDate, trip.endDate, trip.country,
-		trip.engagementType, trip.customerName, itActor, itActor, tripFingerprint(trip)); err != nil {
+		trip.allocationType, trip.customerName, itActor, itActor, tripFingerprint(trip)); err != nil {
 		t.Fatal(err)
 	}
 }

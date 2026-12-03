@@ -3069,7 +3069,7 @@ paths:
       tags:
       - Budgets
       summary: Repair what a crash or a failure left behind
-      description: 'Idempotent and safe on several pods. (a) Confirmed, travel-required allocations whose start date is in a budget year with neither a travel row nor a budget row are ensured (the process died after the allocation committed). (b) OPEN rows (NoLine, Pending, PendingLeadership) whose allocation no longer exists or qualifies are Withdrawn, after the row lock and a second read of the allocation under it; an Approved row in that state is only counted in needsAttention and logged, and no trip is ever cancelled. Rejected rows are never touched. (c) NoLine rows are evaluated again. A full pass (no allocationIds, allocationTypeId or dryRun) also marks, without sending, the notified state of rows created before BUDGETS_EFFECTIVE_FROM. Phase (a) only looks at allocations added at or after BUDGETS_EFFECTIVE_FROM. Every phase pages with a keyset; a pass makes at most 50 CHANGES (an ensure that writes nothing costs none; at most 500 are tried) and 50 withdrawals (capped=true), a capped pass continues after the last row it tried on the next pass of the same pod, and phase (b) is refused when more than 200 OPEN orphans are found (aborted=true; Approved orphans do not count). allocationTypeId limits the pass to (c) for that type, allocationIds to those allocations, dryRun counts and writes nothing.'
+      description: 'Idempotent and safe on several pods. (a) Confirmed, travel-required allocations whose start date is in a budget year with neither a travel row nor a budget row are ensured (the process died after the allocation committed). (b) OPEN rows (NoLine, Pending, PendingLeadership) whose allocation no longer exists or qualifies are Withdrawn (Rejected instead, when Pending or PendingLeadership and the allocation is Rejected - Other with the budget note as the last line of its comment: the rejection reached the allocation but not the row), after the row lock and a second read of the allocation under it; an Approved row in that state is only counted in needsAttention and logged, and no trip is ever cancelled. Rejected rows are never touched. (c) NoLine rows are evaluated again. A full pass (no allocationIds, allocationTypeId or dryRun) also marks, without sending, the notified state of rows created before BUDGETS_EFFECTIVE_FROM. Phase (a) only looks at allocations added at or after BUDGETS_EFFECTIVE_FROM. Every phase pages with a keyset; a pass makes at most 50 CHANGES (an ensure that writes nothing costs none; at most 500 are tried) and 50 withdrawals (capped=true), a capped pass continues after the last row it tried on the next pass of the same pod, and phase (b) is refused when more than 200 OPEN orphans are found (aborted=true; Approved orphans do not count). allocationTypeId limits the pass to (c) for that type, allocationIds to those allocations, dryRun counts and writes nothing.'
       operationId: budgetReconcile
       requestBody:
         required: true
@@ -7038,6 +7038,12 @@ components:
           type: boolean
         trips:
           type: array
+          description: Trips starting in the range, except Cancelled and On Hold ones.
+          items:
+            $ref: '#/components/schemas/BudgetLedgerTrip'
+        closedTrips:
+          type: array
+          description: Cancelled and On Hold trips starting in the range. Their processed costs are in costs and count as spent; their upcoming costs do not count.
           items:
             $ref: '#/components/schemas/BudgetLedgerTrip'
         costs:

@@ -25,23 +25,36 @@ import (
 	"github.com/wso2-open-operations/finance-tools/entity/engagement-entity/internal/domain"
 )
 
-// Spent counts processed costs only, and Cancelled and On Hold trips count nothing.
-func TestBudgetLedger_CountsProcessedCostsOfLiveTripsOnly(t *testing.T) {
+// Spent counts processed costs only, whatever the status of the trip: a Cancelled or On Hold trip keeps the money
+// already processed on it (listed in ClosedTrips), and its unprocessed costs are never summed.
+func TestBudgetLedger_CountsProcessedCostsEvenOfCancelledAndOnHoldTrips(t *testing.T) {
 	withBudgetTables(t, true)
 	r, tm, em := newBudgetRepo(t, true)
-	const live = `COALESCE(t.status, '') NOT IN ('Cancelled', 'On Hold')`
-	tm.ExpectQuery(re(live)).WillReturnRows(sqlmock.NewRows([]string{"j", "l", "s", "c", "sd", "ed", "rd"}).
-		AddRow("TRV-1", 7, "New", "Germany", "2027-01-18", "2027-01-22", "2027-01-18"))
+	tm.ExpectQuery(re("FROM travel AS t")).WillReturnRows(sqlmock.NewRows([]string{"j", "l", "s", "c", "sd", "ed", "rd"}).
+		AddRow("TRV-1", 7, "New", "Germany", "2027-01-18", "2027-01-22", "2027-01-18").
+		AddRow("TRV-2", 7, "Cancelled", "India", "2027-02-01", "2027-02-03", "2027-02-01").
+		AddRow("TRV-3", 7, "On Hold", "India", "2027-03-01", "2027-03-03", "2027-03-01"))
 	tm.ExpectQuery(re("FROM allocation_budget WHERE status IN (?, ?)")).WillReturnRows(sqlmock.NewRows([]string{"a", "l", "c", "sd", "s"}))
-	tm.ExpectQuery(re(live + ` AND COALESCE(i.status, '') = 'Complete'`)).WillReturnRows(sqlmock.NewRows([]string{"j", "c", "a"}).AddRow("TRV-1", "USD", 10.0))
-	tm.ExpectQuery(re(live + ` AND COALESCE(pp.ns_status, '') = 'Complete'`)).WillReturnRows(sqlmock.NewRows([]string{"j", "c", "a"}).AddRow("TRV-1", "USD", 5.0))
-	em.ExpectQuery(re(`WHERE TRIM(c.travel_job_number) IN (?) AND COALESCE(c.status, '') = 'submitted'`)).
-		WillReturnRows(sqlmock.NewRows([]string{"j", "c", "a", "cc", "cca"}).AddRow("TRV-1", "USD", 40.0, "", nil))
-	em.ExpectQuery(re(`WHERE TRIM(c.travel_job_number) IN (?) AND COALESCE(c.status, '') = '3'`)).
-		WillReturnRows(sqlmock.NewRows([]string{"j", "c", "a", "cc", "cca"}).AddRow("TRV-1", "USD", 2.0, "", 0.0))
+	// The cost queries carry the processed condition and no trip status condition.
+	tm.ExpectQuery(re(`WHERE DATE(t.start_date) BETWEEN ? AND ? AND COALESCE(i.status, '') = 'Complete'`)).
+		WillReturnRows(sqlmock.NewRows([]string{"j", "c", "a"}).AddRow("TRV-1", "USD", 10.0).AddRow("TRV-2", "USD", 300.0))
+	tm.ExpectQuery(re(`WHERE DATE(t.start_date) BETWEEN ? AND ? AND COALESCE(pp.ns_status, '') = 'Complete'`)).
+		WillReturnRows(sqlmock.NewRows([]string{"j", "c", "a"}).AddRow("TRV-3", "USD", 5.0))
+	em.ExpectQuery(re(`WHERE TRIM(c.travel_job_number) IN (?, ?, ?) AND COALESCE(c.status, '') = 'submitted'`)).
+		WillReturnRows(sqlmock.NewRows([]string{"j", "c", "a", "cc", "cca"}).AddRow("TRV-1", "USD", 40.0, "", nil).AddRow("TRV-2", "USD", 20.0, "", nil))
+	em.ExpectQuery(re(`WHERE TRIM(c.travel_job_number) IN (?, ?, ?) AND COALESCE(c.status, '') = '3'`)).
+		WillReturnRows(sqlmock.NewRows([]string{"j", "c", "a", "cc", "cca"}).AddRow("TRV-3", "USD", 2.0, "", 0.0))
 	l, err := r.Ledger(context.Background(), domain.BudgetLedgerFilter{From: "2027-01-01", To: "2027-12-31"})
-	if err != nil || len(l.Costs) != 4 || len(l.Trips) != 1 {
+	if err != nil || len(l.Costs) != 6 || len(l.Trips) != 1 || len(l.ClosedTrips) != 2 ||
+		l.ClosedTrips[0].JobNumber != "TRV-2" || l.ClosedTrips[1].JobNumber != "TRV-3" {
 		t.Fatalf("ledger = %+v, err = %v", l, err)
+	}
+	spent := map[string]float64{}
+	for _, c := range l.Costs {
+		spent[c.JobNumber] += c.Amount
+	}
+	if spent["TRV-1"] != 50 || spent["TRV-2"] != 320 || spent["TRV-3"] != 7 {
+		t.Errorf("spent per trip = %v", spent)
 	}
 }
 

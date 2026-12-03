@@ -808,9 +808,8 @@ func (r *engagementRepo) Allocations(ctx context.Context, id string, activeOnly 
 	for i, a := range allocs {
 		ids[i] = a.ID
 	}
-	q := `SELECT job_number, allocation_id, traveller_email, status
-		FROM travel WHERE allocation_id IN (` + Placeholders(len(ids)) + `) ORDER BY job_number`
-	rows, err := r.travel.QueryContext(ctx, q, Args(ids)...)
+	rows, err := r.travel.QueryContext(ctx, `SELECT job_number, allocation_id, traveller_email, status
+		FROM travel WHERE allocation_id IN (`+Placeholders(len(ids))+`) ORDER BY job_number`, Args(ids)...)
 	if err != nil {
 		return nil, fmt.Errorf("travel.ForAllocations: %w", err)
 	}
@@ -826,8 +825,7 @@ func (r *engagementRepo) Allocations(ctx context.Context, id string, activeOnly 
 			return nil, fmt.Errorf("travel.ForAllocations scan: %w", err)
 		}
 		k := key{allocID.String, strings.ToLower(email)}
-		refs[k] = append(refs[k],
-			domain.EngagementTravelRef{JobNumber: job, Status: engagementStr(stat)})
+		refs[k] = append(refs[k], domain.EngagementTravelRef{JobNumber: job, Status: engagementStr(stat)})
 	}
 	if err := rows.Err(); err != nil {
 		return nil, fmt.Errorf("travel.ForAllocations rows: %w", err)

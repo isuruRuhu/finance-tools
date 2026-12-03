@@ -49,41 +49,48 @@ func calendarYear(date string) (int, bool) {
 // Never earlier than the earliest year (there is nothing to copy from) and never past the current year plus
 // BudgetYearMaxAhead. Call it before the reads of the year (own transaction: rollOverYearIn).
 func rollOverYear(ctx context.Context, tx *sql.Tx, year int) error {
+	_, err := rollOverYearCopied(ctx, tx, year)
+	return err
+}
+
+// rollOverYearCopied is rollOverYear that also says whether THIS call copied the lines, so a caller that adds a line
+// right after can tell a row the copy just made from one that existed before.
+func rollOverYearCopied(ctx context.Context, tx *sql.Tx, year int) (bool, error) {
 	if year > budgetNow().UTC().Year()+BudgetYearMaxAhead {
-		return nil
+		return false, nil
 	}
 	var n int
 	if err := tx.QueryRowContext(ctx, `SELECT COUNT(*) FROM budget_line WHERE budget_year = ?`, year).Scan(&n); err != nil {
-		return fmt.Errorf("budget year rollover count: %w", err)
+		return false, fmt.Errorf("budget year rollover count: %w", err)
 	}
 	if n > 0 {
-		return nil
+		return false, nil
 	}
 	var from sql.NullInt64
 	if err := tx.QueryRowContext(ctx, `SELECT MAX(budget_year) FROM budget_line WHERE budget_year < ? AND status = ?`,
 		year, "Active").Scan(&from); err != nil {
-		return fmt.Errorf("budget year rollover source: %w", err)
+		return false, fmt.Errorf("budget year rollover source: %w", err)
 	}
 	if !from.Valid {
-		return nil
+		return false, nil
 	}
 	res, err := tx.ExecContext(ctx, `INSERT IGNORE INTO budget_line (budget_year, code, function_name, sub_function,
 			amount_usd, status, sort_order, approval_required)
 		SELECT ?, code, function_name, sub_function, amount_usd, status, sort_order, approval_required
 		FROM budget_line WHERE budget_year = ? AND status = 'Active'`, year, from.Int64)
 	if err != nil {
-		return fmt.Errorf("budget year rollover lines: %w", err)
+		return false, fmt.Errorf("budget year rollover lines: %w", err)
 	}
 	if copied, err := res.RowsAffected(); err != nil || copied == 0 {
-		return err // lost the race: the winner copied the owners too
+		return false, err // lost the race: the winner copied the owners too
 	}
 	if _, err := tx.ExecContext(ctx, `INSERT IGNORE INTO budget_line_holder (line_id, email)
 		SELECT n.id, h.email FROM budget_line AS n
 		JOIN budget_line AS o ON o.code = n.code AND o.budget_year = ? AND o.status = 'Active'
 		JOIN budget_line_holder AS h ON h.line_id = o.id WHERE n.budget_year = ?`, from.Int64, year); err != nil {
-		return fmt.Errorf("budget year rollover owners: %w", err)
+		return false, fmt.Errorf("budget year rollover owners: %w", err)
 	}
-	return nil
+	return true, nil
 }
 
 // rollOverYearIn is rollOverYear in a transaction of its own, for the callers that read the year afterwards.

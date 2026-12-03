@@ -51,7 +51,7 @@ func budgetYearIn(ctx context.Context, q budgetQueryer, date string) (*int, erro
 
 // governedYear is the budget year of the trip's start date when the FEATURE governs the allocation: budgets
 // apply, a year holds the dates and the allocation was added at or after the go-live instant. nil
-// otherwise. Every decision (ensure, a refused decision decided afresh, a line change) uses this one test.
+// otherwise. Every decision (ensure, a refused decision decided afresh) uses this one test.
 func governedYear(ctx context.Context, q budgetQueryer, trip allocationTravelInput) (*int, error) {
 	year, err := budgetYearIn(ctx, q, trip.startDate)
 	if err != nil || year == nil || !allocatedAfterGoLive(trip.addedDate) {
@@ -254,7 +254,7 @@ func (r *allocationRepo) ensureAllocationBudget(ctx context.Context, id,
 			if _, err := tx.ExecContext(ctx, `INSERT IGNORE INTO allocation_budget (allocation_id, status, allocation_type_id, engagement_id,
 					traveller_email, start_date, end_date, country, allocation_type, customer_name, added_by, updated_by, fingerprint)
 				VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`, id, domain.AllocationBudgetWithdrawn, intPtr(pre.allocationTypeID),
-				pre.engagementID, pre.travellerEmail, pre.startDate, pre.endDate, pre.country, pre.engagementType, pre.customerName,
+				pre.engagementID, pre.travellerEmail, pre.startDate, pre.endDate, pre.country, pre.allocationType, pre.customerName,
 				pre.addedBy, nullableActor(actor), tripFingerprint(pre)); err != nil {
 				return fmt.Errorf("allocationBudget.ensure insert: %w", err)
 			}
@@ -431,7 +431,7 @@ func (a *allocationBudgetRepo) Decide(ctx context.Context, id string,
 	waiting := func(r *domain.AllocationBudget) bool {
 		return r != nil && r.Status == expect && r.BudgetLineID != nil && *r.BudgetLineID == in.BudgetLineID
 	}
-	// The approver decides on what they were shown: another state of the row (an edit or a line change
+	// The approver decides on what they were shown: another state of the row (an edit
 	// restarted it) is refused, whatever its status is now.
 	seen := func(r *domain.AllocationBudget) bool { return in.StateKey == "" || in.StateKey == r.StateKey }
 	if !waiting(row) {

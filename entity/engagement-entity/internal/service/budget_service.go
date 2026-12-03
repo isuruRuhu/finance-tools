@@ -29,8 +29,8 @@ import (
 	"github.com/wso2-open-operations/finance-tools/entity/engagement-entity/internal/repository"
 )
 
-// BudgetService is the travel budget area: lines, the rules that suggest a
-// line, and the cost ledger. Every
+// BudgetService is the travel budget area: lines, the rules that decide the
+// line of an allocation type, and the cost ledger. Every
 // method answers 503 until the budget tables exist.
 type BudgetService interface {
 	Years(ctx context.Context) (domain.BudgetYearsResponse, error)
