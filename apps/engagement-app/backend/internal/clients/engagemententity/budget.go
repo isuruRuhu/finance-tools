@@ -185,13 +185,16 @@ type BudgetLedgerUnassigned struct {
 
 // BudgetLedger is the trips and costs of a date range.
 type BudgetLedger struct {
-	From             string                   `json:"from"`
-	To               string                   `json:"to"`
-	ExpenseAvailable bool                     `json:"expenseAvailable"`
-	Truncated        bool                     `json:"truncated"`
-	Trips            []BudgetLedgerTrip       `json:"trips"`
-	Costs            []BudgetLedgerCost       `json:"costs"`
-	Unassigned       []BudgetLedgerUnassigned `json:"unassigned"`
+	From             string             `json:"from"`
+	To               string             `json:"to"`
+	ExpenseAvailable bool               `json:"expenseAvailable"`
+	Truncated        bool               `json:"truncated"`
+	Trips            []BudgetLedgerTrip `json:"trips"`
+	// ClosedTrips are the Cancelled and On Hold trips of the range. Costs holds their processed costs too (money
+	// already processed stays spent); their upcoming costs do not count. Absent from an entity that predates it.
+	ClosedTrips []BudgetLedgerTrip       `json:"closedTrips"`
+	Costs       []BudgetLedgerCost       `json:"costs"`
+	Unassigned  []BudgetLedgerUnassigned `json:"unassigned"`
 	// Awaiting are the allocations waiting for a budget
 	// approval, owner or leadership. Their costs are not in Trips.
 	Awaiting []BudgetLedgerAwaiting `json:"awaiting"`

@@ -86,10 +86,10 @@ func TestBudgetClient(t *testing.T) {
 		t.Errorf("trip %+v %v", tb, err)
 	}
 
-	c, got = budgetServer(t, `{"from":"2027-01-01","to":"2027-12-31","expenseAvailable":true,"truncated":false,"trips":[{"jobNumber":"T","budgetLineId":3,"status":"New","country":"Germany","startDate":"2027-01-18","endDate":"2027-01-22","rateDate":"2026-12-10"}],`+
+	c, got = budgetServer(t, `{"from":"2027-01-01","to":"2027-12-31","expenseAvailable":true,"truncated":false,"trips":[{"jobNumber":"T","budgetLineId":3,"status":"New","country":"Germany","startDate":"2027-01-18","endDate":"2027-01-22","rateDate":"2026-12-10"}],"closedTrips":[{"jobNumber":"C","budgetLineId":3,"status":"Cancelled","startDate":"2027-01-20"}],`+
 		`"costs":[{"jobNumber":"T","source":"invoice","currency":"LKR","amount":412000}],"unassigned":[{"source":"card","month":"2027-03","currency":"USD","amount":812.4}]}`)
 	l, err := c.BudgetLedger(ctx, "2027-01-01", "2027-12-31", true)
-	if err != nil || len(l.Trips) != 1 || *l.Trips[0].BudgetLineID != 3 || l.Costs[0].Amount != 412000 || l.Unassigned[0].Month != "2027-03" ||
+	if err != nil || len(l.Trips) != 1 || *l.Trips[0].BudgetLineID != 3 || len(l.ClosedTrips) != 1 || l.ClosedTrips[0].JobNumber != "C" || l.Costs[0].Amount != 412000 || l.Unassigned[0].Month != "2027-03" ||
 		got.uri != "/budgets/ledger?from=2027-01-01&to=2027-12-31&unassigned=true" {
 		t.Errorf("ledger %+v %v %s", l, err, got.uri)
 	}

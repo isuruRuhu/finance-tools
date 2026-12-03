@@ -56,8 +56,11 @@ type TypeLineRules interface {
 	TypeLineCode(ctx context.Context, allocationTypeID int) string
 	// SaveTypeLine maps the type to the line (a super admin of both apps only).
 	SaveTypeLine(ctx context.Context, p domain.Perms, allocationTypeID int, code string) error
-	// LinesRequired says whether a type must have a line now: only while the entity is applying budgets (the
+	// LinesAccepted says whether a save handles a line at all: only while the entity is applying budgets (the
 	// condition that puts the budgets object in /user-info), so a screen that shows no line field never gets a 400.
+	LinesAccepted(ctx context.Context) bool
+	// LinesRequired says whether a type must have a line now: from the entity's go-live instant only, so before
+	// it a webapp without the line field can still create and edit types.
 	LinesRequired(ctx context.Context) bool
 }
 
@@ -221,9 +224,12 @@ func (s *settingsService) CreateAllocationType(ctx context.Context, p domain.Per
 		return domain.ReferenceAllocationType{}, engagementForbidden() // a budget admin without 25 only sets lines
 	}
 	code := lineCode(in)
-	useLine := s.typeLines != nil && s.typeLines.LinesRequired(ctx) // else the line is ignored: the screen shows no line field
+	useLine := s.typeLines != nil && s.typeLines.LinesAccepted(ctx) // else the line is ignored: the screen shows no line field
+	if useLine && code == "" && !s.typeLines.LinesRequired(ctx) {
+		useLine = false // before go-live a type may be created without a line, and the line set later
+	}
 	if useLine {
-		// A new allocation type must have its budget line. Everything is checked before the
+		// From go-live a new allocation type must have its budget line. Everything is checked before the
 		// type is saved, so a type without a line is not left behind by a refusal.
 		if !budgetAdmin(p) {
 			return domain.ReferenceAllocationType{}, engagementForbidden()
@@ -274,13 +280,13 @@ func (s *settingsService) UpdateAllocationType(ctx context.Context, p domain.Per
 		}
 	}
 	code, change := lineCode(in), false
-	if s.typeLines != nil && s.typeLines.LinesRequired(ctx) {
+	if s.typeLines != nil && s.typeLines.LinesAccepted(ctx) {
 		current := s.typeLines.TypeLineCode(ctx, id)
 		switch {
 		case code == "":
-			// Editing other fields. Only a caller who can set a line is told to set one, and only
-			// for a type that has none: nobody else is refused for what they cannot do.
-			if current == "" && budgetAdmin(p) {
+			// Editing other fields. From go-live only a caller who can set a line is told to set one, and only
+			// for a type that has none: nobody else is refused for what they cannot do. Before go-live nobody is.
+			if current == "" && budgetAdmin(p) && s.typeLines.LinesRequired(ctx) {
 				return domain.ReferenceAllocationType{}, budgetBad(settingsTypeLineRequired)
 			}
 		case code == current:
@@ -307,7 +313,8 @@ func (s *settingsService) UpdateAllocationType(ctx context.Context, p domain.Per
 			}
 		}
 	}
-	t, err := s.entity.SettingsUpdateAllocationType(ctx, id, settingsTypeFields(p, in))
+	written := settingsTypeFields(p, in)
+	t, err := s.entity.SettingsUpdateAllocationType(ctx, id, written)
 	if err != nil {
 		return domain.ReferenceAllocationType{}, err
 	}
@@ -315,6 +322,14 @@ func (s *settingsService) UpdateAllocationType(ctx context.Context, p domain.Per
 	if change {
 		if err := s.typeLines.SaveTypeLine(ctx, p, id, code); err != nil {
 			if before == nil {
+				return domain.ReferenceAllocationType{}, errTypeSavedLineNot(ctx, id, err)
+			}
+			// The restore overwrites the whole type, so it runs only while the row still holds what this call stored
+			// (t, as the entity normalised it): an edit by someone else in the meantime is kept (the entity cannot
+			// make the restore conditional).
+			if !s.typeStillHolds(ctx, id, t) {
+				slog.WarnContext(ctx, "allocation type not restored after its budget line failed: it changed meanwhile", "type", id)
+				s.refs.Invalidate()
 				return domain.ReferenceAllocationType{}, errTypeSavedLineNot(ctx, id, err)
 			}
 			prev := settingsTypeFields(p, domain.SettingsAllocationTypeInput{EngagementTypeID: before.EngagementTypeID,
@@ -331,6 +346,31 @@ func (s *settingsService) UpdateAllocationType(ctx context.Context, p domain.Per
 		}
 	}
 	return refAllocationType(t), nil
+}
+
+// typeStillHolds reports whether the type's row still holds stored, the row the update returned (the values as
+// the entity normalised them, not as they were sent). It is false when the row cannot be read, so a restore is
+// never made blind.
+func (s *settingsService) typeStillHolds(ctx context.Context, id int, stored engagemententity.AllocationType) bool {
+	types, err := s.entity.AllocationTypes(ctx, engagemententity.AllocationTypeFilter{})
+	if err != nil {
+		return false
+	}
+	for _, c := range types {
+		if c.ID == id {
+			return c.Status != "Deleted" && sameTypeRow(c, stored)
+		}
+	}
+	return false
+}
+
+// sameTypeRow reports whether two rows of an allocation type hold the same editable fields.
+func sameTypeRow(a, b engagemententity.AllocationType) bool {
+	return a.EngagementTypeID == b.EngagementTypeID && a.AllocationTypeName == b.AllocationTypeName &&
+		engagementVal(a.DefaultEngagementCode) == engagementVal(b.DefaultEngagementCode) &&
+		engagementVal(a.EngagementCodeSuffix) == engagementVal(b.EngagementCodeSuffix) &&
+		engagementVal(a.Department) == engagementVal(b.Department) &&
+		engagementVal(a.EmailToAllocations) == engagementVal(b.EmailToAllocations) && engagementVal(a.Color) == engagementVal(b.Color)
 }
 
 // errTypeSavedLineNot is the error when the type's changes stayed but its budget line was not saved. The cause is

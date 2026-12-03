@@ -46,6 +46,13 @@ func (s *BudgetService) UserInfoBudgets(ctx context.Context) *domain.BudgetsInfo
 		EffectiveFrom: from.UTC().Format(time.RFC3339), DocsURL: s.opts.DocsURL}
 }
 
-// LinesRequired says whether an allocation type must have a line now: only while the entity is applying budgets,
+// LinesAccepted says whether an allocation type save handles a line: only while the entity is applying budgets,
 // the same condition that puts the budgets object in /user-info.
-func (s *BudgetService) LinesRequired(ctx context.Context) bool { return s.UserInfoBudgets(ctx) != nil }
+func (s *BudgetService) LinesAccepted(ctx context.Context) bool { return s.UserInfoBudgets(ctx) != nil }
+
+// LinesRequired says whether an allocation type must have a line now: from the entity's go-live instant only.
+// Before it a save without a line is accepted, so a webapp that has no line field keeps working.
+func (s *BudgetService) LinesRequired(ctx context.Context) bool {
+	b := s.UserInfoBudgets(ctx)
+	return b != nil && b.Enforcing
+}

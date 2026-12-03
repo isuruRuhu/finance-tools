@@ -658,7 +658,8 @@ type settingsFake struct {
 	created, updated, deleted int
 	types                     []engagemententity.AllocationType
 	lastFields                engagemententity.SettingsAllocationTypeFields
-	failUpdate                int // the update with this number fails, 0 never
+	failUpdate                int         // the update with this number fails, 0 never
+	afterUpdate               func(n int) // runs after each successful update, to model another request
 }
 
 func (f *settingsFake) SettingsDeleteAllocationType(context.Context, int, string) error {
@@ -679,7 +680,23 @@ func (f *settingsFake) SettingsUpdateAllocationType(_ context.Context, id int,
 		return engagemententity.AllocationType{}, errors.New("entity down")
 	}
 	f.lastFields = in
-	return engagemententity.AllocationType{ID: id}, nil
+	stored := engagemententity.AllocationType{ID: id}
+	for i := range f.types {
+		if f.types[i].ID == id {
+			// The entity normalises before it stores (department upper-cased, as settingsNormalise does) and
+			// answers with the stored row.
+			c, d, e, ds, em := in.Color, strings.ToUpper(strings.TrimSpace(in.Department)), in.EmailToAllocations,
+				in.DefaultEngagementCode, in.EngagementCodeSuffix
+			f.types[i].EngagementTypeID, f.types[i].AllocationTypeName = in.EngagementTypeID, in.AllocationTypeName
+			f.types[i].Color, f.types[i].Department, f.types[i].EmailToAllocations = &c, &d, &e
+			f.types[i].DefaultEngagementCode, f.types[i].EngagementCodeSuffix = &ds, &em
+			stored = f.types[i]
+		}
+	}
+	if f.afterUpdate != nil {
+		f.afterUpdate(f.updated)
+	}
+	return stored, nil
 }
 
 // The approvals list carries the stateKey of each row; a decision that sends it back is applied only while the row

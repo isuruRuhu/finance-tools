@@ -942,9 +942,11 @@ func (s *BudgetService) buildSummaryWith(ctx context.Context, y engagemententity
 	}
 
 	today := s.now().UTC()
-	tripByJob := make(map[string]engagemententity.BudgetLedgerTrip, len(ledger.Trips))
-	rateDate := make(map[string]string, len(ledger.Trips))
-	for _, t := range ledger.Trips {
+	// Cancelled and On Hold trips are in the ledger apart: their processed costs are spent, so they are matched
+	// like live trips, but they are never upcoming or awaiting.
+	tripByJob := make(map[string]engagemententity.BudgetLedgerTrip, len(ledger.Trips)+len(ledger.ClosedTrips))
+	rateDate := make(map[string]string, len(ledger.Trips)+len(ledger.ClosedTrips))
+	for _, t := range append(append([]engagemententity.BudgetLedgerTrip{}, ledger.Trips...), ledger.ClosedTrips...) {
 		tripByJob[budgetJobKey(t.JobNumber)] = t
 		rd := t.StartDate
 		if t.RateDate != nil && *t.RateDate != "" {
@@ -1014,7 +1016,7 @@ func (s *BudgetService) buildSummaryWith(ctx context.Context, y engagemententity
 	// Spent is what is processed. Upcoming is what an approved trip is still
 	// expected to cost: the typical cost of its country less what is processed,
 	// never below zero, until the trip is Completed. Cancelled and On Hold trips
-	// are not in the ledger at all. A trip still waiting for approval is not
+	// (ClosedTrips) keep only their processed costs as spent. A trip still waiting for approval is not
 	// upcoming: it is reported as awaiting approval.
 	unassigned, withoutLine := 0.0, 0
 	for _, t := range ledger.Trips {
@@ -1040,6 +1042,22 @@ func (s *BudgetService) buildSummaryWith(ctx context.Context, y engagemententity
 				a.committed += left
 			}
 		}
+	}
+	// A closed trip adds what was processed on it to its line (or to the unassigned spend) and nothing else: it is
+	// not counted as a trip, and nothing of it is upcoming.
+	for _, t := range ledger.ClosedTrips {
+		job := budgetJobKey(t.JobNumber)
+		var a *budgetAcc
+		if t.BudgetLineID != nil {
+			a = acc[*t.BudgetLineID]
+		}
+		if a == nil {
+			unassigned += tripCost[job]
+			continue
+		}
+		a.spent += tripCost[job]
+		a.unconverted += unconvertedJobs[job]
+		a.pairs = append(a.pairs, unconvertedPairs[job]...)
 	}
 	for _, w := range ledger.Awaiting {
 		if w.BudgetLineID == nil || acc[*w.BudgetLineID] == nil {

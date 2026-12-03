@@ -31,7 +31,7 @@ import (
 
 func (f *settingsFake) AllocationTypes(context.Context,
 	engagemententity.AllocationTypeFilter) ([]engagemententity.AllocationType, error) {
-	return f.types, nil
+	return append([]engagemententity.AllocationType(nil), f.types...), nil // a copy, as a decoded response is
 }
 
 // settle hands a record to the allocation flow's budget step as the entity's answer.
@@ -91,6 +91,26 @@ func TestNotify_AnEmailWaitsForItsFigures(t *testing.T) {
 	f.bs.wait()
 	if len(f.budget.sent) != 1 {
 		t.Fatalf("mails = %d after the figures came back, want 1", len(f.budget.sent))
+	}
+}
+
+// The same when the lines cannot be read to find the email's line: no email without figures, retried later.
+func TestNotify_AnEmailWaitsForItsLine(t *testing.T) {
+	f := newFlow(true, true)
+	f.bf.addAlloc(rec("Pending", 1))
+	f.bf.failLines = errors.New("lines down")
+	f.bs.Sweep(context.Background())
+	f.bs.wait()
+	if len(f.budget.sent) != 0 {
+		t.Fatalf("mails = %d while the lines cannot be read, want 0", len(f.budget.sent))
+	}
+	f.bf.failLines = nil
+	f.bs.dropCache()
+	f.bs.Sweep(context.Background())
+	f.bs.wait()
+	if len(f.budget.sent) != 1 || f.budget.sent[0].Content["details_html"] == "" ||
+		!strings.Contains(f.budget.sent[0].Content["details_html"], "Spent So Far") {
+		t.Fatalf("mails = %+v after the lines came back, want one with figures", f.budget.sent)
 	}
 }
 
@@ -228,6 +248,87 @@ func TestSettings_ABudgetAdminWithout25OnlyChangesTheLine(t *testing.T) {
 	in.AllocationTypeName = "Consulting"
 	if _, err := svc.UpdateAllocationType(ctx, notAdmin, 12, in); !isForbidden(err) {
 		t.Errorf("not a budget admin: err = %v", err)
+	}
+}
+
+// Before go-live a webapp with no line field keeps working: anyone with Allocations 25, a super admin of both apps
+// included, creates a type and edits a type that has no line without sending one. From go-live a super admin of
+// both apps must set the line, and a line that is sent before go-live is still checked and saved.
+func TestSettings_TheLineIsRequiredOnlyFromGoLive(t *testing.T) {
+	ctx := context.Background()
+	in := domain.SettingsAllocationTypeInput{EngagementTypeID: 1, AllocationTypeName: "Consulting"}
+	with25 := domain.Perms{Email: "a@wso2.com", Alloc: domain.NewPrivilegeSet([]int{25}),
+		Travel: domain.NewPrivilegeSet(nil)}
+	for _, c := range []struct {
+		name    string
+		goLive  string
+		blocked bool
+	}{{"before go-live", "2099-01-01T00:00:00Z", false}, {"after go-live", "2026-01-01T00:00:00Z", true}} {
+		f := newFlow(true, false)
+		f.bf.goLive = c.goLive
+		if _, ok, _ := f.bs.entityState(ctx, true); !ok { // the state a running backend has read
+			t.Fatalf("%s: the entity's state was not read", c.name)
+		}
+		// Type 77 has no budget line.
+		ent := &settingsFake{types: []engagemententity.AllocationType{{ID: 77, AllocationTypeName: "Consulting",
+			EngagementTypeID: 1}}}
+		svc := &settingsService{entity: ent, refs: noRefs{}, typeLines: f.bs}
+		if _, err := svc.UpdateAllocationType(ctx, budgetAdminPerms(), 77, in); (err != nil) != c.blocked {
+			t.Errorf("%s: super admin edits a type with no line: err = %v, blocked want %v", c.name, err, c.blocked)
+		}
+		if _, err := svc.CreateAllocationType(ctx, budgetAdminPerms(), in); (err != nil) != c.blocked {
+			t.Errorf("%s: super admin creates a type with no line: err = %v, blocked want %v", c.name, err, c.blocked)
+		}
+		if _, err := svc.CreateAllocationType(ctx, with25, in); (err != nil) != c.blocked {
+			t.Errorf("%s: Allocations 25 creates a type with no line: err = %v, blocked want %v", c.name, err, c.blocked)
+		}
+		if _, err := svc.UpdateAllocationType(ctx, with25, 77, in); err != nil {
+			t.Errorf("%s: Allocations 25 edits a type: %v", c.name, err)
+		}
+		withLine := in
+		withLine.BudgetLineCode = sp("NOT_A_LINE")
+		if _, err := svc.CreateAllocationType(ctx, budgetAdminPerms(), withLine); err == nil {
+			t.Errorf("%s: an unknown line was accepted", c.name)
+		}
+	}
+}
+
+// Before go-live a line that is sent is still saved, by a super admin of both apps only: on a create and on an edit.
+func TestSettings_ALineSentBeforeGoLiveIsSavedByASuperAdminOnly(t *testing.T) {
+	ctx := context.Background()
+	with25 := domain.Perms{Email: "a@wso2.com", Alloc: domain.NewPrivilegeSet([]int{25}),
+		Travel: domain.NewPrivilegeSet(nil)}
+	in := domain.SettingsAllocationTypeInput{EngagementTypeID: 1, AllocationTypeName: "Consulting",
+		BudgetLineCode: sp("SALES_APAC")}
+	for _, op := range []string{"create", "edit"} {
+		f := newFlow(true, false)
+		f.bf.goLive = "2099-01-01T00:00:00Z"
+		if _, ok, _ := f.bs.entityState(ctx, true); !ok {
+			t.Fatalf("%s: the entity's state was not read", op)
+		}
+		// Type 77 has no budget line; the fake creates every type as 77.
+		f.bf.types = append(f.bf.types, engagemententity.AllocationType{ID: 77, AllocationTypeName: "Consulting",
+			EngagementTypeID: 1})
+		ent := &settingsFake{types: []engagemententity.AllocationType{{ID: 77, AllocationTypeName: "Consulting",
+			EngagementTypeID: 1}}}
+		svc := &settingsService{entity: ent, refs: noRefs{}, typeLines: f.bs}
+		save := func(p domain.Perms) error {
+			if op == "create" {
+				_, err := svc.CreateAllocationType(ctx, p, in)
+				return err
+			}
+			_, err := svc.UpdateAllocationType(ctx, p, 77, in)
+			return err
+		}
+		if err := save(with25); !isForbidden(err) {
+			t.Errorf("%s by Allocations 25 with a line: err = %v, want forbidden", op, err)
+		}
+		if err := save(budgetAdminPerms()); err != nil {
+			t.Errorf("%s by a super admin with a line: %v", op, err)
+		}
+		if got := f.bs.TypeLineCode(ctx, 77); got != "SALES_APAC" {
+			t.Errorf("%s: the type's line is %q, want SALES_APAC", op, got)
+		}
 	}
 }
 

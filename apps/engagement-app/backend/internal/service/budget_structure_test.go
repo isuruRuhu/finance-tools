@@ -302,6 +302,43 @@ func TestStructure_AFailedLineSaveRestoresTheType(t *testing.T) {
 	}
 }
 
+// The entity stores the type normalised (here the department upper-cased): that is not someone else's edit, so a
+// change whose line cannot be saved is still undone.
+func TestStructure_ANormalisedSaveIsStillRestored(t *testing.T) {
+	f := newFlow(true, false)
+	dep := "ENGINEERING"
+	ent := &settingsFake{types: []engagemententity.AllocationType{{ID: 77, EngagementTypeID: 1, AllocationTypeName: "Consulting",
+		Department: &dep}}}
+	on := &settingsService{entity: ent, refs: noRefs{}, typeLines: f.bs}
+	in := domain.SettingsAllocationTypeInput{EngagementTypeID: 1, AllocationTypeName: "Consulting Plus", Department: "Sales",
+		BudgetLineCode: sp("SALES_EU")}
+	if _, err := on.UpdateAllocationType(context.Background(), budgetAdminPerms(), 77, in); err == nil {
+		t.Fatal("the line save should fail")
+	}
+	if ent.updated != 2 || ent.lastFields.AllocationTypeName != "Consulting" || ent.lastFields.Department != "ENGINEERING" {
+		t.Errorf("updated %d times, last fields %+v: want the type restored", ent.updated, ent.lastFields)
+	}
+}
+
+// A type another request edited after this call's save is not put back over that edit.
+func TestStructure_ARestoreKeepsAConcurrentEdit(t *testing.T) {
+	f := newFlow(true, false)
+	ent := &settingsFake{types: []engagemententity.AllocationType{{ID: 77, EngagementTypeID: 1, AllocationTypeName: "Consulting"}}}
+	ent.afterUpdate = func(n int) {
+		if n == 1 {
+			g := "green"
+			ent.types[0].Color = &g // someone else saves the type between the two writes
+		}
+	}
+	on := &settingsService{entity: ent, refs: noRefs{}, typeLines: f.bs}
+	in := domain.SettingsAllocationTypeInput{EngagementTypeID: 1, AllocationTypeName: "Consulting Plus", BudgetLineCode: sp("SALES_EU")}
+	_, err := on.UpdateAllocationType(context.Background(), budgetAdminPerms(), 77, in)
+	var c *apierror.ConflictError
+	if !errors.As(err, &c) || ent.updated != 1 {
+		t.Errorf("err = %v, updated %d times: want no restore over the other edit", err, ent.updated)
+	}
+}
+
 // When the type cannot be put back either, the admin is told the type was saved without its line.
 func TestStructure_AFailedRestoreSaysTheLineWasNotSaved(t *testing.T) {
 	f := newFlow(true, false)
