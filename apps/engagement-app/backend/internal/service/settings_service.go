@@ -324,9 +324,10 @@ func (s *settingsService) UpdateAllocationType(ctx context.Context, p domain.Per
 			if before == nil {
 				return domain.ReferenceAllocationType{}, errTypeSavedLineNot(ctx, id, err)
 			}
-			// The restore overwrites the whole type, so it runs only while the row still holds what this call wrote:
-			// an edit by someone else in the meantime is kept (the entity cannot make the restore conditional).
-			if !s.typeStillHolds(ctx, id, written) {
+			// The restore overwrites the whole type, so it runs only while the row still holds what this call stored
+			// (t, as the entity normalised it): an edit by someone else in the meantime is kept (the entity cannot
+			// make the restore conditional).
+			if !s.typeStillHolds(ctx, id, t) {
 				slog.WarnContext(ctx, "allocation type not restored after its budget line failed: it changed meanwhile", "type", id)
 				s.refs.Invalidate()
 				return domain.ReferenceAllocationType{}, errTypeSavedLineNot(ctx, id, err)
@@ -347,23 +348,29 @@ func (s *settingsService) UpdateAllocationType(ctx context.Context, p domain.Per
 	return refAllocationType(t), nil
 }
 
-// typeStillHolds reports whether the type's row holds the values just written. It is false when the row cannot be
-// read, so a restore is never made blind.
-func (s *settingsService) typeStillHolds(ctx context.Context, id int, w engagemententity.SettingsAllocationTypeFields) bool {
+// typeStillHolds reports whether the type's row still holds stored, the row the update returned (the values as
+// the entity normalised them, not as they were sent). It is false when the row cannot be read, so a restore is
+// never made blind.
+func (s *settingsService) typeStillHolds(ctx context.Context, id int, stored engagemententity.AllocationType) bool {
 	types, err := s.entity.AllocationTypes(ctx, engagemententity.AllocationTypeFilter{})
 	if err != nil {
 		return false
 	}
 	for _, c := range types {
-		if c.ID != id {
-			continue
+		if c.ID == id {
+			return c.Status != "Deleted" && sameTypeRow(c, stored)
 		}
-		return c.Status != "Deleted" && c.EngagementTypeID == w.EngagementTypeID && c.AllocationTypeName == w.AllocationTypeName &&
-			engagementVal(c.DefaultEngagementCode) == w.DefaultEngagementCode && engagementVal(c.EngagementCodeSuffix) == w.EngagementCodeSuffix &&
-			engagementVal(c.Department) == w.Department && engagementVal(c.EmailToAllocations) == w.EmailToAllocations &&
-			engagementVal(c.Color) == w.Color
 	}
 	return false
+}
+
+// sameTypeRow reports whether two rows of an allocation type hold the same editable fields.
+func sameTypeRow(a, b engagemententity.AllocationType) bool {
+	return a.EngagementTypeID == b.EngagementTypeID && a.AllocationTypeName == b.AllocationTypeName &&
+		engagementVal(a.DefaultEngagementCode) == engagementVal(b.DefaultEngagementCode) &&
+		engagementVal(a.EngagementCodeSuffix) == engagementVal(b.EngagementCodeSuffix) &&
+		engagementVal(a.Department) == engagementVal(b.Department) &&
+		engagementVal(a.EmailToAllocations) == engagementVal(b.EmailToAllocations) && engagementVal(a.Color) == engagementVal(b.Color)
 }
 
 // errTypeSavedLineNot is the error when the type's changes stayed but its budget line was not saved. The cause is

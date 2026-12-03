@@ -293,6 +293,45 @@ func TestSettings_TheLineIsRequiredOnlyFromGoLive(t *testing.T) {
 	}
 }
 
+// Before go-live a line that is sent is still saved, by a super admin of both apps only: on a create and on an edit.
+func TestSettings_ALineSentBeforeGoLiveIsSavedByASuperAdminOnly(t *testing.T) {
+	ctx := context.Background()
+	with25 := domain.Perms{Email: "a@wso2.com", Alloc: domain.NewPrivilegeSet([]int{25}),
+		Travel: domain.NewPrivilegeSet(nil)}
+	in := domain.SettingsAllocationTypeInput{EngagementTypeID: 1, AllocationTypeName: "Consulting",
+		BudgetLineCode: sp("SALES_APAC")}
+	for _, op := range []string{"create", "edit"} {
+		f := newFlow(true, false)
+		f.bf.goLive = "2099-01-01T00:00:00Z"
+		if _, ok, _ := f.bs.entityState(ctx, true); !ok {
+			t.Fatalf("%s: the entity's state was not read", op)
+		}
+		// Type 77 has no budget line; the fake creates every type as 77.
+		f.bf.types = append(f.bf.types, engagemententity.AllocationType{ID: 77, AllocationTypeName: "Consulting",
+			EngagementTypeID: 1})
+		ent := &settingsFake{types: []engagemententity.AllocationType{{ID: 77, AllocationTypeName: "Consulting",
+			EngagementTypeID: 1}}}
+		svc := &settingsService{entity: ent, refs: noRefs{}, typeLines: f.bs}
+		save := func(p domain.Perms) error {
+			if op == "create" {
+				_, err := svc.CreateAllocationType(ctx, p, in)
+				return err
+			}
+			_, err := svc.UpdateAllocationType(ctx, p, 77, in)
+			return err
+		}
+		if err := save(with25); !isForbidden(err) {
+			t.Errorf("%s by Allocations 25 with a line: err = %v, want forbidden", op, err)
+		}
+		if err := save(budgetAdminPerms()); err != nil {
+			t.Errorf("%s by a super admin with a line: %v", op, err)
+		}
+		if got := f.bs.TypeLineCode(ctx, 77); got != "SALES_APAC" {
+			t.Errorf("%s: the type's line is %q, want SALES_APAC", op, got)
+		}
+	}
+}
+
 // GET of the allocation types: Allocations 25, or a budget admin while the budgets are on. A super admin of
 // one app alone never reads the list, and with the budgets off only Allocations 25 does.
 func TestSettings_ReadingTheTypesNeedsTheRightCaller(t *testing.T) {
