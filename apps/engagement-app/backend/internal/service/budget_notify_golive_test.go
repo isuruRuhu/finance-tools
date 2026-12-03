@@ -31,7 +31,7 @@ import (
 
 func (f *settingsFake) AllocationTypes(context.Context,
 	engagemententity.AllocationTypeFilter) ([]engagemententity.AllocationType, error) {
-	return f.types, nil
+	return append([]engagemententity.AllocationType(nil), f.types...), nil // a copy, as a decoded response is
 }
 
 // settle hands a record to the allocation flow's budget step as the entity's answer.
@@ -91,6 +91,26 @@ func TestNotify_AnEmailWaitsForItsFigures(t *testing.T) {
 	f.bs.wait()
 	if len(f.budget.sent) != 1 {
 		t.Fatalf("mails = %d after the figures came back, want 1", len(f.budget.sent))
+	}
+}
+
+// The same when the lines cannot be read to find the email's line: no email without figures, retried later.
+func TestNotify_AnEmailWaitsForItsLine(t *testing.T) {
+	f := newFlow(true, true)
+	f.bf.addAlloc(rec("Pending", 1))
+	f.bf.failLines = errors.New("lines down")
+	f.bs.Sweep(context.Background())
+	f.bs.wait()
+	if len(f.budget.sent) != 0 {
+		t.Fatalf("mails = %d while the lines cannot be read, want 0", len(f.budget.sent))
+	}
+	f.bf.failLines = nil
+	f.bs.dropCache()
+	f.bs.Sweep(context.Background())
+	f.bs.wait()
+	if len(f.budget.sent) != 1 || f.budget.sent[0].Content["details_html"] == "" ||
+		!strings.Contains(f.budget.sent[0].Content["details_html"], "Spent So Far") {
+		t.Fatalf("mails = %+v after the lines came back, want one with figures", f.budget.sent)
 	}
 }
 

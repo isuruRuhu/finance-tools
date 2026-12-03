@@ -369,7 +369,12 @@ func (s *BudgetService) sendMailSync(mctx context.Context, kind string, t email.
 	}
 	if bd == nil && t.Year > 0 && kind != email.BudgetRejected { // a rejection shows no figures and is never held for them
 		country := t.Country
-		if lineID := s.lineIDOf(mctx, t.Year, t.Line); lineID > 0 {
+		lineID, lerr := s.lineIDOf(mctx, t.Year, t.Line)
+		if lerr != nil {
+			slog.WarnContext(mctx, "budget email not sent: its line could not be read", "allocation", t.AllocationID, "err", lerr)
+			return lerr
+		}
+		if lineID > 0 {
 			var berr error
 			if bd, berr = s.breakdown(mctx, t.Year, lineID, &country); berr != nil {
 				// An approval email is not sent without its figures: the failed send is released and the sweep tries
@@ -435,18 +440,19 @@ func (s *BudgetService) sendMailSync(mctx context.Context, kind string, t email.
 	return nil
 }
 
-// lineIDOf finds a line of the year by the name emails carry.
-func (s *BudgetService) lineIDOf(ctx context.Context, year int, name string) int {
+// lineIDOf finds a line of the year by the name emails carry. It is 0 when no line has that name, and an error when
+// the lines cannot be read.
+func (s *BudgetService) lineIDOf(ctx context.Context, year int, name string) (int, error) {
 	lines, err := s.lines(ctx, year)
 	if err != nil {
-		return 0
+		return 0, err
 	}
 	for _, l := range lines {
 		if budgetLineName(l) == name {
-			return l.ID
+			return l.ID, nil
 		}
 	}
-	return 0
+	return 0, nil
 }
 
 // ── Leadership ──────────────────────────────────────────────────────────────

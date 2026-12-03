@@ -2914,7 +2914,7 @@ paths:
         '404': { $ref: '#/components/responses/NotFound' }
         '409': { description: 'The allocation is not waiting for a budget decision (decided already, rejected, withdrawn), it changed after the approver was asked (the row was started again and the owners are asked once more), budgets are not active (switched off, or the tables missing), or the stateKey sent is not the row''s current one ("This allocation changed. Review it again.").' }
         '503':
-          description: 'Nothing changed. With reason "preparing" the figures are not complete yet (exchange rates are still being fetched, or the cost ledger is too large to read in full), and the response carries Retry-After. A dependency failure returns a plain 503 with no reason and no Retry-After, so read reason before using Retry-After. A rejection never depends on the figures and is not refused for this.'
+          description: 'With reason "preparing" the figures are not complete yet (exchange rates are still being fetched, or the cost ledger is too large to read in full): nothing changed, and the response carries Retry-After. A dependency failure returns a plain 503 with no reason and no Retry-After, and the outcome is uncertain (the decision may have been saved before the reply was lost), so reload the approval state before retrying. Read reason before using Retry-After. A rejection never depends on the figures and is not refused for this.'
           headers:
             Retry-After: { schema: { type: integer }, description: Seconds to wait before trying again. }
           content:
@@ -4849,7 +4849,7 @@ components:
         leftUsd: { type: number }
         typicalCostUsd: { type: number, nullable: true }
         overBudget: { type: boolean }
-        overByUsd: { type: number, description: 'How far over the line this trip would go (its typical cost minus leftUsd). 0 when there is no typical cost or the figures are incomplete.' }
+        overByUsd: { type: number, description: 'How far over the line this trip would go (its typical cost minus leftUsd). 0 unless the line is over budget (leftUsd is 0 or less), and 0 when there is no typical cost or the figures are incomplete.' }
         incompleteFigures: { type: boolean, description: 'Some costs of the line could not be converted to USD (no rate exists, retrying cannot help). The figures may be too low, so the line is treated as over budget and note says why.' }
         note: { type: string, nullable: true }
     BudgetLeadership:
