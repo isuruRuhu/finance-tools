@@ -488,18 +488,6 @@ func (a *allocationBudgetRepo) Decide(ctx context.Context, id string,
 				after = conflict("A travel request already exists for this allocation, so this budget request was closed.")
 				return nil
 			}
-			// The line must still be Active and of the allocation's year when the trip is created
-			// (the amounts and the over-budget flag are the backend's, which the entity trusts).
-			yr, err := budgetYearIgnoringFlag(ctx, tx, trip.startDate)
-			if err != nil {
-				return err
-			}
-			if yr == nil {
-				return conflict("No budget year holds the allocation's dates.")
-			}
-			if _, err := lineApproval(ctx, tx, in.BudgetLineID, yr); err != nil {
-				return err
-			}
 			if BudgetsApply() && lock.Fingerprint != "" && tripFingerprint(trip) != lock.Fingerprint {
 				// Not what the approvers were asked about: refuse, and decide afresh so
 				// the row can never be stuck (the owners are asked again). While budgets are off nothing
@@ -518,6 +506,20 @@ func (a *allocationBudgetRepo) Decide(ctx context.Context, id string,
 					refused = fresh
 				}
 				return nil
+			}
+			// The line must still be Active and of the allocation's year when the trip is created
+			// (the amounts and the over-budget flag are the backend's, which the entity trusts). This runs
+			// after the changed-inputs check, so an allocation moved to another year is decided afresh on
+			// that year's line instead of being refused against the old one.
+			yr, err := budgetYearIgnoringFlag(ctx, tx, trip.startDate)
+			if err != nil {
+				return err
+			}
+			if yr == nil {
+				return conflict("No budget year holds the allocation's dates.")
+			}
+			if _, err := lineApproval(ctx, tx, in.BudgetLineID, yr); err != nil {
+				return err
 			}
 		}
 		t, err := audit.Track(ctx, tx, "allocation_budget", "allocation_id", `allocation_id = ?`, id)

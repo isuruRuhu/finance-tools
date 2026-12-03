@@ -62,7 +62,9 @@ func (a *allocationBudgetRepo) rejectAllocation(ctx context.Context, id string, 
 			return err
 		}
 		note := budgetRejectionNote
-		if r := strings.TrimSpace(textnorm.Latin1(derefString(reason))); r != "" {
+		// The note stays on one line (line breaks in the reason become spaces) so budgetRejectionOf, which
+		// reads the comment's last line, recognises it whatever the reason holds.
+		if r := strings.Join(strings.Fields(textnorm.Latin1(derefString(reason))), " "); r != "" {
 			note += ": " + r
 		}
 		newComment := appendComment(comment.String, note, allocationCommentMax)

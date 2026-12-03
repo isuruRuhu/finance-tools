@@ -182,7 +182,7 @@ func TestAllocationBudgetDecide_ChangedAllocationIsRefusedAndDecidedAfresh(t *te
 		status := map[string]string{"OWNER": "Pending", "LEADERSHIP": "PendingLeadership"}[stage]
 		a, m := newAllocationBudgetRepo(t)
 		decideTx(m, status, "stale", "Confirmed")
-		expectApprovalChecks(m)
+		expectLive(m, 0) // a changed allocation is decided afresh before the old line is checked
 		expectBudgetYear(m, 2027)
 		expectLive(m, 0)
 		expectLine(m, true, true)
@@ -195,6 +195,28 @@ func TestAllocationBudgetDecide_ChangedAllocationIsRefusedAndDecidedAfresh(t *te
 		if err != nil || out.Refused == "" || !out.Created || out.Record.Status != "Pending" {
 			t.Errorf("%s: out = %+v err = %v", stage, out, err)
 		}
+	}
+}
+
+// An allocation moved into another budget year is decided afresh on that year's line: the old line's year is
+// never checked against the new dates, so the request cannot stay stuck on a line of the wrong year.
+func TestAllocationBudgetDecide_AnAllocationMovedToAnotherYearIsDecidedAfreshOnItsLine(t *testing.T) {
+	withAllocationBudget(t, true)
+	withBudgetsEnabled(t, true)
+	a, m := newAllocationBudgetRepo(t)
+	decideTx(m, "Pending", "stale", "Confirmed")
+	expectLive(m, 0)
+	expectBudgetYear(m, 2028) // the new dates; the row is still on its 2027 line
+	expectLive(m, 0)
+	expectLine(m, true, true)
+	m.travel.ExpectExec(re("UPDATE allocation_budget SET status = ?, state_seq = state_seq + 1, budget_line_id = ?, traveller_email = ?")).WillReturnResult(sqlmock.NewResult(0, 1))
+	m.travel.ExpectQuery(re("FROM allocation_budget WHERE allocation_id = ?")).
+		WillReturnRows(sqlmock.NewRows(allocationBudgetTestCols).AddRow(abRow("Pending", nil)...))
+	m.travel.ExpectCommit()
+	out, err := a.Decide(ctx(), "A0000000001", domain.AllocationBudgetDecisionRequest{Stage: "OWNER", Decision: "Approved",
+		BudgetLineID: 7, DecidedBy: "o@example.com"})
+	if err != nil || out.Refused == "" || !out.Created || out.Record.Status != "Pending" {
+		t.Fatalf("out = %+v err = %v", out, err)
 	}
 }
 
@@ -305,7 +327,7 @@ func TestAllocationBudgetDecide_ARefusedDecisionReportsTheTripTheFreshEnsureCrea
 	withBudgetsEnabled(t, true)
 	a, m := newAllocationBudgetRepo(t)
 	decideTx(m, "Pending", "stale", "Confirmed")
-	expectApprovalChecks(m)
+	expectLive(m, 0)
 	expectBudgetYear(m, 2027)
 	expectLive(m, 0)
 	expectLine(m, true, false) // the line needs no approval any more
@@ -447,6 +469,33 @@ func TestAllocationBudgetDecide_ARejectionRejectsTheAllocation(t *testing.T) {
 			t.Errorf("%s: out = %+v err = %v", name, out, err)
 		}
 		m.verify(t)
+	}
+}
+
+// A reason written over several lines keeps the budget note on one line, so reconcile can still recognise the
+// rejection (and its reason) if the budget row's commit fails after the allocation's.
+func TestAllocationBudgetDecide_AMultiLineReasonKeepsTheNoteOnOneLine(t *testing.T) {
+	withAllocationBudget(t, true)
+	why := "Not this quarter.\r\nTry again in Q3."
+	want := "Needs a visa\nTravel budget not approved: Not this quarter. Try again in Q3."
+	a, m := newAllocationBudgetRepo(t)
+	expectAB(m, "Pending", nil)
+	m.travel.ExpectBegin()
+	expectLockedRow(m, abRow("Pending", nil))
+	m.travel.ExpectExec(re("rejected_stage = ?, decision_reason = ? WHERE allocation_id = ? AND status = ? AND budget_line_id = ?")).
+		WillReturnResult(sqlmock.NewResult(0, 1))
+	expectRejectAllocation(m, "Confirmed", "Active", "Needs a visa", want, "d@example.com")
+	expectAB(m, "Rejected", nil)
+	m.travel.ExpectCommit()
+	if _, err := a.Decide(ctx(), "A0000000001", domain.AllocationBudgetDecisionRequest{Stage: "OWNER", Decision: "Rejected",
+		BudgetLineID: 7, DecidedBy: "d@example.com", Reason: &why}); err != nil {
+		t.Fatal(err)
+	}
+	m.verify(t)
+	clearance := domain.AllocationClearanceRejectedOther
+	stage, reason, ok := budgetRejectionOf(&domain.AllocationRecord{ClearanceStatus: &clearance, Comment: &want}, domain.AllocationBudgetPending)
+	if !ok || stage != domain.BudgetStageOwner || reason == nil || *reason != "Not this quarter. Try again in Q3." {
+		t.Fatalf("budgetRejectionOf = %q %v %v", stage, reason, ok)
 	}
 }
 
