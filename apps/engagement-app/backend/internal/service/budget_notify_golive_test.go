@@ -251,6 +251,48 @@ func TestSettings_ABudgetAdminWithout25OnlyChangesTheLine(t *testing.T) {
 	}
 }
 
+// Before go-live a webapp with no line field keeps working: anyone with Allocations 25, a super admin of both apps
+// included, creates a type and edits a type that has no line without sending one. From go-live a super admin of
+// both apps must set the line, and a line that is sent before go-live is still checked and saved.
+func TestSettings_TheLineIsRequiredOnlyFromGoLive(t *testing.T) {
+	ctx := context.Background()
+	in := domain.SettingsAllocationTypeInput{EngagementTypeID: 1, AllocationTypeName: "Consulting"}
+	with25 := domain.Perms{Email: "a@wso2.com", Alloc: domain.NewPrivilegeSet([]int{25}),
+		Travel: domain.NewPrivilegeSet(nil)}
+	for _, c := range []struct {
+		name    string
+		goLive  string
+		blocked bool
+	}{{"before go-live", "2099-01-01T00:00:00Z", false}, {"after go-live", "2026-01-01T00:00:00Z", true}} {
+		f := newFlow(true, false)
+		f.bf.goLive = c.goLive
+		if _, ok, _ := f.bs.entityState(ctx, true); !ok { // the state a running backend has read
+			t.Fatalf("%s: the entity's state was not read", c.name)
+		}
+		// Type 77 has no budget line.
+		ent := &settingsFake{types: []engagemententity.AllocationType{{ID: 77, AllocationTypeName: "Consulting",
+			EngagementTypeID: 1}}}
+		svc := &settingsService{entity: ent, refs: noRefs{}, typeLines: f.bs}
+		if _, err := svc.UpdateAllocationType(ctx, budgetAdminPerms(), 77, in); (err != nil) != c.blocked {
+			t.Errorf("%s: super admin edits a type with no line: err = %v, blocked want %v", c.name, err, c.blocked)
+		}
+		if _, err := svc.CreateAllocationType(ctx, budgetAdminPerms(), in); (err != nil) != c.blocked {
+			t.Errorf("%s: super admin creates a type with no line: err = %v, blocked want %v", c.name, err, c.blocked)
+		}
+		if _, err := svc.CreateAllocationType(ctx, with25, in); (err != nil) != c.blocked {
+			t.Errorf("%s: Allocations 25 creates a type with no line: err = %v, blocked want %v", c.name, err, c.blocked)
+		}
+		if _, err := svc.UpdateAllocationType(ctx, with25, 77, in); err != nil {
+			t.Errorf("%s: Allocations 25 edits a type: %v", c.name, err)
+		}
+		withLine := in
+		withLine.BudgetLineCode = sp("NOT_A_LINE")
+		if _, err := svc.CreateAllocationType(ctx, budgetAdminPerms(), withLine); err == nil {
+			t.Errorf("%s: an unknown line was accepted", c.name)
+		}
+	}
+}
+
 // GET of the allocation types: Allocations 25, or a budget admin while the budgets are on. A super admin of
 // one app alone never reads the list, and with the budgets off only Allocations 25 does.
 func TestSettings_ReadingTheTypesNeedsTheRightCaller(t *testing.T) {

@@ -56,8 +56,11 @@ type TypeLineRules interface {
 	TypeLineCode(ctx context.Context, allocationTypeID int) string
 	// SaveTypeLine maps the type to the line (a super admin of both apps only).
 	SaveTypeLine(ctx context.Context, p domain.Perms, allocationTypeID int, code string) error
-	// LinesRequired says whether a type must have a line now: only while the entity is applying budgets (the
+	// LinesAccepted says whether a save handles a line at all: only while the entity is applying budgets (the
 	// condition that puts the budgets object in /user-info), so a screen that shows no line field never gets a 400.
+	LinesAccepted(ctx context.Context) bool
+	// LinesRequired says whether a type must have a line now: from the entity's go-live instant only, so before
+	// it a webapp without the line field can still create and edit types.
 	LinesRequired(ctx context.Context) bool
 }
 
@@ -221,9 +224,12 @@ func (s *settingsService) CreateAllocationType(ctx context.Context, p domain.Per
 		return domain.ReferenceAllocationType{}, engagementForbidden() // a budget admin without 25 only sets lines
 	}
 	code := lineCode(in)
-	useLine := s.typeLines != nil && s.typeLines.LinesRequired(ctx) // else the line is ignored: the screen shows no line field
+	useLine := s.typeLines != nil && s.typeLines.LinesAccepted(ctx) // else the line is ignored: the screen shows no line field
+	if useLine && code == "" && !s.typeLines.LinesRequired(ctx) {
+		useLine = false // before go-live a type may be created without a line, and the line set later
+	}
 	if useLine {
-		// A new allocation type must have its budget line. Everything is checked before the
+		// From go-live a new allocation type must have its budget line. Everything is checked before the
 		// type is saved, so a type without a line is not left behind by a refusal.
 		if !budgetAdmin(p) {
 			return domain.ReferenceAllocationType{}, engagementForbidden()
@@ -274,13 +280,13 @@ func (s *settingsService) UpdateAllocationType(ctx context.Context, p domain.Per
 		}
 	}
 	code, change := lineCode(in), false
-	if s.typeLines != nil && s.typeLines.LinesRequired(ctx) {
+	if s.typeLines != nil && s.typeLines.LinesAccepted(ctx) {
 		current := s.typeLines.TypeLineCode(ctx, id)
 		switch {
 		case code == "":
-			// Editing other fields. Only a caller who can set a line is told to set one, and only
-			// for a type that has none: nobody else is refused for what they cannot do.
-			if current == "" && budgetAdmin(p) {
+			// Editing other fields. From go-live only a caller who can set a line is told to set one, and only
+			// for a type that has none: nobody else is refused for what they cannot do. Before go-live nobody is.
+			if current == "" && budgetAdmin(p) && s.typeLines.LinesRequired(ctx) {
 				return domain.ReferenceAllocationType{}, budgetBad(settingsTypeLineRequired)
 			}
 		case code == current:

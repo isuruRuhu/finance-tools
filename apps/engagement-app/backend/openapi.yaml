@@ -3401,7 +3401,7 @@ components:
         department: { type: string, maxLength: 90 }
         emailToAllocations: { type: string, enum: ['Yes', 'No'] }
         color: { type: string, example: '#00aabb' }
-        budgetLineCode: { type: string, nullable: true, description: 'The travel budget line (a code from GET /budgets/lines). Only while BUDGETS_ENABLED: required on create, and on edit for a type that has no line yet (400 "Choose the travel budget line of the allocation type."), saved as the type''s line (a super admin of both apps only, else 403). Ignored while it is off.' }
+        budgetLineCode: { type: string, nullable: true, description: 'The travel budget line (a code from GET /budgets/lines). Only while BUDGETS_ENABLED: saved as the type''s line when sent (a super admin of both apps only, else 403). From the go-live instant it is required on create, and on edit for a type that has no line yet (400 "Choose the travel budget line of the allocation type."); before it a save without a line is accepted. Ignored while it is off.' }
     TravelAgency:
       type: object
       required: [name]
