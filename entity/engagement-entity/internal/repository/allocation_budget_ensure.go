@@ -500,9 +500,11 @@ func (a *allocationBudgetRepo) Decide(ctx context.Context, id string,
 			if _, err := lineApproval(ctx, tx, in.BudgetLineID, yr); err != nil {
 				return err
 			}
-			if lock.Fingerprint != "" && tripFingerprint(trip) != lock.Fingerprint {
+			if BudgetsApply() && lock.Fingerprint != "" && tripFingerprint(trip) != lock.Fingerprint {
 				// Not what the approvers were asked about: refuse, and decide afresh so
-				// the row can never be stuck (the owners are asked again).
+				// the row can never be stuck (the owners are asked again). While budgets are off nothing
+				// can be decided afresh (ensure is a no-op), so the decision applies to the allocation as
+				// it is now and the snapshot below follows it: the row closes normally.
 				year, err := governedYear(ctx, tx, trip)
 				if err != nil {
 					return err
@@ -563,7 +565,10 @@ func (a *allocationBudgetRepo) Decide(ctx context.Context, id string,
 		}
 		if next == domain.AllocationBudgetRejected {
 			// The allocation stops looking booked, in its own database and before the rejection commits: if this
-			// fails the rejection is not recorded and the approver tries again, so the two cannot disagree for good.
+			// fails the rejection is not recorded and the approver tries again. If the travelapp commit fails
+			// AFTER this committed, the allocation is Rejected - Other while the row is still waiting: reconcile
+			// phase (b) then finishes the rejection (the row becomes Rejected) when the allocation carries the
+			// note rejectAllocation writes, and withdraws the row otherwise.
 			if err := a.rejectAllocation(ctx, id, in.Reason, in.DecidedBy); err != nil {
 				return err
 			}

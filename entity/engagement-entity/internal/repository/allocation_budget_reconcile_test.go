@@ -338,3 +338,49 @@ func TestReconcile_LooksAtYearsWithoutLinesUpToTheRolloverLimit(t *testing.T) {
 	}
 	m.verify(t)
 }
+
+// expectOrphanOfRejectedAllocation expects the locked re-check of a waiting row whose allocation is Rejected - Other
+// with the given comment, and then the closing statement containing closing.
+func expectOrphanOfRejectedAllocation(m allocationMocks, status, comment, closing string) {
+	m.travel.ExpectBegin()
+	expectLockedRow(m, abRow(status, nil))
+	row := engagementAllocationRow("Rejected - Other", "Yes")
+	row[11] = comment
+	m.alloc.ExpectQuery(re("WHERE a.id = ?")).WithArgs(sqlmock.AnyArg()).
+		WillReturnRows(sqlmock.NewRows(allocationCols).AddRow(row...))
+	m.travel.ExpectExec(re(closing)).WillReturnResult(sqlmock.NewResult(0, 1))
+	m.travel.ExpectCommit()
+}
+
+func reconcileOrphan(t *testing.T, status, comment, closing string) {
+	t.Helper()
+	withAllocationBudget(t, true)
+	withBudgetsEnabled(t, true)
+	a, m := newAllocationBudgetRepo(t)
+	m.travel.ExpectQuery(re("FROM budget_line GROUP BY budget_year")).WillReturnRows(sqlmock.NewRows([]string{"s", "e"}))
+	orphanPage(m, [][]driver.Value{{"G1", status, ""}})
+	expectOrphanOfRejectedAllocation(m, status, comment, closing)
+	noOpenNoLine(m)
+	out, err := a.Reconcile(ctx(), domain.BudgetReconcileRequest{UpdatedBy: "budget-sweep"})
+	if err != nil || out.Withdrawn != 1 || out.Failed != 0 {
+		t.Fatalf("out = %+v err = %v", out, err)
+	}
+	m.verify(t)
+}
+
+// A budget rejection that committed on the allocation but not on the row (the note rejectAllocation writes is the
+// last line of the comment) is finished: the row becomes Rejected at the stage it was waiting at.
+func TestReconcile_ABudgetRejectionThatDidNotLandIsFinishedAsRejected(t *testing.T) {
+	reconcileOrphan(t, "Pending", "note\nTravel budget not approved: too costly",
+		"UPDATE allocation_budget SET status = ?, state_seq = state_seq + 1, rejected_stage = ?, decision_reason = ?")
+	reconcileOrphan(t, "PendingLeadership", "Travel budget not approved",
+		"UPDATE allocation_budget SET status = ?, state_seq = state_seq + 1, rejected_stage = ?, decision_reason = ?")
+}
+
+// An allocation rejected for any other reason while its row was waiting is not a budget rejection: its row is
+// withdrawn, also when the comment only mentions the note earlier or has none.
+func TestReconcile_AnOrdinaryRejectedOtherAllocationStillWithdrawsItsRow(t *testing.T) {
+	for _, comment := range []string{"client cancelled", "Travel budget not approved\nclient asked to cancel", ""} {
+		reconcileOrphan(t, "Pending", comment, "UPDATE allocation_budget SET status = ?, state_seq = state_seq + 1, updated_by = ?")
+	}
+}

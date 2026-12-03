@@ -32,6 +32,10 @@ import (
 // allocationCommentMax is the length of the allocation's comment (255, as the API accepts).
 const allocationCommentMax = 255
 
+// budgetRejectionNote starts the line rejectAllocation appends to the comment. Reconcile reads it back to tell a
+// budget rejection that never reached the budget row from an allocation rejected for any other reason.
+const budgetRejectionNote = "Travel budget not approved"
+
 // rejectAllocation turns an allocation whose travel budget was not approved into Rejected - Other (saved Inactive,
 // as every rejected status is), so it stops holding the person's calendar. It only moves an Active allocation that is
 // still Confirmed or Confirmed - Visa Pending, the statuses that wait for this budget: one that was cancelled or
@@ -57,7 +61,7 @@ func (a *allocationBudgetRepo) rejectAllocation(ctx context.Context, id string, 
 		if err != nil {
 			return err
 		}
-		note := "Travel budget not approved"
+		note := budgetRejectionNote
 		if r := strings.TrimSpace(textnorm.Latin1(derefString(reason))); r != "" {
 			note += ": " + r
 		}
@@ -99,4 +103,55 @@ func derefString(s *string) string {
 		return ""
 	}
 	return *s
+}
+
+// budgetRejectionOf says whether pre is an allocation that rejectAllocation turned to Rejected - Other for a
+// budget row waiting at status, and with what stage and reason. It is the cautious reading: the allocation must be
+// Rejected - Other and the LAST line of its comment must start with the budget note. An allocation rejected for
+// another reason, or whose note was cut away for want of room, does not match and its row is withdrawn instead.
+func budgetRejectionOf(pre *domain.AllocationRecord, status string) (stage string, reason *string, ok bool) {
+	switch status {
+	case domain.AllocationBudgetPending:
+		stage = domain.BudgetStageOwner
+	case domain.AllocationBudgetPendingLeadership:
+		stage = domain.BudgetStageLeadership
+	default:
+		return "", nil, false
+	}
+	if pre == nil || pre.ClearanceStatus == nil || *pre.ClearanceStatus != domain.AllocationClearanceRejectedOther || pre.Comment == nil {
+		return "", nil, false
+	}
+	lines := strings.Split(strings.TrimRight(*pre.Comment, " \t\r\n"), "\n")
+	last := strings.TrimSpace(lines[len(lines)-1])
+	if !strings.HasPrefix(last, budgetRejectionNote) {
+		return "", nil, false
+	}
+	if r := strings.TrimSpace(strings.TrimPrefix(strings.TrimPrefix(last, budgetRejectionNote), ":")); r != "" {
+		reason = &r
+	}
+	return stage, reason, true
+}
+
+// finishRejectionTx marks the waiting row Rejected, as the decision that did not land on this side would have.
+// Who decided is not known, so the decider columns stay empty.
+func finishRejectionTx(ctx context.Context, tx *sql.Tx, id, actor, status, stage string, reason *string) (bool, error) {
+	t, err := audit.Track(ctx, tx, "allocation_budget", "allocation_id", `allocation_id = ? AND status = ?`, id, status)
+	if err != nil {
+		return false, err
+	}
+	res, err := tx.ExecContext(ctx, `UPDATE allocation_budget SET status = ?, state_seq = state_seq + 1, rejected_stage = ?, decision_reason = ?,
+		updated_by = ?, updated_at = NOW() WHERE allocation_id = ? AND status = ?`,
+		domain.AllocationBudgetRejected, stage, budgetNullable(reason), nullableActor(actor), id, status)
+	if err != nil {
+		return false, fmt.Errorf("allocationBudget.finishRejection: %w", err)
+	}
+	n, err := res.RowsAffected()
+	if err != nil {
+		return false, fmt.Errorf("allocationBudget.finishRejection rows: %w", err)
+	}
+	if n == 0 {
+		return false, nil
+	}
+	return true, t.Record(ctx, tx, audit.Event{Action: audit.StatusChange, EntityType: "allocation_budget", ParentType: "allocation",
+		ParentID: id, Actor: actor, Metadata: map[string]any{"stage": stage, "decision": domain.BudgetApprovalRejected, "automatic": "reconcile"}})
 }

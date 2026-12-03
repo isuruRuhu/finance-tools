@@ -487,3 +487,27 @@ func TestAppendComment(t *testing.T) {
 		}
 	}
 }
+
+// While budgets are off nothing can be decided afresh, so an approval of an edited request applies to the
+// allocation as it is now (no "changed" refusal) and the row closes normally. With budgets on the same edit is
+// refused: see ChangedAllocationIsRefusedAndDecidedAfresh.
+func TestAllocationBudgetDecide_BudgetsOffAnEditedRequestIsApprovedOnTheCurrentInputs(t *testing.T) {
+	withAllocationBudget(t, true)
+	withBudgetsEnabled(t, false)
+	a, m := newAllocationBudgetRepo(t)
+	decideTx(m, "Pending", "stale", "Confirmed")
+	expectApprovalChecks(m)
+	m.travel.ExpectExec(re("UPDATE allocation_budget SET status = ?, state_seq = state_seq + 1, over_budget = ?, breakdown_json = ?, updated_by = ?, updated_at = NOW(), traveller_email = ?")).
+		WithArgs(append(append([]driver.Value{"Approved", false, nil, "o@example.com"}, dv(snapshotArgs(testTrip()))...),
+			"o@example.com", "A0000000001", "Pending", 7)...).
+		WillReturnResult(sqlmock.NewResult(0, 1))
+	expectTripInsert(m, "o@example.com")
+	expectAB(m, "Approved", "TRV-2027-02-0001")
+	m.travel.ExpectCommit()
+	out, err := a.Decide(ctx(), "A0000000001", domain.AllocationBudgetDecisionRequest{Stage: "OWNER", Decision: "Approved",
+		BudgetLineID: 7, DecidedBy: "o@example.com"})
+	if err != nil || out.Refused != "" || !out.TripCreated || out.Record.Status != "Approved" {
+		t.Fatalf("out = %+v, err = %v", out, err)
+	}
+	m.verify(t)
+}

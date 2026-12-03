@@ -480,7 +480,8 @@ func (p *reconcilePass) orphans(ctx context.Context) error {
 	return nil
 }
 
-// withdrawOrphan closes the OPEN row of an allocation, under the row lock and only
+// withdrawOrphan closes the OPEN row of an allocation (Withdrawn, or Rejected when the allocation shows a budget
+// rejection that never reached the row), under the row lock and only
 // if the committed allocation still does not qualify. It reports whether this
 // call closed the row (false: someone else did, or the allocation qualifies).
 func (a *allocationBudgetRepo) withdrawOrphan(ctx context.Context, id, actor string) (bool, error) {
@@ -490,7 +491,14 @@ func (a *allocationBudgetRepo) withdrawOrphan(ctx context.Context, id, actor str
 		if err != nil || row == nil || !slices.Contains(allocationBudgetOpenStates, row.Status) {
 			return err
 		}
-		if _, qualifies, err := a.r.allocationTrip(ctx, id); err != nil || qualifies {
+		pre, err := a.r.Get(ctx, id)
+		if err != nil || allocationQualifiesRecord(pre) {
+			return err
+		}
+		// A budget rejection whose allocation side committed but whose row did not: finish it as Rejected,
+		// so the allocation and the row agree. Anything else that no longer qualifies is withdrawn.
+		if stage, reason, ok := budgetRejectionOf(pre, row.Status); ok {
+			closed, err = finishRejectionTx(ctx, tx, id, actor, row.Status, stage, reason)
 			return err
 		}
 		closed, err = withdrawStatusesTx(ctx, tx, id, actor, allocationBudgetOpenStates)
