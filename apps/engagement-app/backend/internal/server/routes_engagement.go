@@ -41,10 +41,15 @@ func registerEngagementRoutes(a *area) {
 		slog.Error("engagement routes not registered: the Engagement Entity client lacks EngagementAPI")
 		return
 	}
-	refs := service.NewReferenceService(entity, a.Sales, a.HR)
-	engagements := service.NewEngagementService(entity, refs, a.Sales, a.HR, a.Email, a.Recipients, a.Now)
+	var refOpts []service.ReferenceOption
+	if a.budgets != nil {
+		refOpts = append(refOpts, service.WithReferenceTypeLines(a.budgets.TypeLines))
+	}
+	refs := service.NewReferenceService(entity, a.Sales, a.HR, refOpts...)
+	engagements := service.NewEngagementService(entity, refs, a.Sales, a.HR, a.Email, a.Recipients, a.Now,
+		service.WithEngagementBudgets(budgetHooks(a.budgets)))
 	a.engagements = engagements
-	settings := service.NewSettingsServiceWithRoleHook(entity, refs, a.Access.InvalidateRoles)
+	settings := service.NewSettingsServiceWithBudgets(entity, refs, a.Access.InvalidateRoles, typeLineRules(a.budgets))
 
 	refH := handler.NewReferenceHandler(refs)
 	engH := handler.NewEngagementHandler(engagements)
@@ -87,8 +92,15 @@ func registerEngagementRoutes(a *area) {
 	roleGate := domain.Gate{domain.AppAllocations: {23}, domain.AppTravel: {29}}
 	a.handle("GET /role-settings/{app}", roleGate, setH.RoleSettings)
 	a.handle("PUT /role-settings/{app}/roles/{roleId}/privileges", roleGate, setH.UpdateRolePrivileges)
-	a.handle("GET /settings/allocation-types", alloc(25), setH.AllocationTypes)
-	a.handleIdem("POST /settings/allocation-types", alloc(25), setH.CreateAllocationType)
-	a.handle("PUT /settings/allocation-types/{allocationTypeId}", alloc(25), setH.UpdateAllocationType)
+	// A budget admin (super admin of both apps: Allocations 23 / Travel 29) may reach the allocation
+	// types without Allocations 25, to set a type's budget line; the service lets them change nothing else.
+	// With the budgets off the gate is exactly the upstream one (Allocations 25).
+	typeGate := alloc(25)
+	if a.budgets != nil {
+		typeGate = domain.Gate{domain.AppAllocations: {25, 23}, domain.AppTravel: {29}}
+	}
+	a.handle("GET /settings/allocation-types", typeGate, setH.AllocationTypes)
+	a.handleIdem("POST /settings/allocation-types", typeGate, setH.CreateAllocationType)
+	a.handle("PUT /settings/allocation-types/{allocationTypeId}", typeGate, setH.UpdateAllocationType)
 	a.handle("DELETE /settings/allocation-types/{allocationTypeId}", alloc(25), setH.DeleteAllocationType)
 }

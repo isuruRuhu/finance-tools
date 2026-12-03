@@ -53,6 +53,8 @@ type Deps struct {
 	// Travel holds the legacy visa sentinel ids. Zero values fall back to
 	// the production ids.
 	Travel config.TravelConfig
+	// Budgets is the FY27 Travel Budgets feature (on by default).
+	Budgets config.BudgetConfig
 	// CORSAllowedOrigins are the webapp origins allowed from a browser.
 	CORSAllowedOrigins []string
 	// ReportMaxConcurrent caps unpaged report downloads per pod; 0 means 2.
@@ -60,7 +62,8 @@ type Deps struct {
 	// DashboardCacheTTL is how long this pod keeps the shared dashboard data;
 	// 0 keeps nothing (main sets it from DASHBOARD_CACHE_TTL).
 	DashboardCacheTTL time.Duration
-	// Background, when set, prepares and refreshes the Travel Costs figures.
+	// Background, when set, is the process lifetime: it prepares and refreshes the Travel Costs figures and
+	// runs the budget sweep until it ends.
 	Background context.Context
 	// AccessRequestEmail is shown to people with no Finance-side access;
 	// empty means none.
@@ -80,6 +83,10 @@ type area struct {
 	Converter service.FinanceCurrencyConverter
 	// Reports is the per-pod cap on unpaged report downloads.
 	Reports func(http.Handler) http.Handler
+	// Rates is the NetSuite rate cache the dashboard and the budgets share.
+	Rates *service.RateCache
+	// budgets is the Travel Budgets service, nil when the feature is off.
+	budgets *service.BudgetService
 	// Travel, Finance, Engagements and Allocations are the list services each
 	// area builds, kept for global search (nil when the area is not registered).
 	travel      service.TravelService
@@ -101,6 +108,9 @@ func (a *area) handle(pattern string, gate domain.Gate, h http.HandlerFunc) {
 func (a *area) handleIdem(pattern string, gate domain.Gate, h http.HandlerFunc) {
 	a.mux.Handle(pattern, middleware.Require(a.Access, gate)(a.Idem.Wrap(h)))
 }
+
+// budgetSweepEvery is how often each pod runs the budget sweep (repairs, continuations, unsent emails).
+const budgetSweepEvery = 10 * time.Minute
 
 // NewRouter wires every route behind Auth (except /health) and the shared
 // middleware chain.
@@ -140,12 +150,25 @@ func NewRouter(d Deps) http.Handler {
 
 	a := &area{Deps: d, Access: accessSvc, Idem: middleware.NewIdempotency(), Campaigns: service.NewCampaignNames(d.Sales),
 		Reports: middleware.Limit(d.ReportMaxConcurrent), Converter: financeCurrency(d.Currency), mux: api}
+	a.Rates = service.NewRateCache(a.Converter, d.Now)
+	a.budgets = newBudgets(a)
+	if a.budgets != nil {
+		userInfoH.BudgetOwner = a.budgets.IsOwnerFromMemory
+		userInfoH.BudgetLeadership = a.budgets.IsLeaderFromMemory
+		userInfoH.Budgets = a.budgets.UserInfoBudgets
+	}
 	registerEngagementRoutes(a)
 	registerAllocationRoutes(a)
 	registerTravelRoutes(a)
 	registerFinanceRoutes(a)
 	registerDashboardRoutes(a)
 	registerSearchRoutes(a)
+	registerBudgetRoutes(a)
+	if a.budgets != nil && d.Background != nil {
+		// After every area is wired: a continuation that creates a trip sends the
+		// allocation email through the hook the allocation service registered.
+		a.budgets.RunSweep(d.Background, budgetSweepEvery)
+	}
 
 	// ── Root ─────────────────────────────────────────────────────────────────
 	root := http.NewServeMux()

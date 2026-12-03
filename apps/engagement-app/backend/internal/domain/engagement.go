@@ -152,20 +152,23 @@ type EngagementAllocationActions struct {
 // EngagementAllocation is an allocation on the engagement page. In the
 // consultants scope only the consultant and dates are set.
 type EngagementAllocation struct {
-	ID              string                       `json:"id,omitempty"`
-	EngagementID    string                       `json:"engagementId,omitempty"`
-	Consultant      Person                       `json:"consultant"`
-	Partner         *string                      `json:"partner,omitempty"`
-	StartDate       string                       `json:"startDate"`
-	EndDate         string                       `json:"endDate"`
-	Hourly          *EngagementHourly            `json:"hourly,omitempty"`
-	TravelRequired  *bool                        `json:"travelRequired,omitempty"`
-	ClearanceStatus *string                      `json:"clearanceStatus,omitempty"`
-	Comment         *string                      `json:"comment,omitempty"`
-	AddedBy         *string                      `json:"addedBy,omitempty"`
-	AddedOn         *string                      `json:"addedOn,omitempty"`
-	TravelRequest   *EngagementTravelLink        `json:"travelRequest,omitempty"`
-	Actions         *EngagementAllocationActions `json:"actions,omitempty"`
+	ID              string                `json:"id,omitempty"`
+	EngagementID    string                `json:"engagementId,omitempty"`
+	Consultant      Person                `json:"consultant"`
+	Partner         *string               `json:"partner,omitempty"`
+	StartDate       string                `json:"startDate"`
+	EndDate         string                `json:"endDate"`
+	Hourly          *EngagementHourly     `json:"hourly,omitempty"`
+	TravelRequired  *bool                 `json:"travelRequired,omitempty"`
+	ClearanceStatus *string               `json:"clearanceStatus,omitempty"`
+	Comment         *string               `json:"comment,omitempty"`
+	AddedBy         *string               `json:"addedBy,omitempty"`
+	AddedOn         *string               `json:"addedOn,omitempty"`
+	TravelRequest   *EngagementTravelLink `json:"travelRequest,omitempty"`
+	// Budget is the budget state while the allocation waits for its budget (or has no line, or was rejected),
+	// the same view as on GET /allocations. Left out when travel budgets are off or there is no decision.
+	Budget  *AllocationRowBudget         `json:"budget,omitempty"`
+	Actions *EngagementAllocationActions `json:"actions,omitempty"`
 }
 
 // EngagementCascadePreview is what cancelling the engagement would change.
@@ -196,6 +199,9 @@ type EngagementDetail struct {
 	Allocations           []EngagementAllocation    `json:"allocations"`
 	CascadePreview        *EngagementCascadePreview `json:"cascadePreview,omitempty"`
 	TentativeDates        bool                      `json:"tentativeDates"`
+	// BudgetLine is the line of the engagement's allocation type (null when none). It is left out entirely while
+	// travel budgets are off.
+	BudgetLine Optional[EngagementBudgetLine] `json:"budgetLine,omitzero"`
 }
 
 // EngagementCreate is the body of POST /engagements.

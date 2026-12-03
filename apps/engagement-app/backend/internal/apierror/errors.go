@@ -49,8 +49,9 @@ type PreparingError struct{ Msg string }
 
 func (e *PreparingError) Error() string { return e.Msg }
 
-// ConflictError signals a concurrent modification prevented the operation (HTTP 409).
-type ConflictError struct{ Msg string }
+// ConflictError signals a concurrent modification prevented the operation (HTTP 409). Reason, when set, is the
+// stable machine-readable `reason` of the body.
+type ConflictError struct{ Msg, Reason string }
 
 func (e *ConflictError) Error() string { return e.Msg }
 
@@ -59,6 +60,16 @@ func WriteJSON(w http.ResponseWriter, status int, msg string) {
 	w.Header().Set("Content-Type", "application/json")
 	w.WriteHeader(status)
 	_ = json.NewEncoder(w).Encode(ErrorResponse{Code: status, Message: msg})
+}
+
+// WriteReason writes an ErrorResponse JSON body with a stable `reason` field.
+func WriteReason(w http.ResponseWriter, status int, msg, reason string) {
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(status)
+	_ = json.NewEncoder(w).Encode(struct {
+		ErrorResponse
+		Reason string `json:"reason"`
+	}{ErrorResponse{Code: status, Message: msg}, reason})
 }
 
 // WritePreparing writes the 503 of a PreparingError: the usual body plus "reason":"preparing" and Retry-After: 5.
@@ -92,6 +103,8 @@ type UpstreamError struct {
 	Service    string
 	StatusCode int
 	Msg        string
+	// Reason is the stable machine-readable `reason` the dependency sent with its error, "" when it sent none.
+	Reason string
 }
 
 func (e *UpstreamError) Error() string {

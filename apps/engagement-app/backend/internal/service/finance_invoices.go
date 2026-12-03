@@ -220,6 +220,7 @@ func (s *FinanceService) AddInvoices(ctx context.Context, p domain.Perms, jobNum
 	if err != nil {
 		return domain.InvoicePage{}, err
 	}
+	s.costChanged()
 	typeNames := make(map[int]string, len(types))
 	for _, t := range types {
 		typeNames[t.ID] = t.Name
@@ -396,6 +397,7 @@ func (s *FinanceService) decide(ctx context.Context, p domain.Perms, ids []int, 
 	if err != nil {
 		return domain.BatchResult{}, err
 	}
+	s.costChanged()
 	out := domain.BatchResult{Results: make([]domain.BatchItem, 0, len(res))}
 	lastJob := ""
 	for _, r := range res {
@@ -544,15 +546,15 @@ func dedupeInts(ids []int) []int {
 // entity). Records not started before the request's time runs out are
 // reported and stay in the queue.
 func (s *FinanceService) PushInvoices(ctx context.Context, p domain.Perms, ids []int) (domain.BatchResult, error) {
-	return s.invoiceBatch(ctx, p, ids, s.entity.FinancePushInvoice)
+	return s.invoiceBatch(ctx, p, ids, true, s.entity.FinancePushInvoice)
 }
 
 // ResyncInvoices is POST /invoices/resync (lookup only).
 func (s *FinanceService) ResyncInvoices(ctx context.Context, p domain.Perms, ids []int) (domain.BatchResult, error) {
-	return s.invoiceBatch(ctx, p, ids, s.entity.FinanceResyncInvoice)
+	return s.invoiceBatch(ctx, p, ids, false, s.entity.FinanceResyncInvoice)
 }
 
-func (s *FinanceService) invoiceBatch(ctx context.Context, p domain.Perms, ids []int,
+func (s *FinanceService) invoiceBatch(ctx context.Context, p domain.Perms, ids []int, push bool,
 	call func(context.Context, int, string) (engagemententity.FinancePushResult, error)) (domain.BatchResult, error) {
 	ids = dedupeInts(ids)
 	if len(ids) == 0 || len(ids) > 200 {
@@ -578,6 +580,10 @@ func (s *FinanceService) invoiceBatch(ctx context.Context, p domain.Perms, ids [
 			return financeBatchStop(out, sid, false, rest(), err)
 		}
 		r, err := call(ctx, id, p.Email)
+		if push {
+			// Even a failed call may have run: forget the cache to be safe.
+			s.costChanged()
+		}
 		if err != nil {
 			msg, stop := financeRecordErr(err)
 			if stop != nil {

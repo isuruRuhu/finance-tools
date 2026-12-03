@@ -50,6 +50,17 @@ type FinanceService struct {
 	batchReserve time.Duration
 	// Campaigns resolves campaign names; nil leaves them unset.
 	Campaigns *CampaignNames
+	// OnCostChange, when set, runs after a write that changes what a trip
+	// costs (invoices, per diems, per diem payments), so cached budget
+	// figures do not go stale. nil does nothing.
+	OnCostChange func()
+}
+
+// costChanged runs the OnCostChange hook, if any.
+func (s *FinanceService) costChanged() {
+	if s.OnCostChange != nil {
+		s.OnCostChange()
+	}
 }
 
 // NewFinanceService constructs a FinanceService. currency nil means the
@@ -361,6 +372,7 @@ func (s *FinanceService) AddPerDiem(ctx context.Context, p domain.Perms, jobNumb
 	if err != nil {
 		return domain.PerDiem{}, err
 	}
+	s.costChanged()
 	if created.NoOfDays != nil {
 		days = *created.NoOfDays
 	}
@@ -436,6 +448,9 @@ func (s *FinanceService) DeletePerDiem(ctx context.Context, p domain.Perms, jobN
 	err = s.entity.FinanceDeletePerDiem(ctx, jobNumber, id)
 	if isFinanceNotFound(err) {
 		return &apierror.NotFoundError{Msg: "Per diem not found."}
+	}
+	if err == nil {
+		s.costChanged()
 	}
 	return err
 }

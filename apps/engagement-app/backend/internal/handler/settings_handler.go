@@ -73,6 +73,10 @@ func (h *SettingsHandler) UpdateRolePrivileges(w http.ResponseWriter, r *http.Re
 
 // AllocationTypes handles GET /settings/allocation-types?engagementTypeId=&search=.
 func (h *SettingsHandler) AllocationTypes(w http.ResponseWriter, r *http.Request) {
+	p, ok := permsFrom(w, r)
+	if !ok {
+		return
+	}
 	typeID, err := engagementQueryInt(r, "engagementTypeId")
 	if err != nil {
 		writeServiceError(w, r, err)
@@ -83,7 +87,7 @@ func (h *SettingsHandler) AllocationTypes(w http.ResponseWriter, r *http.Request
 		writeServiceError(w, r, &apierror.ValidationError{Msg: "search can have at most 200 characters."})
 		return
 	}
-	items, err := h.svc.AllocationTypes(r.Context(), typeID, search)
+	items, err := h.svc.AllocationTypes(r.Context(), p, typeID, search)
 	referenceWriteItems(w, r, items, err)
 }
 

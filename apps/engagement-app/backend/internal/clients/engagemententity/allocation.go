@@ -150,6 +150,9 @@ type AllocationRecord struct {
 	EngagementCode      *string                  `json:"engagementCode"`
 	Engagement          *AllocationEngagementRef `json:"engagement"`
 	TravelRequests      []AllocationTravelRef    `json:"travelRequests,omitempty"`
+	// Budget is the allocation's budget decision while its trip does not exist
+	// yet (search only; nil when none).
+	Budget *AllocationBudgetRef `json:"budget,omitempty"`
 }
 
 // AllocationTimelineRequest asks for the people's allocations over a window.
@@ -170,6 +173,7 @@ type AllocationSearchRequest struct {
 	StartFrom         string   `json:"startFrom"`
 	EndTo             string   `json:"endTo"`
 	Search            string   `json:"search"`
+	BudgetStates      []string `json:"budgetStates,omitempty"`
 	Today             string   `json:"today"`
 	Sort              string   `json:"sort,omitempty"`
 	Limit             int      `json:"limit"`
@@ -232,6 +236,9 @@ type AllocationBulkResult struct {
 	RecordsUpdated    int     `json:"recordsUpdated"`
 	FirstAllocationID *string `json:"firstAllocationId"`
 	TravelJobNumber   *string `json:"travelJobNumber"`
+	// Budget is what the entity decided for a budgeted allocation (a trip now, or
+	// Pending, NoLine, Rejected). Nil when budgets do not apply.
+	Budget *AllocationBudgetDecision `json:"budget"`
 }
 
 // AllocationUpdateRequest changes an allocation; only fields sent change.
@@ -246,10 +253,11 @@ type AllocationUpdateRequest struct {
 
 // AllocationUpdateResult is the updated allocation and its travel outcome.
 type AllocationUpdateResult struct {
-	Allocation              AllocationRecord `json:"allocation"`
-	PreviousClearanceStatus *string          `json:"previousClearanceStatus"`
-	TravelJobNumber         *string          `json:"travelJobNumber"`
-	TravelCancelled         bool             `json:"travelCancelled"`
+	Allocation              AllocationRecord          `json:"allocation"`
+	PreviousClearanceStatus *string                   `json:"previousClearanceStatus"`
+	TravelJobNumber         *string                   `json:"travelJobNumber"`
+	TravelCancelled         bool                      `json:"travelCancelled"`
+	Budget                  *AllocationBudgetDecision `json:"budget"`
 }
 
 // AllocationVisa is a visa of the consultant.

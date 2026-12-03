@@ -48,6 +48,25 @@ type AllocationTravelRequest struct {
 	CanOpen   bool   `json:"canOpen"`
 }
 
+// AllocationRowBudget is the budget state of an allocation whose trip does not
+// exist yet (it is created after the budget is approved).
+type AllocationRowBudget struct {
+	// State is NoLine, PendingApproval, PendingLeadership or Rejected.
+	State   string         `json:"state"`
+	Message string         `json:"message"`
+	Line    *BudgetLineRef `json:"line"`
+	// Year is the budget year of the decision.
+	Year *int `json:"year"`
+	// Reason is the rejection's reason, only for the traveller, the allocator, the
+	// line's owners, leadership and people who may view budgets (else null).
+	Reason *string `json:"reason"`
+	// Stage ("owner" or "special"), DecidedBy and DecidedAt say who rejected the budget and when; shown to the same
+	// people as Reason and only for a Rejected state.
+	Stage     string  `json:"stage,omitempty"`
+	DecidedBy *string `json:"decidedBy,omitempty"`
+	DecidedAt *string `json:"decidedAt,omitempty"`
+}
+
 // Allocation is an engagement allocation (openapi Allocation).
 type Allocation struct {
 	ID              string                   `json:"id"`
@@ -63,7 +82,10 @@ type Allocation struct {
 	AddedBy         *string                  `json:"addedBy"`
 	AddedOn         *string                  `json:"addedOn"`
 	TravelRequest   *AllocationTravelRequest `json:"travelRequest"`
-	Actions         AllocationActions        `json:"actions"`
+	// Budget is the budget state while the trip does not exist yet. Left out
+	// when travel budgets are off or the allocation has no budget decision.
+	Budget  *AllocationRowBudget `json:"budget,omitempty"`
+	Actions AllocationActions    `json:"actions"`
 }
 
 // AllocationEngagementSummary is the engagement of an allocation list row.
@@ -94,9 +116,12 @@ type AllocationListFilter struct {
 	ClearanceStatuses []string
 	Consultants       []string
 	AllocationTypes   []string
-	TravelRequired    *bool
-	StartFrom         string
-	EndTo             string
+	// Budget keeps allocations with a trip in these budget states (see
+	// TravelListQuery.Budget). Same conditions.
+	Budget         []string
+	TravelRequired *bool
+	StartFrom      string
+	EndTo          string
 	// Sort is one of AllocationSorts; empty or unknown keeps the
 	// current-first order.
 	Sort   string
@@ -125,6 +150,9 @@ type AllocationCreated struct {
 	Allocation    Allocation `json:"allocation"`
 	TravelRequest *string    `json:"travelRequest"`
 	EmailsSent    bool       `json:"emailsSent"`
+	// Budget is the allocation's budget decision (null when it has none). It is left out entirely while travel
+	// budgets are off.
+	Budget Optional[AllocationBudgetView] `json:"budget,omitzero"`
 }
 
 // AllocationStatusUpdate is PATCH /allocations/{id}/status.

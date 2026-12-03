@@ -161,6 +161,9 @@ type TravelRequestDetail struct {
 	FundingSources []TravelFundingSource `json:"fundingSources"`
 	Tabs           TravelRequestTabs     `json:"tabs"`
 	Counts         *TravelRequestCounts  `json:"counts,omitempty"`
+	// Budget is the trip's budget (null when none). It is left out entirely while travel budgets are off, so the
+	// response is unchanged.
+	Budget Optional[TripBudgetView] `json:"budget,omitzero"`
 }
 
 // TravelRequestUpdate is the PATCH /travel-requests/{jobNumber} body. Nil
@@ -194,13 +197,17 @@ var TravelSorts = []string{
 
 // TravelListQuery is the parsed query of the travel request lists.
 type TravelListQuery struct {
-	Segment     string
-	Sort        string
-	Search      string
-	Travellers  []string
-	Countries   []string
-	Agencies    []string
-	Statuses    []string
+	Segment    string
+	Sort       string
+	Search     string
+	Travellers []string
+	Countries  []string
+	Agencies   []string
+	Statuses   []string
+	// Budget keeps trips in these budget states (notSet, pending, approved,
+	// rejected, noApproval). Only for callers who may view budgets, and only
+	// while travel budgets are on.
+	Budget      []string
 	StartFrom   string
 	EndTo       string
 	Limit       int

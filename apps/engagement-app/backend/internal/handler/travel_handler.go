@@ -60,6 +60,7 @@ func travelListQuery(r *http.Request) (domain.TravelListQuery, error) {
 		Segment: strings.TrimSpace(r.URL.Query().Get("segment")), Sort: strings.TrimSpace(r.URL.Query().Get("sort")),
 		Travellers: queryList(r, "traveller"),
 		Countries:  queryList(r, "country"), Agencies: queryList(r, "agency"), Statuses: queryList(r, "status"),
+		Budget: queryList(r, "budget"),
 	}
 	var err error
 	if q.Search, err = travelSearch(r); err != nil {

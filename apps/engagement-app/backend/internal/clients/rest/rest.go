@@ -149,6 +149,7 @@ func (c *Client) Do(ctx context.Context, method, path string, body, out any) err
 		// Entity services answer {"code":..,"message":".."} or {"message":".."}.
 		var e struct {
 			Message string `json:"message"`
+			Reason  string `json:"reason"`
 		}
 		if raw, _ := io.ReadAll(io.LimitReader(resp.Body, maxErrorBody)); len(raw) > 0 {
 			if json.Unmarshal(raw, &e) == nil && e.Message != "" {
@@ -157,7 +158,7 @@ func (c *Client) Do(ctx context.Context, method, path string, body, out any) err
 		}
 		slog.WarnContext(ctx, "dependency returned an error", "service", c.service, "method", method,
 			"path", redact.Path(path), "status", resp.StatusCode)
-		return &apierror.UpstreamError{Service: c.service, StatusCode: resp.StatusCode, Msg: msg}
+		return &apierror.UpstreamError{Service: c.service, StatusCode: resp.StatusCode, Msg: msg, Reason: e.Reason}
 	}
 
 	if out == nil {

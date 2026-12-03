@@ -230,6 +230,8 @@ type EngagementRosterAllocation struct {
 	TimeZone         *string               `json:"timeZone"`
 	Status           *string               `json:"status"`
 	TravelRequests   []EngagementTravelRef `json:"travelRequests"`
+	// Budget is the allocation's budget decision, the same as on the allocation search (nil when none).
+	Budget *AllocationBudgetRef `json:"budget"`
 }
 
 // EngagementCreateInput is the body of POST /engagements.
