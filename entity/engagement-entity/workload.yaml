@@ -1,0 +1,13 @@
+apiVersion: openchoreo.dev/v1alpha1
+metadata:
+  name: engagement-entity
+endpoints:
+- name: engagement-entity-api
+  displayName: Engagement Entity API
+  port: 8290
+  type: HTTP
+  basePath: /
+  visibility:
+  - project
+  - namespace
+  schemaFile: openapi.yaml
