@@ -2673,7 +2673,7 @@ paths:
                   message: { type: string }
         '400': { $ref: '#/components/responses/BadRequest' }
         '403': { $ref: '#/components/responses/Forbidden' }
-        '409': { description: This allocation type already has a budget line in every budget year that has lines (a type that lacks it in one year can still ask, because a trip of that year is refused). }
+        '409': { description: 'This allocation type already has a budget line in every budget year that has lines (a type that lacks it in one year can still ask, because a trip of that year is refused).' }
         '503': { description: 'Nobody is set to receive the request, or the email could not be sent.' }
 
   /budgets/preview:
@@ -4779,7 +4779,7 @@ components:
         functionName: { type: string }
         subFunction: { type: string }
         name: { type: string, description: '"Sales: EU", "R&D: ...", "G&A: ..." or the bare sub-function.' }
-        holderEmails: { type: array, items: { type: string }, description: Work emails of the holders, sorted. Empty for callers without budget view or edit access. }
+        holderEmails: { type: array, items: { type: string }, description: 'Work emails of the holders, sorted. Empty for callers without budget view or edit access.' }
         amountUsd: { type: number }
         approvalRequired: { type: boolean, description: 'Trips on the line need approval from one of its owners. Never true without an owner. Default false.' }
         status: { type: string, enum: [Active, Retired] }
