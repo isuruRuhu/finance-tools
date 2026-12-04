@@ -1,0 +1,12 @@
+apiVersion: openchoreo.dev/v1alpha1
+metadata:
+  name: engagement-backend
+endpoints:
+- name: engagement-app-backend
+  displayName: Engagement App Backend
+  port: 8190
+  type: HTTP
+  basePath: /
+  visibility:
+  - external
+  schemaFile: openapi.yaml
